@@ -1,0 +1,236 @@
+<?php
+
+/*
+ *
+ *  ____            _        _   __  __ _                  __  __ ____
+ * |  _ \ ___   ___| | _____| |_|  \/  (_)_ __   ___      |  \/  |  _ \
+ * | |_) / _ \ / __| |/ / _ \ __| |\/| | | '_ \ / _ \_____| |\/| | |_) |
+ * |  __/ (_) | (__|   <  __/ |_|  | | | | | |  __/_____| |  | |  __/
+ * |_|   \___/ \___|_|\_\___|\__|_|  |_|_|_| |_|\___|     |_|  |_|_|_|
+ *
+ * 1.19.2 合成表匹配(Java 物品 id 空间,不经过 PE Item 对象):
+ *  - 只收录原版生存前期必需的配方(木板/木棍/工作台/木石工具/火把/箱子/熔炉/面包等)
+ *  - 形状配方按去掉空行/空列后的包围盒匹配,支持 2x2 / 3x3
+ *  - Java 物品 id 来自 resources/java1.19.2/items.json
+ *
+ */
+
+namespace pocketmine\network\java;
+
+class JavaCrafting{
+
+	/** @var array[]|null */
+	private static $compiled = null;
+
+	/**
+	 * @return array[] 编译后的配方列表
+	 */
+	private static function recipes() : array{
+		if(self::$compiled !== null){
+			return self::$compiled;
+		}
+		$planks = ["oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks", "dark_oak_planks"];
+		$logs = ["oak_log", "spruce_log", "birch_log", "jungle_log", "acacia_log", "dark_oak_log"];
+		$stick = ["stick"];
+		$defs = [
+			//原木 -> 4 木板(同类)
+			["shapeless" => true, "pattern" => ["L"], "key" => ["L" => $logs], "result" => ["oak_planks", 4]],
+			["pattern" => ["##", "##"], "key" => ["#" => $planks], "result" => ["crafting_table", 1]],
+			["pattern" => ["#", "#"], "key" => ["#" => $planks], "result" => ["stick", 4]],
+			["pattern" => ["###", " # ", " # "], "key" => ["#" => $planks], "result" => ["wooden_pickaxe", 1]],
+			["pattern" => ["###", "# #", "###"], "key" => ["#" => $planks], "result" => ["chest", 1]],
+			["pattern" => ["###", "# #", "###"], "key" => ["#" => ["cobblestone"]], "result" => ["furnace", 1]],
+			["pattern" => ["#", "S"], "key" => ["#" => ["coal", "charcoal"], "S" => $stick], "result" => ["torch", 4]],
+			["pattern" => ["###"], "key" => ["#" => ["wheat"]], "result" => ["bread", 1]],
+			["pattern" => ["# #", " # "], "key" => ["#" => $planks], "result" => ["bowl", 4]],
+		];
+		//木/石工具:统一按材料生成
+		foreach([
+			"wooden" => $planks,
+			"stone" => ["cobblestone"],
+		] as $tier => $material){
+			$defs[] = ["pattern" => ["###", " S ", " S "], "key" => ["#" => $material, "S" => $stick], "result" => [$tier . "_pickaxe", 1]];
+			$defs[] = ["pattern" => ["##", "#S", " S"], "key" => ["#" => $material, "S" => $stick], "result" => [$tier . "_axe", 1]];
+			$defs[] = ["pattern" => ["#", "S", "S"], "key" => ["#" => $material, "S" => $stick], "result" => [$tier . "_shovel", 1]];
+			$defs[] = ["pattern" => ["#", "#", "S"], "key" => ["#" => $material, "S" => $stick], "result" => [$tier . "_sword", 1]];
+			$defs[] = ["pattern" => ["##", " S", " S"], "key" => ["#" => $material, "S" => $stick], "result" => [$tier . "_hoe", 1]];
+		}
+
+		$out = [];
+		foreach($defs as $def){
+			$compiled = self::compile($def);
+			if($compiled !== null){
+				$out[] = $compiled;
+			}
+		}
+		self::$compiled = $out;
+		return $out;
+	}
+
+	/**
+	 * 把名称配方编译成 item id 形式
+	 */
+	private static function compile(array $def) : ?array{
+		$pattern = $def["pattern"];
+		$rows = count($pattern);
+		$cols = 0;
+		foreach($pattern as $row){
+			$cols = max($cols, strlen($row));
+		}
+		$grid = [];
+		for($y = 0; $y < $rows; ++$y){
+			for($x = 0; $x < $cols; ++$x){
+				$ch = $x < strlen($pattern[$y]) ? $pattern[$y][$x] : " ";
+				if($ch === " "){
+					$grid[] = null;
+					continue;
+				}
+				$names = $def["key"][$ch] ?? null;
+				if($names === null){
+					return null;
+				}
+				if(is_string($names)){
+					$names = [$names];
+				}
+				$ids = [];
+				foreach($names as $name){
+					$id = JavaBlockMap::blockItemId($name);
+					if($id !== null){
+						$ids[] = $id;
+					}
+				}
+				if(count($ids) === 0){
+					return null;
+				}
+				$grid[] = $ids;
+			}
+		}
+		$resultId = JavaBlockMap::blockItemId($def["result"][0]);
+		if($resultId === null){
+			return null;
+		}
+		return [
+			"shapeless" => !empty($def["shapeless"]),
+			"rows" => $rows,
+			"cols" => $cols,
+			"grid" => $grid,
+			"result" => [$resultId, $def["result"][1]],
+		];
+	}
+
+	/**
+	 * 匹配合成网格
+	 *
+	 * @param array $grid 长度 size*size,元素 null 或 [itemId, count]
+	 * @param int $size 2 或 3
+	 * @return int[]|null [itemId, count]
+	 */
+	public static function match(array $grid, int $size) : ?array{
+		$cells = [];
+		for($y = 0; $y < $size; ++$y){
+			for($x = 0; $x < $size; ++$x){
+				$cell = $grid[$y * $size + $x] ?? null;
+				$cells[] = $cell === null ? null : (int)$cell[0];
+			}
+		}
+		foreach(self::recipes() as $recipe){
+			if($recipe["rows"] > $size or $recipe["cols"] > $size){
+				continue;
+			}
+			if($recipe["shapeless"]){
+				if(self::matchShapeless($cells, $recipe["grid"])){
+					return $recipe["result"];
+				}
+			}elseif(self::matchShaped($cells, $size, $recipe)){
+				return $recipe["result"];
+			}
+		}
+		return null;
+	}
+
+	private static function matchShapeless(array $cells, array $recipeGrid) : bool{
+		$want = [];
+		foreach($recipeGrid as $allowed){
+			if($allowed !== null){
+				$want[] = $allowed;
+			}
+		}
+		$have = [];
+		foreach($cells as $id){
+			if($id !== null){
+				$have[] = $id;
+			}
+		}
+		if(count($want) !== count($have)){
+			return false;
+		}
+		//每个输入格子必须能被某个未使用的配方项接受
+		$used = [];
+		foreach($have as $id){
+			$found = false;
+			foreach($want as $i => $allowed){
+				if(isset($used[$i])){
+					continue;
+				}
+				if(in_array($id, $allowed, true)){
+					$used[$i] = true;
+					$found = true;
+					break;
+				}
+			}
+			if(!$found){
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static function matchShaped(array $cells, int $size, array $recipe) : bool{
+		$trimmed = self::trim($cells, $size);
+		if($trimmed === null){
+			return false;
+		}
+		list($gw, $gh, $g) = $trimmed;
+		if($gw !== $recipe["cols"] or $gh !== $recipe["rows"]){
+			return false;
+		}
+		for($i = 0; $i < count($g); ++$i){
+			$allowed = $recipe["grid"][$i];
+			if($allowed === null){
+				if($g[$i] !== null){
+					return false;
+				}
+			}elseif($g[$i] === null or !in_array($g[$i], $allowed, true)){
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * 去掉四周空行/空列,返回 [宽, 高, 扁平网格]
+	 */
+	private static function trim(array $cells, int $size) : ?array{
+		$minX = $size; $maxX = -1; $minY = $size; $maxY = -1;
+		for($y = 0; $y < $size; ++$y){
+			for($x = 0; $x < $size; ++$x){
+				if($cells[$y * $size + $x] !== null){
+					$minX = min($minX, $x); $maxX = max($maxX, $x);
+					$minY = min($minY, $y); $maxY = max($maxY, $y);
+				}
+			}
+		}
+		if($maxX < 0){
+			return null;
+		}
+		$w = $maxX - $minX + 1;
+		$h = $maxY - $minY + 1;
+		$out = [];
+		for($y = $minY; $y <= $maxY; ++$y){
+			for($x = $minX; $x <= $maxX; ++$x){
+				$out[] = $cells[$y * $size + $x];
+			}
+		}
+		return [$w, $h, $out];
+	}
+}
