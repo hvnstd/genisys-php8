@@ -75,6 +75,30 @@ class JavaCrafting{
 				"result" => ["netherite_" . $piece, 1]];
 		}
 
+		//石材装饰整族(载体方块,见 BlockCarrier;与 CraftingManager::registerStoneDecor 一致)
+		foreach([
+			["cobbled_deepslate", "polished_deepslate"], ["polished_deepslate", "deepslate_bricks"],
+			["deepslate_bricks", "deepslate_tiles"], ["blackstone", "polished_blackstone"],
+			["polished_blackstone", "polished_blackstone_bricks"], ["packed_mud", "mud_bricks"],
+			["basalt", "polished_basalt"],
+		] as $pair){
+			$defs[] = ["pattern" => ["XX", "XX"], "key" => ["X" => [$pair[0]]], "result" => [$pair[1], 4]];
+		}
+		$defs[] = ["pattern" => ["X", "X"], "key" => ["X" => ["deepslate_brick_slab"]], "result" => ["chiseled_deepslate", 1]];
+		$defs[] = ["pattern" => ["X", "X"], "key" => ["X" => ["polished_blackstone_brick_slab"]], "result" => ["chiseled_polished_blackstone", 1]];
+		$defs[] = ["pattern" => ["XX"], "key" => ["X" => ["moss_block"]], "result" => ["moss_carpet", 3]];
+		$defs[] = ["shapeless" => true, "pattern" => ["MW"], "key" => ["M" => ["mud"], "W" => ["wheat"]], "result" => ["packed_mud", 1]];
+		foreach([
+			["cobbled_deepslate", "cobbled_deepslate"], ["polished_deepslate", "polished_deepslate"],
+			["deepslate_bricks", "deepslate_brick"], ["deepslate_tiles", "deepslate_tile"],
+			["blackstone", "blackstone"], ["polished_blackstone", "polished_blackstone"],
+			["polished_blackstone_bricks", "polished_blackstone_brick"], ["mud_bricks", "mud_brick"],
+		] as $family){
+			$defs[] = ["pattern" => ["X  ", "XX ", "XXX"], "key" => ["X" => [$family[0]]], "result" => [$family[1] . "_stairs", 4]];
+			$defs[] = ["pattern" => ["XXX"], "key" => ["X" => [$family[0]]], "result" => [$family[1] . "_slab", 6]];
+			$defs[] = ["pattern" => ["XXX", "XXX"], "key" => ["X" => [$family[0]]], "result" => [$family[1] . "_wall", 6]];
+		}
+
 		$out = [];
 		foreach($defs as $def){
 			$compiled = self::compile($def);

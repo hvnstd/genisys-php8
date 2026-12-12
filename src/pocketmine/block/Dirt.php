@@ -29,8 +29,8 @@ class Dirt extends Solid{
 
 	protected $id = self::DIRT;
 
-	public function __construct(){
-
+	public function __construct($meta = 0){
+		$this->meta = $meta; //meta3 泥巴/4 泥坯/5 苔藓块载体,见 BlockCarrier
 	}
 
 	public function canBeActivated() : bool {
@@ -38,19 +38,29 @@ class Dirt extends Solid{
 	}
 
 	public function getHardness() {
-		return 0.5;
+		return BlockCarrier::hardness($this->id, $this->meta) ?? 0.5;
 	}
 
 	public function getToolType(){
+		if($this->meta === 4){
+			return Tool::TYPE_PICKAXE; //泥坯
+		}
+		if($this->meta === 5){
+			return Tool::TYPE_HOE; //苔藓块
+		}
 		return Tool::TYPE_SHOVEL;
 	}
 
 	public function getName() : string{
-		return "Dirt";
+		$carrier = BlockCarrier::displayName($this->id, $this->meta);
+		if($carrier !== null){
+			return $carrier;
+		}
+		return [0 => "Dirt", 1 => "Coarse Dirt", 2 => "Podzol"][$this->meta & 0x03] ?? "Dirt";
 	}
 
 	public function onActivate(Item $item, ?Player $player = null){
-		if($item->isHoe()){
+		if($item->isHoe() and $this->meta === 0){ //载体/粗土/灰化土不耕地
 			$item->useOn($this, 2);
 			$this->getLevel()->setBlock($this, Block::get(Item::FARMLAND, 0), true);
 

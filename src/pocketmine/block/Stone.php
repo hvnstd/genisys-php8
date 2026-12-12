@@ -42,7 +42,7 @@ class Stone extends Solid{
 	}
 
 	public function getHardness() {
-		return 1.5;
+		return BlockCarrier::hardness($this->id, $this->meta) ?? 1.5; //meta7-15 深板岩系载体
 	}
 
 	public function getToolType(){
@@ -50,6 +50,10 @@ class Stone extends Solid{
 	}
 
 	public function getName() : string{
+		$carrier = BlockCarrier::displayName($this->id, $this->meta);
+		if($carrier !== null){
+			return $carrier;
+		}
 		static $names = [
 			self::NORMAL => "Stone",
 			self::GRANITE => "Granite",
@@ -64,6 +68,19 @@ class Stone extends Solid{
 	}
 
 	public function getDrops(Item $item) : array {
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			//深板岩系载体:强化深板岩无掉落;深板岩本体掉圆石深板岩(精准采集掉自身)
+			if($this->meta === 15){
+				return [];
+			}
+			if($item->isPickaxe() < Tool::TIER_WOODEN){
+				return [];
+			}
+			if($this->meta === 7 and $item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) === 0){
+				return [[Item::STONE, 8, 1]];
+			}
+			return [[Item::STONE, $this->meta, 1]];
+		}
 		if($item->isPickaxe() >= Tool::TIER_WOODEN){
 			if($item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) > 0 and $this->getDamage() === 0){
 				return [

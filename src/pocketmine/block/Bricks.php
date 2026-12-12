@@ -34,7 +34,7 @@ class Bricks extends Solid{
 	}
 
 	public function getHardness() {
-		return BlockCarrier::isCarrier($this->id, $this->meta) ? 1.8 : 2; //混凝土硬度 1.8
+		return BlockCarrier::hardness($this->id, $this->meta) ?? (BlockCarrier::isCarrier($this->id, $this->meta) ? 1.8 : 2); //黑混凝土1.8/泥砖1.5
 	}
 
 	public function getResistance(){

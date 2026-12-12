@@ -28,16 +28,16 @@ class GoldOre extends Solid{
 
 	protected $id = self::GOLD_ORE;
 
-	public function __construct(){
-
+	public function __construct($meta = 0){
+		$this->meta = $meta; //meta1 深层矿石载体,见 BlockCarrier
 	}
 
 	public function getName() : string{
-		return "Gold Ore";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Gold Ore";
 	}
 
 	public function getHardness() {
-		return 3;
+		return BlockCarrier::hardness($this->id, $this->meta) ?? 3;
 	}
 
 	public function getToolType(){
@@ -47,7 +47,7 @@ class GoldOre extends Solid{
 	public function getDrops(Item $item) : array {
 		if($item->isPickaxe() >= 4){
 			return [
-				[Item::GOLD_ORE, 0, 1],
+				[Item::GOLD_ORE, $this->meta, 1],
 			];
 		}else{
 			return [];

@@ -29,12 +29,12 @@ class EmeraldOre extends Solid{
 
 	protected $id = self::EMERALD_ORE;
 
-	public function __construct(){
-
+	public function __construct($meta = 0){
+		$this->meta = $meta; //meta1 深层矿石载体,见 BlockCarrier
 	}
 
 	public function getName() : string{
-		return "Emerald Ore";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Emerald Ore";
 	}
 
 	public function getToolType(){
@@ -42,14 +42,14 @@ class EmeraldOre extends Solid{
 	}
 
 	public function getHardness() {
-		return 3;
+		return BlockCarrier::hardness($this->id, $this->meta) ?? 3;
 	}
 
 	public function getDrops(Item $item) : array {
 		if($item->isPickaxe() >= 4){
 			if($item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) > 0){
 				return [
-					[Item::EMERALD_ORE, 0, 1],
+					[Item::EMERALD_ORE, $this->meta, 1],
 				];
 			}else{
 				$fortunel = $item->getEnchantmentLevel(Enchantment::TYPE_MINING_FORTUNE);

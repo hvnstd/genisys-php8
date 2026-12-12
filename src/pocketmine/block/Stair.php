@@ -142,7 +142,7 @@ abstract class Stair extends Transparent{
 			2 => 1,
 			3 => 3,
 		];
-		$this->meta = $faces[$player->getDirection()] & 0x03;
+		$this->meta = ($this->meta & 0x08) | ($faces[$player->getDirection()] & 0x03); //bit3=石材装饰材质载体,放置保留
 		if(($fy > 0.5 and $face !== 1) or $face === 0){
 			$this->meta |= 0x04; //Upside-down stairs
 		}
@@ -162,7 +162,7 @@ abstract class Stair extends Transparent{
 	public function getDrops(Item $item) : array {
 		if($item->isPickaxe() >= Tool::TIER_WOODEN){
 			return [
-				[$this->getId(), 0, 1],
+				[$this->getId(), $this->meta & 0x08, 1], //载体楼梯掉落保留材质位
 			];
 		}else{
 			return [];

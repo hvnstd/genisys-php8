@@ -28,12 +28,12 @@ class IronOre extends Solid{
 
 	protected $id = self::IRON_ORE;
 
-	public function __construct(){
-
+	public function __construct($meta = 0){
+		$this->meta = $meta; //meta1 深层矿石载体,见 BlockCarrier
 	}
 
 	public function getName() : string{
-		return "Iron Ore";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Iron Ore";
 	}
 
 	public function getToolType(){
@@ -41,13 +41,13 @@ class IronOre extends Solid{
 	}
 
 	public function getHardness() {
-		return 3;
+		return BlockCarrier::hardness($this->id, $this->meta) ?? 3;
 	}
 
 	public function getDrops(Item $item) : array {
 		if($item->isPickaxe() >= 3){
 			return [
-				[Item::IRON_ORE, 0, 1],
+				[Item::IRON_ORE, $this->meta, 1],
 			];
 		}else{
 			return [];

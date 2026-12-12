@@ -29,12 +29,12 @@ class CoalOre extends Solid{
 
 	protected $id = self::COAL_ORE;
 
-	public function __construct(){
-
+	public function __construct($meta = 0){
+		$this->meta = $meta; //meta1 深层矿石载体,见 BlockCarrier
 	}
 
 	public function getHardness() {
-		return 3;
+		return BlockCarrier::hardness($this->id, $this->meta) ?? 3;
 	}
 
 	public function getToolType(){
@@ -42,14 +42,14 @@ class CoalOre extends Solid{
 	}
 
 	public function getName() : string{
-		return "Coal Ore";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Coal Ore";
 	}
 
 	public function getDrops(Item $item) : array {
 		if($item->isPickaxe() >= 1){
 			if($item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) > 0){
 				return [
-					[Item::COAL_ORE, 0, 1],
+					[Item::COAL_ORE, $this->meta, 1],
 				];
 			}else{
 				$fortunel = $item->getEnchantmentLevel(Enchantment::TYPE_MINING_FORTUNE);

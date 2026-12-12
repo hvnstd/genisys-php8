@@ -33,7 +33,7 @@ class BrickStairs extends Stair{
 	}
 
 	public function getHardness() {
-		return 2;
+		return BlockCarrier::hardness($this->id, $this->meta) ?? 2;
 	}
 
 	public function getResistance(){
@@ -45,7 +45,8 @@ class BrickStairs extends Stair{
 	}
 
 	public function getName() : string{
-		return "Brick Stairs";
+		$shape = BlockCarrier::shapeByBlock($this->id, $this->meta);
+		return $shape !== null ? $shape[1] : "Brick Stairs";
 	}
 
 }

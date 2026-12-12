@@ -35,7 +35,7 @@ class WoodSlab extends Transparent{
 	}
 
 	public function getHardness() {
-		return 2;
+		return BlockCarrier::hardness($this->id, $this->meta) ?? 2;
 	}
 
 	public function getName() : string{
@@ -49,6 +49,10 @@ class WoodSlab extends Transparent{
 			6 => "",
 			7 => ""
 		];
+		$shape = BlockCarrier::shapeByBlock($this->id, $this->meta);
+		if($shape !== null){
+			return (($this->meta & 0x08) === 0x08 ? "Upper " : "") . $shape[1]; //type6 泥砖台阶载体
+		}
 		return (($this->meta & 0x08) === 0x08 ? "Upper " : "") . $names[$this->meta & 0x07] . " Wooden Slab";
 	}
 

@@ -372,8 +372,11 @@ class JavaBlockMap{
 			3 => "cobblestone_slab", 4 => "brick_slab", 5 => "stone_brick_slab",
 			6 => "nether_brick_slab", 7 => "quartz_slab",
 		],
-		182 => [ //红砂岩台阶
-			0 => "red_sandstone_slab",
+		182 => [ //红砂岩台阶 type0;type1-7 为石材装饰台阶载体(见 BlockCarrier)
+			0 => "red_sandstone_slab", 1 => "cobbled_deepslate_slab",
+			2 => "polished_deepslate_slab", 3 => "deepslate_brick_slab",
+			4 => "deepslate_tile_slab", 5 => "blackstone_slab",
+			6 => "polished_blackstone_slab", 7 => "polished_blackstone_brick_slab",
 		],
 	];
 
@@ -388,7 +391,7 @@ class JavaBlockMap{
 	];
 
 	/** 木台阶类型 */
-	const WOOD_SLABS = ["oak_slab", "spruce_slab", "birch_slab", "jungle_slab", "acacia_slab", "dark_oak_slab"];
+	const WOOD_SLABS = ["oak_slab", "spruce_slab", "birch_slab", "jungle_slab", "acacia_slab", "dark_oak_slab", "mud_brick_slab"]; //type6=泥砖台阶载体
 
 	/** 门:peId => Java 名 */
 	const DOORS = [
@@ -555,7 +558,9 @@ class JavaBlockMap{
 			//--- 楼梯 ---
 			case 53: case 67: case 108: case 109: case 114: case 128:
 			case 134: case 135: case 136: case 156: case 163: case 164: case 180:
-				return (int)self::stateId(self::STAIRS[$peId], [
+				//meta bit3=石材装饰楼梯材质载体(见 BlockCarrier 形状条目)
+				$stairShape = ($m & 8) !== 0 ? BlockCarrier::shapeByBlock($peId, $m) : null;
+				return (int)self::stateId($stairShape !== null ? $stairShape[0] : self::STAIRS[$peId], [
 					"facing" => self::STAIR_FACE[$m & 3],
 					"half" => ($m & 4) !== 0 ? "top" : "bottom",
 				]);
@@ -572,7 +577,10 @@ class JavaBlockMap{
 					$name = self::DOUBLE_STONE_SLABS[43][$m & 7] ?? "smooth_stone";
 				}
 				return self::defaultStateOf($name);
-			case 157: //双木台阶=完整木板
+			case 157: //双木台阶=完整木板;type6=双泥砖台阶=泥砖
+				if(($m & 7) === 6){
+					return self::defaultStateOf("mud_bricks");
+				}
 				return self::defaultStateOf(["oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks", "dark_oak_planks"][$m & 7] ?? "oak_planks");
 			case 158: //木台阶
 				$name = self::WOOD_SLABS[$m & 7] ?? "oak_slab";
@@ -682,7 +690,8 @@ class JavaBlockMap{
 			case 113:
 				return self::connectionState("nether_brick_fence", $peId, $neighborAt);
 			case 139:
-				$base = ($m === 1) ? "mossy_cobblestone_wall" : "cobblestone_wall";
+				$wallShape = BlockCarrier::shapeByBlock($peId, $m);
+				$base = $wallShape !== null ? $wallShape[0] : (($m === 1) ? "mossy_cobblestone_wall" : "cobblestone_wall");
 				return self::wallState($base, $peId, $neighborAt);
 
 			//--- 压力板(PE meta 无激活信息) ---
@@ -697,13 +706,17 @@ class JavaBlockMap{
 
 			//--- 红石矿石/红石灯(lit 由方块 id 决定) ---
 			case 73: case 74:
-				return (int)self::stateId("redstone_ore", ["lit" => $peId === 74]);
+				return (int)self::stateId($m === 1 ? "deepslate_redstone_ore" : "redstone_ore", ["lit" => $peId === 74]); //meta1 深层红石载体(含发光态74)
 			case 123: case 124:
 				return (int)self::stateId("redstone_lamp", ["lit" => $peId === 124]);
 
-			//--- 双红砂岩台阶 = 完整方块 ---
+			//--- 双红砂岩台阶 = 完整方块;type1-7 为石材装饰双台阶=对应完整方块 ---
 			case 181:
-				return self::defaultStateOf("red_sandstone");
+				return self::defaultStateOf([
+					0 => "red_sandstone", 1 => "cobbled_deepslate", 2 => "polished_deepslate",
+					3 => "deepslate_bricks", 4 => "deepslate_tiles", 5 => "blackstone",
+					6 => "polished_blackstone", 7 => "polished_blackstone_bricks",
+				][$m & 7] ?? "red_sandstone");
 
 			//--- 藤蔓 ---
 			case 106:
@@ -1184,8 +1197,11 @@ class JavaBlockMap{
 
 			//--- 楼梯 ---
 			case isset(self::STAIRS_FLIP[$name]):
-				//楼梯 facing=踏步面朝向;PE meta 按同族直译
-				return [[0, 0, 0, self::STAIRS_FLIP[$name], self::facingToStairMeta($facing) | (($p["half"] ?? "bottom") === "top" ? 4 : 0)]];
+				//楼梯 facing=踏步面朝向;PE meta 按同族直译,载体材质位(bit3)叠加
+				$flip = self::STAIRS_FLIP[$name];
+				$stairId = is_array($flip) ? $flip[0] : $flip;
+				$variantBit = is_array($flip) ? $flip[1] : 0;
+				return [[0, 0, 0, $stairId, $variantBit | self::facingToStairMeta($facing) | (($p["half"] ?? "bottom") === "top" ? 4 : 0)]];
 
 			//--- 门(双格) ---
 			case isset(self::DOORS_FLIP[$name]):
@@ -1447,7 +1463,7 @@ class JavaBlockMap{
 		if(self::$reverse !== []){
 			return;
 		}
-		foreach(BlockCarrier::entries() as $name => $e){
+		foreach(BlockCarrier::allEntries() as $name => $e){ //含形状载体物品形态
 			self::$reverse[$name] = [$e[0], $e[1]];
 		}
 		foreach(self::SIMPLE as $peId => $name){
@@ -1531,12 +1547,17 @@ class JavaBlockMap{
 		"oak" => [17, 0, 18, 0], "spruce" => [17, 1, 18, 1], "birch" => [17, 2, 18, 2],
 		"jungle" => [17, 3, 18, 3], "acacia" => [162, 0, 161, 0], "dark_oak" => [162, 1, 161, 1],
 	];
+	/** 楼梯名 => peId,或 [peId, 材质位 meta](石材装饰载体,bit3) */
 	const STAIRS_FLIP = [
 		"oak_stairs" => 53, "cobblestone_stairs" => 67, "brick_stairs" => 108,
 		"stone_brick_stairs" => 109, "nether_brick_stairs" => 114, "sandstone_stairs" => 128,
 		"spruce_stairs" => 134, "birch_stairs" => 135, "jungle_stairs" => 136,
 		"quartz_stairs" => 156, "acacia_stairs" => 163, "dark_oak_stairs" => 164,
 		"red_sandstone_stairs" => 180,
+		"cobbled_deepslate_stairs" => [67, 8], "polished_deepslate_stairs" => [156, 8],
+		"deepslate_brick_stairs" => [109, 8], "deepslate_tile_stairs" => [128, 8],
+		"blackstone_stairs" => [114, 8], "polished_blackstone_stairs" => [180, 8],
+		"polished_blackstone_brick_stairs" => [53, 8], "mud_brick_stairs" => [108, 8],
 	];
 	const DOORS_FLIP = [
 		"oak_door" => 64, "iron_door" => 71, "spruce_door" => 193, "birch_door" => 194,
@@ -1554,6 +1575,10 @@ class JavaBlockMap{
 		"cobblestone_slab" => [44, 3], "brick_slab" => [44, 4], "stone_brick_slab" => [44, 5],
 		"nether_brick_slab" => [44, 6], "quartz_slab" => [44, 7],
 		"red_sandstone_slab" => [182, 0],
+		"cobbled_deepslate_slab" => [182, 1], "polished_deepslate_slab" => [182, 2],
+		"deepslate_brick_slab" => [182, 3], "deepslate_tile_slab" => [182, 4],
+		"blackstone_slab" => [182, 5], "polished_blackstone_slab" => [182, 6],
+		"polished_blackstone_brick_slab" => [182, 7], "mud_brick_slab" => [158, 6],
 		"oak_slab" => [158, 0], "spruce_slab" => [158, 1], "birch_slab" => [158, 2],
 		"jungle_slab" => [158, 3], "acacia_slab" => [158, 4], "dark_oak_slab" => [158, 5],
 	];
@@ -1566,7 +1591,14 @@ class JavaBlockMap{
 		$m = $peMeta & 0xf;
 		$carrier = BlockCarrier::byCarrier($peId, $m);
 		if($carrier !== null){
-			return [$carrier[0], 1]; //载体方块掉真身物品
+			if($carrier[3] === false){
+				return null; //如强化深板岩无掉落
+			}
+			return $carrier[3] ?? [$carrier[0], 1]; //载体方块掉真身物品;矿石掉指定资源
+		}
+		$shape = BlockCarrier::shapeByBlock($peId, $m);
+		if($shape !== null){
+			return [$shape[0], 1]; //形状载体(楼梯/台阶/墙)掉真身物品
 		}
 		switch($peId){
 			case 8: case 9: case 10: case 11: case 7: case 90: case 119:
@@ -1834,8 +1866,8 @@ class JavaBlockMap{
 					return self::javaName(44, $peMeta & 7);
 				case 157: //双木台阶
 					return self::javaName(158, $peMeta & 7);
-				case 181: //双红砂岩台阶
-					return "red_sandstone_slab";
+				case 181: //双红砂岩台阶/石材装饰双台阶 → 单台阶物品形态
+					return self::javaName(182, $peMeta & 7);
 			}
 			$name = self::javaName($peItemId, $peMeta);
 			if($name === "air"){
