@@ -6082,6 +6082,18 @@ class JavaSession implements ChunkLoader{
 							$this->sendDigAck($x, $y, $z, $targetId, $sequence, true);
 							break;
 						}
+						//杂项载体功能方块:木桶(3:15)开箱,其余提示(PE 端有完整交互)
+						$carrier = \pocketmine\block\BlockCarrier::byCarrier($targetId, $level->getBlockDataAt($x, $y, $z));
+						if($carrier !== null and in_array($carrier[0], ["barrel", "composter", "smoker", "blast_furnace", "grindstone", "loom", "lectern", "bell", "lodestone", "respawn_anchor", "jukebox", "cartography_table", "fletching_table", "stonecutter", "beehive", "bee_nest"], true)){
+							if($carrier[0] === "barrel"){
+								$opened = $this->openChest($x, $y, $z);
+								$this->sendDigAck($x, $y, $z, $targetId, $sequence, $opened);
+							}else{
+								$this->sendSystemChat("§e" . $carrier[1] . ":Java 端交互未接(PE 端可用)");
+								$this->sendDigAck($x, $y, $z, $targetId, $sequence, true);
+							}
+							break;
+						}
 						if($targetId === 58){
 							$this->openCraftingTable();
 							$this->sendDigAck($x, $y, $z, $targetId, $sequence, true);

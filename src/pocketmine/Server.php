@@ -27,6 +27,7 @@ use pocketmine\command\CommandSender;
 use pocketmine\command\ConsoleCommandSender;
 use pocketmine\command\PluginIdentifiableCommand;
 use pocketmine\command\SimpleCommandMap;
+use pocketmine\entity\AreaEffectCloud;
 use pocketmine\entity\Arrow;
 use pocketmine\entity\Trident;
 use pocketmine\entity\Attribute;
@@ -3326,6 +3327,7 @@ private function lookupAddress($address) {
 		Entity::registerEntity(Minecart::class);
 		Entity::registerEntity(ThrownPotion::class);
 		Entity::registerEntity(ItemFrameEntity::class);
+		Entity::registerEntity(AreaEffectCloud::class);
 		Entity::registerEntity(Painting::class);
 		Entity::registerEntity(FishingHook::class);
 		Entity::registerEntity(Egg::class);

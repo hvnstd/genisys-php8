@@ -183,6 +183,47 @@ class Potion extends Item{
 		}
 	}
 	
+	/**
+	 * 药水 meta -> [效果 id, amplifier, 时长 tick];无效果返回 null。
+	 * 供滞留药水区域云/药箭复用(时长为喷溅版量级,调用方自行缩放)。
+	 */
+	public static function effectForMeta(int $meta) : ?array{
+		$table = [
+			self::NIGHT_VISION => [Effect::NIGHT_VISION, 0, 3600],
+			self::NIGHT_VISION_T => [Effect::NIGHT_VISION, 0, 7200],
+			self::INVISIBILITY => [Effect::INVISIBILITY, 0, 3600],
+			self::INVISIBILITY_T => [Effect::INVISIBILITY, 0, 7200],
+			self::LEAPING => [Effect::JUMP, 0, 3600],
+			self::LEAPING_T => [Effect::JUMP, 0, 7200],
+			self::LEAPING_TWO => [Effect::JUMP, 1, 1800],
+			self::FIRE_RESISTANCE => [Effect::FIRE_RESISTANCE, 0, 3600],
+			self::FIRE_RESISTANCE_T => [Effect::FIRE_RESISTANCE, 0, 7200],
+			self::SPEED => [Effect::SPEED, 0, 3600],
+			self::SPEED_T => [Effect::SPEED, 0, 7200],
+			self::SPEED_TWO => [Effect::SPEED, 1, 1800],
+			self::SLOWNESS => [Effect::SLOWNESS, 0, 1200],
+			self::SLOWNESS_T => [Effect::SLOWNESS, 0, 4800],
+			self::WATER_BREATHING => [Effect::WATER_BREATHING, 0, 3600],
+			self::WATER_BREATHING_T => [Effect::WATER_BREATHING, 0, 7200],
+			self::POISON => [Effect::POISON, 0, 900],
+			self::POISON_T => [Effect::POISON, 0, 2400],
+			self::POISON_TWO => [Effect::POISON, 1, 440],
+			self::REGENERATION => [Effect::REGENERATION, 0, 900],
+			self::REGENERATION_T => [Effect::REGENERATION, 0, 2400],
+			self::REGENERATION_TWO => [Effect::REGENERATION, 1, 440],
+			self::STRENGTH => [Effect::STRENGTH, 0, 3600],
+			self::STRENGTH_T => [Effect::STRENGTH, 0, 7200],
+			self::STRENGTH_TWO => [Effect::STRENGTH, 1, 1800],
+			self::WEAKNESS => [Effect::WEAKNESS, 0, 1800],
+			self::WEAKNESS_T => [Effect::WEAKNESS, 0, 4800],
+			self::HEALING => [Effect::HEALING, 0, 1],
+			self::HEALING_TWO => [Effect::HEALING, 1, 1],
+			self::HARMING => [Effect::HARMING, 0, 1],
+			self::HARMING_TWO => [Effect::HARMING, 1, 1],
+		];
+		return $table[$meta] ?? null;
+	}
+
 	public function getNameByMeta(int $meta) : string{
 		switch($meta){
 			case self::WATER_BOTTLE:

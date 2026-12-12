@@ -59,7 +59,14 @@ class Dirt extends Solid{
 		return [0 => "Dirt", 1 => "Coarse Dirt", 2 => "Podzol"][$this->meta & 0x03] ?? "Dirt";
 	}
 
+	public function getDrops(Item $item) : array {
+		return BlockCarrier::carrierDrops($this) ?? [[$this->id, $this->meta & 0x03, 1]];
+	}
+
 	public function onActivate(Item $item, ?Player $player = null){
+		if(BlockCarrier::onActivateCarrier($this, $item, $player)){
+			return true;
+		}
 		if($item->isHoe() and $this->meta === 0){ //载体/粗土/灰化土不耕地
 			$item->useOn($this, 2);
 			$this->getLevel()->setBlock($this, Block::get(Item::FARMLAND, 0), true);
@@ -68,5 +75,11 @@ class Dirt extends Solid{
 		}
 
 		return false;
+	}
+
+	public function onUpdate($type){
+		if($type === \pocketmine\level\Level::BLOCK_UPDATE_RANDOM){
+			BlockCarrier::tryOxidize($this);
+		}
 	}
 }

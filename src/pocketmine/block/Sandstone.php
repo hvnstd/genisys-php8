@@ -41,6 +41,10 @@ class Sandstone extends Solid{
 	}
 
 	public function getName() : string{
+		$carrier = BlockCarrier::displayName($this->id, $this->meta);
+		if($carrier !== null){
+			return $carrier; //meta 3-10 为功能方块载体
+		}
 		static $names = [
 			0 => "Sandstone",
 			1 => "Chiseled Sandstone",
@@ -55,6 +59,10 @@ class Sandstone extends Solid{
 	}
 
 	public function getDrops(Item $item) : array {
+		$carrier = BlockCarrier::carrierDrops($this);
+		if($carrier !== null){
+			return $carrier;
+		}
 		if($item->isPickaxe() >= 1){
 			return [
 				[$this->id, $this->meta & 0x03, 1],
@@ -64,4 +72,12 @@ class Sandstone extends Solid{
 		}
 	}
 
+
+	public function canBeActivated() : bool{
+		return BlockCarrier::isCarrier($this->id, $this->meta);
+	}
+
+	public function onActivate(Item $item, ?\pocketmine\Player $player = null){
+		return BlockCarrier::onActivateCarrier($this, $item, $player);
+	}
 }

@@ -3017,6 +3017,13 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 								$this->fishingHook->spawnToAll();
 							}
 						}
+					}elseif($item->getId() === Item::GOAT_HORN){
+						//山羊角:吹号(音符盒声近似,Java 客户端自带号角声需物品使用包,此处服务端广播)
+						$this->level->addSound(new \pocketmine\level\sound\NoteblockSound($this, 0, 6), $this->getViewers());
+						$this->sendMessage("呜——(山羊角)");
+					}elseif($item->getId() === Item::SPYGLASS){
+						//望远镜:PE 0.14 无缩放,Java 客户端长按自带缩放;服务端仅提示
+						$this->sendMessage("望远镜:Java 客户端长按右键缩放,PE 端无此功能");
 					}elseif($item->getId() === Item::SNOWBALL){
 						$nbt = new CompoundTag("", [
 							"Pos" => new ListTag("Pos", [
@@ -3129,7 +3136,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 						}else{
 							$thrownExpBottle->spawnToAll();
 						}
-					}elseif($item->getId() == Item::SPLASH_POTION and $this->server->allowSplashPotion){
+					}elseif(($item->getId() == Item::SPLASH_POTION or $item->getId() == Item::LINGERING_POTION) and $this->server->allowSplashPotion){
 						$nbt = new CompoundTag("", [
 							"Pos" => new ListTag("Pos", [
 								new DoubleTag("", $this->x),
@@ -3146,6 +3153,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 								new FloatTag("", $this->pitch)
 							]),
 							"PotionId" => new ShortTag("PotionId", $item->getDamage()),
+							"Lingering" => new \pocketmine\nbt\tag\ByteTag("Lingering", $item->getId() == Item::LINGERING_POTION ? 1 : 0),
 						]);
 
 						$f = 1.1;
@@ -3206,7 +3214,18 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 						if($this->startAction > -1 and $this->getDataFlag(self::DATA_FLAGS, self::DATA_FLAG_ACTION)){
 							if($this->inventory->getItemInHand()->getId() === Item::BOW){
 								$bow = $this->inventory->getItemInHand();
-								if($this->isSurvival() and !$this->inventory->contains(Item::get(Item::ARROW, 0, 1))){
+								//箭矢选择:普通箭优先,其次药箭(meta=药水类型),最后光灵箭
+								$arrowItem = null;
+								foreach($this->inventory->getContents() as $invItem){
+									if($invItem->getId() === Item::ARROW){
+										$arrowItem = $invItem;
+										break;
+									}
+									if($arrowItem === null and ($invItem->getId() === Item::TIPPED_ARROW or $invItem->getId() === Item::SPECTRAL_ARROW)){
+										$arrowItem = $invItem;
+									}
+								}
+								if($this->isSurvival() and $arrowItem === null){
 									$this->inventory->sendContents($this);
 									break;
 								}
@@ -3246,8 +3265,20 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 									$this->inventory->sendContents($this);
 								}else{
 									$ev->getProjectile()->setMotion($ev->getProjectile()->getMotion()->multiply($ev->getForce()));
+									if($arrowItem !== null and $arrowItem->getId() === Item::TIPPED_ARROW){
+										$spec = Potion::effectForMeta($arrowItem->getDamage());
+										if($spec !== null){
+											$ev->getProjectile()->hitEffectId = $spec[0];
+											$ev->getProjectile()->hitEffectAmplifier = $spec[1];
+											$ev->getProjectile()->hitEffectDuration = max(20, (int)($spec[2] / 8)); //药箭时长为药水 1/8
+										}
+									}elseif($arrowItem !== null and $arrowItem->getId() === Item::SPECTRAL_ARROW){
+										$ev->getProjectile()->hitEffectId = Effect::GLOWING;
+										$ev->getProjectile()->hitEffectAmplifier = 0;
+										$ev->getProjectile()->hitEffectDuration = 200;
+									}
 									if($this->isSurvival()){
-										$this->inventory->removeItem(Item::get(Item::ARROW, 0, 1));
+										$this->inventory->removeItem(Item::get($arrowItem->getId(), $arrowItem->getDamage(), 1));
 										$bow->setDamage($bow->getDamage() + 1);
 										if($bow->getDamage() >= 385){
 											$this->inventory->setItemInHand(Item::get(Item::AIR, 0, 0));
@@ -3522,6 +3553,33 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 				}
 
 				if($packet->action === InteractPacket::ACTION_RIGHT_CLICK){
+					$hand = $this->getInventory()->getItemInHand();
+					if($target instanceof Entity and $hand->getId() === Item::NAME_TAG){
+						//命名牌:用物品自定义名给生物命名(无改名则提示先用铁砧改名)
+						$name = $hand->getCustomName();
+						if($name === ""){
+							$this->sendMessage("命名牌:先在铁砧上改名再右键生物");
+						}else{
+							$target->setNameTag($name);
+							$target->setNameTagVisible(true);
+							if($this->isSurvival()){
+								$hand->setCount($hand->getCount() - 1);
+								$this->getInventory()->setItemInHand($hand->getCount() > 0 ? $hand : Item::get(Item::AIR));
+							}
+						}
+						break;
+					}
+					if($target instanceof Animal and $hand->getId() === Item::LEAD){
+						//拴绳简化:牵引状态存内存,生物 tick 时被拉向玩家(见 Animal::onUpdate 钩子约定 leashOwner)
+						if(isset($target->leashOwner) and $target->leashOwner === $this->getId()){
+							$target->leashOwner = null;
+							$this->sendMessage("已解开拴绳");
+						}else{
+							$target->leashOwner = $this->getId();
+							$this->sendMessage("已拴住 " . $target->getName() . "(再次右键解开)");
+						}
+						break;
+					}
 					if($target instanceof Villager and $this->isAlive() and $target->isAlive() and !$target->isBaby()){
 						$this->handleVillagerTrade($target);
 					}elseif($target instanceof Entity and method_exists($target, "interact")){

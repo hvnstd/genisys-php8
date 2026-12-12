@@ -84,6 +84,7 @@ class JavaEntityMap{
 		"pocketmine\\entity\\MinecartChest" => "chest_minecart",
 		//变体实体(与本体共用 PE NETWORK_ID,靠类为键区分真身)
 		"pocketmine\\entity\\Witch" => "witch",
+		"pocketmine\\entity\\AreaEffectCloud" => "area_effect_cloud",
 		"pocketmine\\entity\\WitherSkeleton" => "wither_skeleton",
 		"pocketmine\\entity\\Stray" => "stray",
 		"pocketmine\\entity\\Husk" => "husk",

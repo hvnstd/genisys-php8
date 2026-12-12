@@ -69,7 +69,7 @@ class Stone extends Solid{
 
 	public function getDrops(Item $item) : array {
 		if(BlockCarrier::isCarrier($this->id, $this->meta)){
-			//深板岩系载体:强化深板岩无掉落;深板岩本体掉圆石深板岩(精准采集掉自身)
+			//载体:强化深板岩(meta15)无掉落;深板岩(meta7)无精准掉圆石深板岩;其余走 carrierDrops
 			if($this->meta === 15){
 				return [];
 			}
@@ -79,7 +79,7 @@ class Stone extends Solid{
 			if($this->meta === 7 and $item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) === 0){
 				return [[Item::STONE, 8, 1]];
 			}
-			return [[Item::STONE, $this->meta, 1]];
+			return BlockCarrier::carrierDrops($this) ?? [[Item::STONE, $this->meta, 1]];
 		}
 		if($item->isPickaxe() >= Tool::TIER_WOODEN){
 			if($item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) > 0 and $this->getDamage() === 0){
@@ -95,4 +95,18 @@ class Stone extends Solid{
 		}
 	}
 
+
+	public function canBeActivated() : bool{
+		return BlockCarrier::isCarrier($this->id, $this->meta);
+	}
+
+	public function onActivate(Item $item, ?\pocketmine\Player $player = null){
+		return BlockCarrier::onActivateCarrier($this, $item, $player);
+	}
+
+	public function onUpdate($type){
+		if($type === \pocketmine\level\Level::BLOCK_UPDATE_RANDOM){
+			BlockCarrier::tryOxidize($this);
+		}
+	}
 }

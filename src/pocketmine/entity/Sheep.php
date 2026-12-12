@@ -86,7 +86,8 @@ class Sheep extends Animal implements Colorable{
 	
 	public function getDrops(){
 		$drops = [
-			ItemItem::get(ItemItem::WOOL, $this->getColor(), 1)
+			ItemItem::get(ItemItem::WOOL, $this->getColor(), 1),
+			ItemItem::get($this->isOnFire() ? ItemItem::COOKED_MUTTON : ItemItem::MUTTON, 0, mt_rand(1, 2))
 		];
 		return $drops;
 	}
