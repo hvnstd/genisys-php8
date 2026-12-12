@@ -209,10 +209,11 @@ class Config{
 						break;
 				}
 
-				if($async){
-					Server::getInstance()->getScheduler()->scheduleAsyncTask(new FileWriteTask($this->file, $content));
-				}else{
-					file_put_contents($this->file, $content);
+				//Always synchronous+atomic, ignoring $async: queued async
+				//writes raced later sync writes to the same file and were
+				//dropped on shutdown. Config files are small.
+				if($content === false or !FileWriteTask::writeAtomically($this->file, (string) $content)){
+					throw new \RuntimeException("Failed to write config file");
 				}
 			}catch(\Throwable $e){
 				$logger = Server::getInstance()->getLogger();

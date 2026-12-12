@@ -4554,15 +4554,10 @@ class JavaSession implements ChunkLoader{
 			if(!is_dir($dir)){
 				@mkdir($dir, 0777, true);
 			}
-			$tmp = $path . ".tmp." . $this->sessionId . "." . mt_rand(1000, 999999);
-			if(@file_put_contents($tmp, $json) === false){
-				return;
-			}
-			if(DIRECTORY_SEPARATOR === "\\" and is_file($path)){
-				@unlink($path); //Windows rename 不能覆盖已存在文件
-			}
-			if(!@rename($tmp, $path)){
-				@unlink($tmp);
+			//统一走原子写:旧实现 Windows 先 unlink 再 rename,中间崩溃
+			//玩家数据直接消失;writeAtomically 有回滚。
+			if(!\pocketmine\scheduler\FileWriteTask::writeAtomically($path, $json)){
+				Server::getInstance()->getLogger()->warning("[Java] player data save failed for {$this->username}: atomic write failed");
 			}
 		}catch(\Throwable $e){
 			Server::getInstance()->getLogger()->warning("[Java] player data save failed for {$this->username}: " . $e->getMessage());

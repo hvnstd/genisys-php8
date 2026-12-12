@@ -1141,9 +1141,18 @@ class Level implements ChunkManager, Metadatable{
 	public function saveChunks(){
 		foreach($this->chunks as $chunk){
 			if($chunk->hasChanged()){
-				$this->provider->setChunk($chunk->getX(), $chunk->getZ(), $chunk);
-				$this->provider->saveChunk($chunk->getX(), $chunk->getZ());
-				$chunk->setChanged(false);
+				try{
+					$this->provider->setChunk($chunk->getX(), $chunk->getZ(), $chunk);
+					if($this->provider->saveChunk($chunk->getX(), $chunk->getZ())){
+						$chunk->setChanged(false);
+					}else{
+						$this->server->getLogger()->error("Failed to save chunk " . $chunk->getX() . "," . $chunk->getZ() . " in level " . $this->getName() . ", keeping it marked changed for retry");
+					}
+				}catch(\Throwable $e){
+					//One bad chunk must not abort saving the rest, and must
+					//stay marked changed so the next autosave retries it.
+					$this->server->getLogger()->error("Error saving chunk " . $chunk->getX() . "," . $chunk->getZ() . " in level " . $this->getName() . ": " . $e->getMessage());
+				}
 			}
 		}
 	}
@@ -2999,6 +3008,13 @@ class Level implements ChunkManager, Metadatable{
 			$logger->error($this->server->getLanguage()->translateString("pocketmine.level.chunkUnloadError", [$e->getMessage()]));
 			if($logger instanceof MainLogger){
 				$logger->logException($e);
+			}
+			if($trySave and $this->getAutoSave()){
+				//Saving failed: keep the chunk loaded instead of silently
+				//dropping its unsaved changes. It stays in the unload
+				//queue / will be retried by the next autosave.
+				$this->timings->doChunkUnload->stopTiming();
+				return false;
 			}
 		}
 

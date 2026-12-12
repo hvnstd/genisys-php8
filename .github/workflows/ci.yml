@@ -13,6 +13,7 @@ name: CI
 #   test-java-chunk-single-value.php  chunk serializer palettes
 #   test-java-entity-map.php          entity class->Java name mapping
 #   test-known-bugs.php               metadata/CraftingData regressions
+#   test-persistence.php              atomic write/region round-trip, corrupt quarantine
 # Excluded (need a live server on 127.0.0.1:25565, run manually):
 #   test-java-status-client.php, test-java-login-client.php,
 #   test-java-play-client.php, test-java-strict-join.php
@@ -73,7 +74,8 @@ jobs:
             tools-port/test-java-framing-audit.php \
             tools-port/test-java-chunk-single-value.php \
             tools-port/test-java-entity-map.php \
-            tools-port/test-known-bugs.php
+            tools-port/test-known-bugs.php \
+            tools-port/test-persistence.php
           do
             echo "== $t"
             if php "$t"; then
