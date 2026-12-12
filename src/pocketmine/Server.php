@@ -185,6 +185,7 @@ use pocketmine\utils\ServerException;
 use pocketmine\utils\ServerKiller;
 use pocketmine\utils\Terminal;
 use pocketmine\utils\TextFormat;
+use pocketmine\utils\WorldBackup;
 //use pocketmine\utils\TextWrapper;
 use pocketmine\utils\Utils;
 use pocketmine\utils\UUID;
@@ -2189,6 +2190,20 @@ class Server{
 			Generator::addGenerator(\pocketmine\level\generator\End::class, "end");
 			Generator::addGenerator(\pocketmine\level\generator\End::class, "the_end");
 
+			//Apply a scheduled world backup restore before any level is loaded
+			try{
+				$backupDir = (string) $this->getProperty("backup.directory", "backups");
+				if($backupDir === ""){
+					$backupDir = "backups";
+				}
+				if($backupDir[0] !== "/" and !preg_match('/^[A-Za-z]:[\\\\\/]/', $backupDir)){
+					$backupDir = $this->getDataPath() . $backupDir;
+				}
+				WorldBackup::applyPendingRestore($this->getDataPath(), rtrim($backupDir, "/\\") . DIRECTORY_SEPARATOR, $this->logger);
+			}catch(\Throwable $e){
+				$this->logger->critical("[Backup] Failed to apply pending restore: " . $e->getMessage());
+			}
+
 			foreach((array) $this->getProperty("worlds", []) as $name => $worldSetting){
 				if($this->loadLevel($name) === false){
 					$seed = $this->getProperty("worlds.$name.seed", time());
@@ -2254,6 +2269,19 @@ class Server{
 
 			if($this->getProperty("ticks-per.autosave", 6000) > 0){
 				$this->autoSaveTicks = (int) $this->getProperty("ticks-per.autosave", 6000);
+			}
+
+			$backupInterval = (int) $this->getProperty("backup.interval-minutes", 0);
+			if($backupInterval > 0){
+				$this->scheduler->scheduleRepeatingTask(new CallbackTask(function(){
+					try{
+						$r = (new WorldBackup($this))->create("", true);
+						$this->logger->info("[Backup] Scheduled backup " . $r["name"] . " created (" . $r["files"] . " files)");
+					}catch(\Throwable $e){
+						$this->logger->critical("[Backup] Scheduled backup failed: " . $e->getMessage());
+					}
+				}), $backupInterval * 60 * 20);
+				$this->logger->info("[Backup] Scheduled world backup every $backupInterval minute(s), keeping " . max(1, (int) $this->getProperty("backup.keep", 7)) . " unprotected backup(s)");
 			}
 
 			$this->enablePlugins(PluginLoadOrder::POSTWORLD);

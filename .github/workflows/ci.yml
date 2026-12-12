@@ -76,6 +76,7 @@ jobs:
             tools-port/test-java-entity-map.php \
             tools-port/test-known-bugs.php \
             tools-port/test-persistence.php
+            tools-port/test-world-backup.php
           do
             echo "== $t"
             if php "$t"; then
