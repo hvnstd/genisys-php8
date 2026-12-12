@@ -162,8 +162,11 @@ class Config{
 						break;
 					}
 				}
-				$corrupt = $meaningful and !is_array($this->config);
-				if(!$corrupt and $this->config !== [] and in_array($this->type, [Config::YAML, Config::JSON, Config::SERIALIZED], true)){
+				//NOTE: && not "and" -- "and" binds looser than "=", so
+				//$corrupt = $meaningful and ... would assign $meaningful
+				//itself and flag every non-empty file as corrupt.
+				$corrupt = $meaningful && !is_array($this->config);
+				if(!$corrupt and is_array($this->config) and $this->config !== [] and in_array($this->type, [Config::YAML, Config::JSON, Config::SERIALIZED], true)){
 					//A config is a map. A non-empty result with only integer
 					//keys is a top-level scalar/list, not a config: e.g. the
 					//Spyc yaml polyfill wraps "this is not a config" into
