@@ -29,7 +29,9 @@ class StillLava extends Lava{
 
 	public function onUpdate($type){
 		if($type == Level::BLOCK_UPDATE_NORMAL){
-			parent::onUpdate($type);
+			//静止液体被扰动时转为流动 id 再调度,否则 SCHEDULED 被吞永不流动
+			$this->getLevel()->setBlock($this, Block::get(self::LAVA, $this->getDamage()), true);
+			$this->getLevel()->scheduleUpdate($this, $this->tickRate());
 		}
 	}
 

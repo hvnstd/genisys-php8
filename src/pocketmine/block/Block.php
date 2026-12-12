@@ -780,7 +780,7 @@ self::$list[self::GLITCH_STONE] = GlitchStone::class;
 	}
 
 	public function canNeighborBurn(){
-		for($face = 0; $face < 5; $face++){
+		for($face = 0; $face < 6; $face++){ //含东面
 			if($this->getSide($face)->getBurnChance() > 0){
 				return true;
 			}

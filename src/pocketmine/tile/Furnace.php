@@ -184,6 +184,10 @@ class Furnace extends Spawnable implements InventoryHolder, Container, Nameable{
 		return $this->inventory;
 	}
 
+	public function getRealInventory(){
+		return $this->inventory;
+	}
+
 	protected function checkFuel(Item $fuel){
 		$this->server->getPluginManager()->callEvent($ev = new FurnaceBurnEvent($this, $fuel, $fuel->getFuelTime()));
 
@@ -199,9 +203,12 @@ class Furnace extends Spawnable implements InventoryHolder, Container, Nameable{
 		}
 
 		if($this->namedtag["BurnTime"] > 0 and $ev->isBurning()){
+			$isLavaBucket = $fuel->getId() === Item::BUCKET and $fuel->getDamage() === Item::LAVA;
 			$fuel->setCount($fuel->getCount() - 1);
 			if($fuel->getCount() === 0){
-				$fuel = Item::get(Item::AIR, 0, 0);
+				$fuel = $isLavaBucket ? Item::get(Item::BUCKET, 0, 1) : Item::get(Item::AIR, 0, 0);
+			}elseif($isLavaBucket){
+				$this->getLevel()->dropItem($this->add(0.5, 0.5, 0.5), Item::get(Item::BUCKET, 0, 1));
 			}
 			$this->inventory->setFuel($fuel);
 		}
@@ -210,6 +217,9 @@ class Furnace extends Spawnable implements InventoryHolder, Container, Nameable{
 	public function onUpdate(){
 		if($this->closed === true){
 			return false;
+		}
+		if(\pocketmine\network\java\JavaSession::isContainerLockedByJava((int) $this->x, (int) $this->y, (int) $this->z)){
+			return true; //Java 会话占用期间由 Java 状态机熔炼,PE tile 暂停防双熔;保持调度以便解锁后恢复
 		}
 
 		$this->timings->startTiming();

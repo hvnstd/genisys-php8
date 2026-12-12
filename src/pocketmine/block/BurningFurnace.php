@@ -127,6 +127,9 @@ class BurningFurnace extends Solid{
 				return true;
 			}
 
+			if(\pocketmine\network\java\JavaSession::isContainerLockedByJava((int) $this->x, (int) $this->y, (int) $this->z)){
+				return true; //Java 玩家占用中,防跨协议复制
+			}
 			$player->addWindow($furnace->getInventory());
 		}
 

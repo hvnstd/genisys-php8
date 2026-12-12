@@ -179,8 +179,8 @@ class RedstoneSource extends Flowable{
 						if(!$ignoreWire and $pos->getId() == self::REDSTONE_WIRE){
 							/** @var RedstoneWire $pos */
 							$cb = $pos->getUnconnectedSide();
-							if(!$cb[0]) return false;
-							if($this->equals($pos->getSide($cb[0]))) return true;
+							if($cb[0] !== false and $this->equals($pos->getSide($cb[0]))) return true;
+							//该方向电线不给本方块供电时继续检查其它方向,不能提前判无电
 						}
 					}
 				}

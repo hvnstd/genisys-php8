@@ -810,7 +810,11 @@ class Level implements ChunkManager, Metadatable{
 			}
 			//先摘索引再执行:onUpdate 里对同一位置重新 scheduleUpdate 才能正常入队
 			unset($this->updateQueueIndex[$index]);
-			$this->getBlock($pos)->onUpdate(self::BLOCK_UPDATE_SCHEDULED);
+			try{
+				$this->getBlock($pos)->onUpdate(self::BLOCK_UPDATE_SCHEDULED);
+			}catch(\Throwable $e){
+				$this->server->getLogger()->critical("Scheduled block update error at " . $pos . ": " . $e->getMessage());
+			}
 			if(microtime(true) >= $scheduledDeadline){
 				break;
 			}
@@ -821,8 +825,17 @@ class Level implements ChunkManager, Metadatable{
 		//Update entities that need update
 		Timings::$tickEntityTimer->startTiming();
 		foreach($this->updateEntities as $id => $entity){
-			if($entity->closed or !$entity->onUpdate($currentTick)){
-				unset($this->updateEntities[$id]);
+			try{
+				if($entity->closed or !$entity->onUpdate($currentTick)){
+					unset($this->updateEntities[$id]);
+				}
+			}catch(\Throwable $e){
+				//单实体异常不能拖垮整世界 tick;连续异常的实体强制关闭
+				$this->server->getLogger()->critical("Entity tick error (" . get_class($entity) . " #" . $id . "): " . $e->getMessage());
+				if(++$entity->tickErrorCount >= 5){
+					unset($this->updateEntities[$id]);
+					try{ $entity->close(); }catch(\Throwable $ignored){}
+				}
 			}
 		}
 		Timings::$tickEntityTimer->stopTiming();
@@ -833,7 +846,12 @@ class Level implements ChunkManager, Metadatable{
 		//Update tiles that need update
 		if(count($this->updateTiles) > 0){
 			foreach($this->updateTiles as $id => $tile){
-				if($tile->onUpdate() !== true){
+				try{
+					if($tile->closed or $tile->onUpdate() !== true){
+						unset($this->updateTiles[$id]);
+					}
+				}catch(\Throwable $e){
+					$this->server->getLogger()->critical("Tile tick error (" . get_class($tile) . "): " . $e->getMessage());
 					unset($this->updateTiles[$id]);
 				}
 			}
@@ -1062,8 +1080,8 @@ class Level implements ChunkManager, Metadatable{
 				foreach($chunk->getSections() as $section){
 					if(!($section instanceof EmptyChunkSection)){
 						$Y = $section->getY();
-						$k = mt_rand(0, 0x7fffffff);
-						for($i = 0; $i < 3; ++$i, $k >>= 10){
+						for($i = 0; $i < 3; ++$i){
+							$k = mt_rand(0, 0x7fffffff);
 							$x = $k & 0x0f;
 							$y = ($k >> 8) & 0x0f;
 							$z = ($k >> 16) & 0x0f;
@@ -1085,8 +1103,8 @@ class Level implements ChunkManager, Metadatable{
 			}else{
 				for($Y = 0; $Y < 8 and ($Y < 3 or $blockTest !== 0); ++$Y){
 					$blockTest = 0;
-					$k = mt_rand(0, 0x7fffffff);
-					for($i = 0; $i < 3; ++$i, $k >>= 10){
+					for($i = 0; $i < 3; ++$i){
+						$k = mt_rand(0, 0x7fffffff);
 						$x = $k & 0x0f;
 						$y = ($k >> 8) & 0x0f;
 						$z = ($k >> 16) & 0x0f;
@@ -1188,6 +1206,9 @@ class Level implements ChunkManager, Metadatable{
 	 * @param int     $delay
 	 */
 	public function scheduleUpdate(Vector3 $pos, $delay){
+		if($pos->y < 0 or $pos->y >= 128){
+			return;
+		}
 		//索引存绝对到期 tick(旧实现存相对 delay,跨 tick 比较会误判并插入重复条目)
 		//delay 小于 1 时按 1 处理:计划更新不在调度它的同一个 tick 内执行,
 		//避免 drain 期间 delay=0 自重调度造成同 tick 连锁
@@ -1375,14 +1396,17 @@ class Level implements ChunkManager, Metadatable{
 	*/
 
 	public function getFullLight(Vector3 $pos){
-		$chunk = $this->getChunk(((int) $pos->x >> 4), ((int) $pos->z >> 4), false);
+		if($pos->y < 0 or $pos->y >= 128){
+			return 15;
+		}
+		$x = (int) floor($pos->x); $y = (int) floor($pos->y); $z = (int) floor($pos->z);
+		$chunk = $this->getChunk($x >> 4, $z >> 4, false);
 		$level = 0;
 		if($chunk instanceof FullChunk){
-			$level = $chunk->getBlockSkyLight($pos->x & 0x0f, $pos->y & 0x7f, $pos->z & 0x0f);
-			//TODO: decrease light level by time of day
-			if($level < 15){
-				$level = max($chunk->getBlockLight($pos->x & 0x0f, $pos->y & 0x7f, $pos->z & 0x0f));
-			}
+			$level = max(
+				$chunk->getBlockSkyLight($x & 0x0f, $y & 0x7f, $z & 0x0f),
+				$chunk->getBlockLight($x & 0x0f, $y & 0x7f, $z & 0x0f)
+			);
 		}
 
 		return $level;
@@ -1396,7 +1420,11 @@ class Level implements ChunkManager, Metadatable{
 	 * @return int bitmap, (id << 4) | data
 	 */
 	public function getFullBlock($x, $y, $z){
-		return $this->getChunk(((int) $x >> 4), ((int) $z >> 4), false)->getFullBlock($x & 0x0f, $y & 0x7f, $z & 0x0f);
+		if($y < 0 or $y >= 128){
+			return 0;
+		}
+		$chunk = $this->getChunk(((int) floor($x)) >> 4, ((int) floor($z)) >> 4, false);
+		return $chunk === null ? 0 : $chunk->getFullBlock(((int) $x) & 0x0f, ((int) $y) & 0x7f, ((int) $z) & 0x0f);
 	}
 
 	/**
@@ -1410,10 +1438,11 @@ class Level implements ChunkManager, Metadatable{
 	public function getBlock(Vector3 $pos, $cached = true){
 		$pos = $pos->floor();
 		$index = Level::blockHash($pos->x, $pos->y, $pos->z);
-		if($cached and isset($this->blockCache[$index])){
+		$loaded = $pos->y >= 0 and $pos->y < 128 and isset($this->chunks[$chunkIndex = Level::chunkHash(((int) $pos->x) >> 4, ((int) $pos->z) >> 4)]);
+		if($cached and $loaded and isset($this->blockCache[$index])){
 			return $this->blockCache[$index];
-		}elseif($pos->y >= 0 and $pos->y < 128 and isset($this->chunks[$chunkIndex = Level::chunkHash(((int) $pos->x >> 4), ((int) $pos->z >> 4))])){
-			$fullState = $this->chunks[$chunkIndex]->getFullBlock($pos->x & 0x0f, $pos->y & 0x7f, $pos->z & 0x0f);
+		}elseif($loaded){
+			$fullState = $this->chunks[$chunkIndex]->getFullBlock(((int) $pos->x) & 0x0f, ((int) $pos->y) & 0x7f, ((int) $pos->z) & 0x0f);
 		}else{
 			$fullState = 0;
 		}
@@ -1425,7 +1454,10 @@ class Level implements ChunkManager, Metadatable{
 		$block->z = $pos->z;
 		$block->level = $this;
 
-		return $this->blockCache[$index] = $block;
+		if($loaded){ //越界/未加载 Air 不入缓存,防 blockHash y 掩码撞键毒化
+			$this->blockCache[$index] = $block;
+		}
+		return $block;
 	}
 
 	public function updateAllLight(Vector3 $pos){
@@ -2171,6 +2203,7 @@ class Level implements ChunkManager, Metadatable{
 	 * @return int 0-255
 	 */
 	public function getBlockIdAt(int $x, int $y, int $z) :int{
+		if($y < 0 or $y >= 128){ return 0; }
 		return $this->getChunk(((int) $x >> 4), ((int) $z >> 4), true)->getBlockId($x & 0x0f, $y & 0x7f, $z & 0x0f);
 	}
 
@@ -2183,6 +2216,7 @@ class Level implements ChunkManager, Metadatable{
 	 * @param int $id 0-255
 	 */
 	public function setBlockIdAt(int $x, int $y, int $z, int $id){
+		if($y < 0 or $y >= 128){ return; }
 		unset($this->blockCache[Level::blockHash($x, $y, $z)]);
 		$this->markChunkAsyncModified((int) $x >> 4, (int) $z >> 4);
 		$this->getChunk(((int) $x >> 4), ((int) $z >> 4), true)->setBlockId($x & 0x0f, $y & 0x7f, $z & 0x0f, $id & 0xff);
@@ -2206,6 +2240,7 @@ class Level implements ChunkManager, Metadatable{
 	 * @return int 16-bit
 	 */
 	public function getBlockExtraDataAt($x, $y, $z){
+		if($y < 0 or $y >= 128){ return 0; }
 		return $this->getChunk(((int) $x >> 4), ((int) $z >> 4), true)->getBlockExtraData($x & 0x0f, $y & 0x7f, $z & 0x0f);
 	}
 
@@ -2219,6 +2254,7 @@ class Level implements ChunkManager, Metadatable{
 	 * @param int $data
 	 */
 	public function setBlockExtraDataAt($x, $y, $z, $id, $data){
+		if($y < 0 or $y >= 128){ return; }
 		$this->markChunkAsyncModified((int) $x >> 4, (int) $z >> 4);
 		$this->getChunk(((int) $x >> 4), ((int) $z >> 4), true)->setBlockExtraData($x & 0x0f, $y & 0x7f, $z & 0x0f, ($data << 8) | $id);
 
@@ -2235,6 +2271,7 @@ class Level implements ChunkManager, Metadatable{
 	 * @return int 0-15
 	 */
 	public function getBlockDataAt(int $x, int $y, int $z) : int{
+		if($y < 0 or $y >= 128){ return 0; }
 		return $this->getChunk(((int) $x >> 4), ((int) $z >> 4), true)->getBlockData($x & 0x0f, $y & 0x7f, $z & 0x0f);
 	}
 
@@ -2247,6 +2284,7 @@ class Level implements ChunkManager, Metadatable{
 	 * @param int $data 0-15
 	 */
 	public function setBlockDataAt(int $x, int $y, int $z, int $data){
+		if($y < 0 or $y >= 128){ return; }
 		unset($this->blockCache[Level::blockHash($x, $y, $z)]);
 		$this->markChunkAsyncModified((int) $x >> 4, (int) $z >> 4);
 		$this->getChunk(((int) $x >> 4), ((int) $z >> 4), true)->setBlockData($x & 0x0f, $y & 0x7f, $z & 0x0f, $data & 0x0f);
@@ -2270,7 +2308,8 @@ class Level implements ChunkManager, Metadatable{
 	 * @return int 0-15
 	 */
 	public function getBlockSkyLightAt($x, $y, $z){
-		return $this->getChunk(((int) $x >> 4), ((int) $z >> 4), true)->getBlockSkyLight($x & 0x0f, $y & 0x7f, $z & 0x0f);
+		if($y < 0 or $y >= 128){ return 0; }
+		$c = $this->getChunk(((int) floor($x)) >> 4, ((int) floor($z)) >> 4, false); return $c === null ? 15 : $c->getBlockSkyLight($x & 0x0f, $y & 0x7f, $z & 0x0f);
 	}
 
 	/**
@@ -2282,7 +2321,8 @@ class Level implements ChunkManager, Metadatable{
 	 * @param int $level 0-15
 	 */
 	public function setBlockSkyLightAt($x, $y, $z, $level){
-		$this->getChunk(((int) $x >> 4), ((int) $z >> 4), true)->setBlockSkyLight($x & 0x0f, $y & 0x7f, $z & 0x0f, $level & 0x0f);
+		if($y < 0 or $y >= 128){ return; }
+		($c = $this->getChunk(((int) floor($x)) >> 4, ((int) floor($z)) >> 4, false)) !== null and $c->setBlockSkyLight($x & 0x0f, $y & 0x7f, $z & 0x0f, $level & 0x0f);
 	}
 
 	/**
@@ -2295,7 +2335,8 @@ class Level implements ChunkManager, Metadatable{
 	 * @return int 0-15
 	 */
 	public function getBlockLightAt($x, $y, $z){
-		return $this->getChunk(((int) $x >> 4), ((int) $z >> 4), true)->getBlockLight($x & 0x0f, $y & 0x7f, $z & 0x0f);
+		if($y < 0 or $y >= 128){ return 0; }
+		$c = $this->getChunk(((int) floor($x)) >> 4, ((int) floor($z)) >> 4, false); return $c === null ? 0 : $c->getBlockLight($x & 0x0f, $y & 0x7f, $z & 0x0f);
 	}
 
 	/**
@@ -2307,7 +2348,8 @@ class Level implements ChunkManager, Metadatable{
 	 * @param int $level 0-15
 	 */
 	public function setBlockLightAt($x, $y, $z, $level){
-		$this->getChunk(((int) $x >> 4), ((int) $z >> 4), true)->setBlockLight($x & 0x0f, $y & 0x7f, $z & 0x0f, $level & 0x0f);
+		if($y < 0 or $y >= 128){ return; }
+		($c = $this->getChunk(((int) floor($x)) >> 4, ((int) floor($z)) >> 4, false)) !== null and $c->setBlockLight($x & 0x0f, $y & 0x7f, $z & 0x0f, $level & 0x0f);
 	}
 
 	/**
@@ -2749,9 +2791,15 @@ class Level implements ChunkManager, Metadatable{
 					continue;
 				}
 				$this->timings->syncChunkSendPrepareTimer->startTiming();
-				$task = $this->provider->requestChunkTask($x, $z);
-				if($task !== null){
-					$this->server->getScheduler()->scheduleAsyncTask($task);
+				try{
+					$task = $this->provider->requestChunkTask($x, $z);
+					if($task !== null){
+						$this->server->getScheduler()->scheduleAsyncTask($task);
+					}
+				}catch(\Throwable $e){
+					//清标记,否则该区块永远发不出去且队列泄漏
+					unset($this->chunkSendTasks[$index], $this->chunkSendQueue[$index]);
+					$this->server->getLogger()->error("Chunk request error ($x,$z): " . $e->getMessage());
 				}
 				$this->timings->syncChunkSendPrepareTimer->stopTiming();
 			}
@@ -2797,13 +2845,11 @@ class Level implements ChunkManager, Metadatable{
 			throw new LevelException("Invalid Entity level");
 		}
 
+		//只摘索引:kill() 会掉落+给经验,区块卸载/跨世界传送时调用会刷物品;
+		//死亡掉落只由伤害致死路径(Living::kill)触发
 		if($entity instanceof Player){
 			unset($this->players[$entity->getId()]);
 			$this->checkSleep();
-		}elseif($entity instanceof XPOrb){
-			$entity->close();
-		}else{
-			$entity->kill();
 		}
 
 		unset($this->entities[$entity->getId()]);
@@ -2993,13 +3039,18 @@ class Level implements ChunkManager, Metadatable{
 					$loader->onChunkUnloaded($chunk);
 				}
 			}
-			$this->provider->unloadChunk($x, $z, $safe);
+			if($this->provider->unloadChunk($x, $z, $safe) === false){
+				$this->timings->doChunkUnload->stopTiming();
+				return false; //provider 拒绝卸载(如有玩家在内),保留区块下轮重试
+			}
 		}catch(\Throwable $e){
 			$logger = $this->server->getLogger();
 			$logger->error($this->server->getLanguage()->translateString("pocketmine.level.chunkUnloadError", [$e->getMessage()]));
 			if($logger instanceof MainLogger){
 				$logger->logException($e);
 			}
+			$this->timings->doChunkUnload->stopTiming();
+			return false; //保存/卸载异常时保留区块,避免未保存修改丢失
 		}
 
 		unset($this->chunks[$index]);

@@ -94,6 +94,7 @@ class Cactus extends Transparent{
 							if(!$ev->isCancelled()){
 								$this->getLevel()->setBlock($b, $ev->getNewState(), true);
 							}
+							break; //一次只长一格
 						}
 					}
 					$this->meta = 0;

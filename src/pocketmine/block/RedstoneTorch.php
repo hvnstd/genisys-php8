@@ -197,7 +197,9 @@ class RedstoneTorch extends RedstoneSource{
 
 				return Level::BLOCK_UPDATE_NORMAL;
 			}
-			$this->activate([$faces[$side]]);
+			if($this->id === self::REDSTONE_TORCH){
+				$this->activate([$faces[$side]]);
+			}
 		}
 
 		if($type == Level::BLOCK_UPDATE_SCHEDULED){

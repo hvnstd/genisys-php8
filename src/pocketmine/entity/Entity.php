@@ -206,6 +206,8 @@ abstract class Entity extends Location implements Metadatable{
 	protected $server;
 
 	public $closed = false;
+	/** @var int tick 异常计数,Level 熔断用 */
+	public $tickErrorCount = 0;
 
 	/** @var \pocketmine\event\TimingsHandler */
 	protected $timings;
@@ -997,8 +999,9 @@ abstract class Entity extends Location implements Metadatable{
 
 		$this->timings->stopTiming();
 
-		//if($this->isStatic())
-		return $hasUpdate;
+		//存活实体持续 tick:返回 hasUpdate 会让静止生物/掉落物/箭被移出
+		//updateEntities 后永冻(age 不涨、永不消失、尸体不清理)
+		return true;
 		//return !($this instanceof Player);
 	}
 
@@ -1456,14 +1459,14 @@ abstract class Entity extends Location implements Metadatable{
 	}
 
 	protected function checkChunks(){
-		if($this->chunk === null or ($this->chunk->getX() !== ((int) $this->x >> 4) or $this->chunk->getZ() !== ((int) $this->z >> 4))){
+		if($this->chunk === null or ($this->chunk->getX() !== (((int) floor($this->x)) >> 4) or $this->chunk->getZ() !== (((int) floor($this->z)) >> 4))){
 			if($this->chunk !== null){
 				$this->chunk->removeEntity($this);
 			}
-			$this->chunk = $this->level->getChunk(((int) $this->x >> 4), ((int) $this->z >> 4), true);
+			$this->chunk = $this->level->getChunk((((int) floor($this->x)) >> 4), (((int) floor($this->z)) >> 4), true);
 
 			if(!$this->justCreated){
-				$newChunk = $this->level->getChunkPlayers(((int) $this->x >> 4), ((int) $this->z >> 4));
+				$newChunk = $this->level->getChunkPlayers((((int) floor($this->x)) >> 4), (((int) floor($this->z)) >> 4));
 				foreach($this->hasSpawned as $player){
 					if(!isset($newChunk[$player->getLoaderId()])){
 						$this->despawnFrom($player);

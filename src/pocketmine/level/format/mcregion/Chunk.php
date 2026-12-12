@@ -392,7 +392,7 @@ class Chunk extends BaseFullChunk{
 		$entities = [];
 
 		foreach($this->getEntities() as $entity){
-			if(!($entity instanceof Player) and !$entity->closed){
+			if(!($entity instanceof Player) and !$entity->closed and $entity->isAlive()){ //尸体不入存档,防满血复活刷掉落
 				$entity->saveNBT();
 				$entities[] = $entity->namedtag;
 			}

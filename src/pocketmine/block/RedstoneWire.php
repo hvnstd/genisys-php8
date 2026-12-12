@@ -64,7 +64,10 @@ class RedstoneWire extends RedstoneSource{
 			/** @var RedstoneSource $block */
 			$block = $this->getSide($side);
 			if($block instanceof RedstoneSource){
-				if(($block->getStrength() > $strength) and $block->isActivated($this)) $strength = $block->getStrength();
+				if($block->isActivated($this)){
+					$effective = $block->getId() === self::REDSTONE_WIRE ? $block->getStrength() - 1 : $block->getStrength();
+					if($effective > $strength) $strength = $effective;
+				}
 				$hasChecked[$side] = true;
 			}
 		}
@@ -75,7 +78,7 @@ class RedstoneWire extends RedstoneSource{
 			if(!$bool){
 				$block = $this->getLevel()->getBlock($baseBlock->getSide($side));
 				if($block->getId() == $this->id){
-					if($block->getStrength() > $strength) $strength = $block->getStrength();
+					if($block->getStrength() - 1 > $strength) $strength = $block->getStrength() - 1;
 					$hasChecked[$side] = true;
 				}
 			}
@@ -87,7 +90,7 @@ class RedstoneWire extends RedstoneSource{
 			if(!$bool){
 				$block = $this->getLevel()->getBlock($baseBlock->getSide($side));
 				if($block->getId() == $this->id){
-					if($block->getStrength() > $strength) $strength = $block->getStrength();
+					if($block->getStrength() - 1 > $strength) $strength = $block->getStrength() - 1;
 					$hasChecked[$side] = true;
 				}
 			}
@@ -324,7 +327,7 @@ class RedstoneWire extends RedstoneSource{
 				}
 			}else{
 				if($strength <= 0) return $hasUpdated;
-				if($type == self::PLACE) $strength = $this->getHighestStrengthAround() - 1;
+				if($type == self::PLACE) $strength = $this->getHighestStrengthAround();
 				if($type == self::ON) $type = self::PLACE;
 				if($this->getStrength() < $strength){
 					$this->meta = $strength;
@@ -407,7 +410,7 @@ class RedstoneWire extends RedstoneSource{
 
 	public function place(Item $item, Block $block, Block $target, $face, $fx, $fy, $fz, ?Player $player = null){
 		$down = $this->getSide(Vector3::SIDE_DOWN);
-		if($down instanceof Transparent and $down->getId() != Block::INACTIVE_REDSTONE_LAMP and $down->getId() != Block::ACTIVE_REDSTONE_LAMP) return;
+		if($down instanceof Transparent and $down->getId() != Block::INACTIVE_REDSTONE_LAMP and $down->getId() != Block::ACTIVE_REDSTONE_LAMP) return false;
 		else{
 			$this->getLevel()->setBlock($block, $this, true, false);
 			$this->calcSignal(15, self::PLACE);

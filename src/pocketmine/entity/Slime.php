@@ -47,7 +47,7 @@ class Slime extends Living{
 	
 	public function getDrops(){
 		$drops = array(ItemItem::get(ItemItem::SLIMEBALL, 0, 1));
-		if ($this->lastDamageCause instanceof EntityDamageByEntityEvent and $this->lastDamageCause->getEntity() instanceof Player) {
+		if ($this->lastDamageCause instanceof EntityDamageByEntityEvent and $this->lastDamageCause->getDamager() instanceof Player) {
 			if (\mt_rand(0, 199) < 5) {
 				switch (\mt_rand(0, 2)) {
 					case 0:

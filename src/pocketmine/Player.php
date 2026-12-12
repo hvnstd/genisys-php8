@@ -1657,8 +1657,14 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 						$pk->target = $entity->getId();
 						$this->dataPacket($pk);
 
-						$this->inventory->addItem(clone $item);
-						$entity->kill();
+						$left = $this->inventory->addItem(clone $item);
+						if(count($left) === 0){
+							$entity->kill();
+						}else{
+							//背包只能装下一部分时,剩余数量留在掉落物实体上,不能蒸发
+							$remain = reset($left);
+							$item->setCount($remain->getCount());
+						}
 					}
 				}
 			}
@@ -3573,7 +3579,8 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 									break;
 								}
 
-							}elseif($ingredient !== null and $item->getId() !== 0){
+							}elseif($ingredient !== null){
+								//配方要求此格有原料但客户端格为空:不能放行(免费合成)
 								$canCraft = false;
 								break;
 							}
@@ -3613,8 +3620,22 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 				}
 
 				/** @var Item[] $ingredients */
-				$canCraft = true;//0.13.1ÃÂÃÂ¥ÃÂÃÂ¤ÃÂÃÂ§ÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ©ÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ¬ÃÂÃÂ¥ÃÂÃÂÃÂÃÂ°ÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ¹ÃÂÃÂ¥ÃÂÃÂÃÂÃÂºÃÂÃÂ§ÃÂÃÂÃÂÃÂ°ÃÂÃÂ©ÃÂÃÂÃÂÃÂ®ÃÂÃÂ©ÃÂÃÂ¢ÃÂÃÂ,ÃÂÃÂ¦ÃÂÃÂÃÂÃÂ ÃÂÃÂ¦ÃÂÃÂ³ÃÂÃÂÃÂÃÂ¨ÃÂÃÂ§ÃÂÃÂ£ÃÂÃÂ¥ÃÂÃÂÃÂÃÂ³,ÃÂÃÂ¤ÃÂÃÂ½ÃÂÃÂ¿ÃÂÃÂ§ÃÂÃÂÃÂÃÂ¨ÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂ§ÃÂÃÂ«ÃÂÃÂ¯(ÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¯ÃÂÃÂ¤ÃÂÃÂ¸ÃÂÃÂ)ÃÂÃÂ¦ÃÂÃÂÃÂÃÂ¹ÃÂÃÂ¦ÃÂÃÂ³ÃÂÃÂÃÂÃÂ¤ÃÂÃÂ¿ÃÂÃÂ®ÃÂÃÂ¥ÃÂÃÂ¤ÃÂÃÂ.
-				$ingredients = $packet->input;
+				//消耗清单从配方推导,不信任客户端 input(空 input 免费合成漏洞)
+				$ingredients = [];
+				if($recipe instanceof ShapedRecipe){
+					for($x = 0; $x < 3; ++$x){
+						for($y = 0; $y < 3; ++$y){
+							$ing = $recipe->getIngredient($x, $y);
+							if($ing !== null and $ing->getId() !== 0){
+								$ingredients[] = clone $ing;
+							}
+						}
+					}
+				}elseif($recipe instanceof ShapelessRecipe){
+					foreach($recipe->getIngredientList() as $ing){
+						$ingredients[] = clone $ing;
+					}
+				}
 				$result = $packet->output[0];
 
 				if(!$canCraft or !$recipe->getResult()->deepEquals($result)){
@@ -3626,18 +3647,20 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 				$used = array_fill(0, $this->inventory->getSize(), 0);
 
 				foreach($ingredients as $ingredient){
-					$slot = -1;
-					foreach($this->inventory->getContents() as $index => $i){
-						if($ingredient->getId() !== 0 and $ingredient->deepEquals($i, $ingredient->getDamage() !== null) and ($i->getCount() - $used[$index]) >= 1){
-							$slot = $index;
-							$used[$index]++;
-							break;
+					$need = max(1, $ingredient->getCount());
+					for($n = 0; $n < $need; ++$n){
+						$slot = -1;
+						foreach($this->inventory->getContents() as $index => $i){
+							if($ingredient->getId() !== 0 and $ingredient->deepEquals($i, $ingredient->getDamage() !== null, $ingredient->getCompoundTag() !== null) and ($i->getCount() - $used[$index]) >= 1){
+								$slot = $index;
+								$used[$index]++;
+								break;
+							}
 						}
-					}
-
-					if($ingredient->getId() !== 0 and $slot === -1){
-						$canCraft = false;
-						break;
+						if($ingredient->getId() !== 0 and $slot === -1){
+							$canCraft = false;
+							break 2;
+						}
 					}
 				}
 
@@ -4305,7 +4328,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 
 		$this->server->getPluginManager()->callEvent($ev = new PlayerDeathEvent($this, $this->getDrops(), new TranslationContainer($message, $params)));
 
-		if(!$ev->getKeepInventory() and !$this->server->keepInventory){
+		if(!$this->isCreative() and !$ev->getKeepInventory() and !$this->server->keepInventory){
 			foreach($ev->getDrops() as $item){
 				$this->level->dropItem($this, $item);
 			}
@@ -4315,7 +4338,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 			}
 		}
 
-		if($this->server->expEnabled and (!$ev->getKeepExperience() and !$this->server->keepInventory)){
+		if(!$this->isCreative() and $this->server->expEnabled and (!$ev->getKeepExperience() and !$this->server->keepInventory)){
 			$exp = $this->getExp();
 			if($exp > 100) $exp = 100;
 			$this->getLevel()->spawnXPOrb($this->add(0, 0.2, 0), $exp);

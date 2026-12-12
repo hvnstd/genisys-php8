@@ -243,6 +243,7 @@ abstract class Liquid extends Transparent{
 					$decay = $k;
 					if($decay < 0){
 						$this->getLevel()->setBlock($this, new Air(), true);
+						return; //干涸后不能继续向下生成下落液体
 					}else{
 						$this->getLevel()->setBlock($this, Block::get($this->id, $decay), true);
 						$this->getLevel()->scheduleUpdate($this, $this->tickRate());
@@ -326,12 +327,12 @@ abstract class Liquid extends Transparent{
 		$cost = 1000;
 
 		for($j = 0; $j < 4; ++$j){
-			if(
+			if(!(
 				($j === 0 and $previousDirection === 1) or
 				($j === 1 and $previousDirection === 0) or
 				($j === 2 and $previousDirection === 3) or
 				($j === 3 and $previousDirection === 2)
-			){
+			)){ //跳过回头路,探索其余三向找落差
 				$x = $block->x;
 				$y = $block->y;
 				$z = $block->z;
@@ -447,7 +448,7 @@ abstract class Liquid extends Transparent{
 			if($colliding){
 				if($this->getDamage() === 0){
 					$this->getLevel()->setBlock($this, Block::get(Item::OBSIDIAN), true);
-				}elseif($this->getDamage() <= 4){
+				}else{ //全部流动 meta 邻水硬化为圆石
 					$this->getLevel()->setBlock($this, Block::get(Item::COBBLESTONE), true);
 				}
 				$this->triggerLavaMixEffects($this);

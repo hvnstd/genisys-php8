@@ -45,7 +45,7 @@ class Chicken extends Animal{
 	
 	public function getDrops(){
 		$drops = [];
-		if ($this->lastDamageCause instanceof EntityDamageByEntityEvent and $this->lastDamageCause->getEntity() instanceof Player) {
+		if ($this->lastDamageCause instanceof EntityDamageByEntityEvent and $this->lastDamageCause->getDamager() instanceof Player) {
 			
 				switch (\mt_rand(0, 2)) {
 					case 0:

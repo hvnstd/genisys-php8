@@ -63,7 +63,7 @@ abstract class Creature extends Living{
 				$this->updateMovement();
 			}
 		}
-		parent::entityBaseTick();
+		//parent::onUpdate 内部已调 entityBaseTick,不要重复调(效果/燃烧/溺水会双倍结算)
 		return parent::onUpdate($tick);
 	}
 

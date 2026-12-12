@@ -46,7 +46,7 @@ class Cow extends Animal{
 	
 	public function getDrops(){
 		$drops = array(ItemItem::get(ItemItem::RAW_BEEF, 0, 1));
-		if ($this->lastDamageCause instanceof EntityDamageByEntityEvent and $this->lastDamageCause->getEntity() instanceof Player) {
+		if ($this->lastDamageCause instanceof EntityDamageByEntityEvent and $this->lastDamageCause->getDamager() instanceof Player) {
 			$drops[] = ItemItem::get(ItemItem::LEATHER, 0, mt_rand(0,2));
 		}
 		return $drops;

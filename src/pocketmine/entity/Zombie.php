@@ -132,7 +132,7 @@ class Zombie extends Monster{
 			 * Instead, get remainder of current time divided by 24,000
 			 * This tells us the time of day, which is what we really need
 			 */
-			$timeOfDay = abs($level->getTime() % 24000);
+			$timeOfDay = abs($this->level->getTime() % 24000);
 			if(0 < $timeOfDay and $timeOfDay < 13000) $this->setOnFire(2); //僵尸起火
 			
 			$p = $this->getNearestPlayer();//找到最近的可以被仇恨的玩家
@@ -233,7 +233,7 @@ class Zombie extends Monster{
 
 	public function getDrops(){
 		$drops = [];
-		if($this->lastDamageCause instanceof EntityDamageByEntityEvent and $this->lastDamageCause->getEntity() instanceof Player){
+		if($this->lastDamageCause instanceof EntityDamageByEntityEvent and $this->lastDamageCause->getDamager() instanceof Player){
 			if(mt_rand(0, 199) < 5){
 				switch(mt_rand(0, 3)){
 					case 0:

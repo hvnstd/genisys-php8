@@ -133,6 +133,9 @@ class Explosion{
 	private $javaNotified = false;
 
 	public function explodeB(){
+		if($this->size < 0.1){
+			return false; //size=0 时 1/size 除零
+		}
 		$send = [];
 		$updateBlocks = [];
 
@@ -224,11 +227,27 @@ class Explosion{
 				}
 			}
 
+			//容器 tile:掉内容+关闭,否则内容成孤儿 tile、原地放箱复活
+			$tile = $this->level->getTile($block);
+			if($tile !== null){
+				if($tile instanceof \pocketmine\inventory\InventoryHolder){
+					if($tile instanceof \pocketmine\tile\Chest){
+						$tile->unpair();
+					}
+					foreach($tile->getInventory()->getContents() as $chestItem){
+						if($chestItem->getId() !== 0){
+							$this->level->dropItem($block->add(0.5, 0.5, 0.5), $chestItem);
+						}
+					}
+				}
+				$tile->close();
+			}
 			$this->level->setBlockIdAt($block->x, $block->y, $block->z, 0);
+			$this->level->setBlockDataAt($block->x, $block->y, $block->z, 0);
 
 			$pos = new Vector3($block->x, $block->y, $block->z);
 
-			for($side = 0; $side < 5; $side++){
+			for($side = 0; $side < 6; $side++){ //含东面 SIDE_EAST=5
 				$sideBlock = $pos->getSide($side);
 				if(!isset($this->affectedBlocks[$index = Level::blockHash($sideBlock->x, $sideBlock->y, $sideBlock->z)]) and !isset($updateBlocks[$index])){
 					$this->level->getServer()->getPluginManager()->callEvent($ev = new BlockUpdateEvent($this->level->getBlock($sideBlock)));

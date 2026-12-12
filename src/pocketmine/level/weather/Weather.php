@@ -68,6 +68,7 @@ class Weather{
 	public function calcWeather($currentTick){
 		if($this->canCalculate()){
 			$tickDiff = $currentTick - $this->lastUpdate;
+			$oldDuration = $this->duration;
 			$this->duration -= $tickDiff;
 			if($this->duration <= 0){
 				//0晴天1下雨2雷雨3阴天雷
@@ -95,14 +96,17 @@ class Weather{
 					}
 				}
 			}
-			if(($this->weatherNow > 0) and ($this->level->getServer()->lightningTime > 0) and is_int($this->duration / $this->level->getServer()->lightningTime)){
+			$lightningTime = $this->level->getServer()->lightningTime;
+			if(($this->weatherNow === self::RAINY_THUNDER or $this->weatherNow === self::THUNDER) and $lightningTime > 0 and $oldDuration > 0 and intdiv($oldDuration, $lightningTime) !== intdiv(max(0, $this->duration), $lightningTime)){
 				$players = $this->level->getPlayers();
 				if(count($players) > 0){
 					$p = $players[array_rand($players)];
-					$x = $p->x + mt_rand(-64, 64);
-					$z = $p->z + mt_rand(-64, 64);
-					$y = $this->level->getHighestBlockAt($x, $z);
-					$this->level->spawnLightning($this->temporalVector->setComponents($x, $y, $z));
+					$x = (int) floor($p->x) + mt_rand(-64, 64);
+					$z = (int) floor($p->z) + mt_rand(-64, 64);
+					if($this->level->getChunk($x >> 4, $z >> 4, false) !== null){
+						$y = $this->level->getHighestBlockAt($x, $z);
+						$this->level->spawnLightning($this->temporalVector->setComponents($x, $y, $z));
+					}
 				}
 				/*foreach($this->level->getPlayers() as $p){
 					if(mt_rand(0, 1) == 1){
@@ -120,11 +124,11 @@ class Weather{
 	public function setWeather(int $wea, int $duration = 12000){
 		$this->level->getServer()->getPluginManager()->callEvent($ev = new WeatherChangeEvent($this->level, $wea, $duration));
 		if(!$ev->isCancelled()){
-			$this->weatherNow = $ev->getWeather();;
-			$this->strength1 = mt_rand(90000, 110000);
-			$this->strength2 = mt_rand(30000, 40000);
+			$this->weatherNow = $ev->getWeather();
+			$this->strength1 = $this->weatherNow === self::SUNNY ? 0 : mt_rand(90000, 110000);
+			$this->strength2 = $this->weatherNow === self::SUNNY ? 0 : mt_rand(30000, 40000);
 			$this->duration = $ev->getDuration();
-			$this->changeWeather($wea, $this->strength1, $this->strength2);
+			$this->changeWeather($this->weatherNow, $this->strength1, $this->strength2);
 		}
 	}
 

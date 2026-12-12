@@ -168,7 +168,12 @@ class SimpleTransactionGroup implements TransactionGroup{
 
 		$applied = [];
 		foreach($this->transactions as $transaction){
-			if(!$transaction->getInventory()->setItem($transaction->getSlot(), $transaction->getTargetItem())){
+			try{
+				$ok = $transaction->getInventory()->setItem($transaction->getSlot(), $transaction->getTargetItem());
+			}catch(\Throwable $e){
+				$ok = false; //异常同样回滚,防半执行复制
+			}
+			if(!$ok){
 				//A slot change was refused (e.g. by an event listener).
 				//Roll back the slots already changed so the group stays
 				//all-or-nothing instead of duplicating or eating items.

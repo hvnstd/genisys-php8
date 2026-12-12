@@ -60,9 +60,10 @@ abstract class Living extends Entity implements Damageable{
 			$this->namedtag->Health = new ShortTag("Health", $this->getMaxHealth());
 		}
 		
-		if($this->namedtag["Health"] <= 0)
-			$this->setHealth(20);
-		else $this->setHealth($this->namedtag["Health"]);
+		if($this->namedtag["Health"] <= 0){
+			//存档里的尸体(击杀后存档窗口写入)不应满血复活,否则掉落可反复刷
+			$this->setHealth(0);
+		}else $this->setHealth($this->namedtag["Health"]);
 	}
 
 	public function setHealth($amount){

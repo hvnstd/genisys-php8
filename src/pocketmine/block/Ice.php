@@ -48,6 +48,8 @@ class Ice extends Transparent{
 	public function onBreak(Item $item){
 		if($item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) === 0){
 			$this->getLevel()->setBlock($this, new Water(), true);
+		}else{
+			$this->getLevel()->setBlock($this, new Air(), true, true); //精准采集也要移除方块,防无限刷冰
 		}
 		return true;
 	}

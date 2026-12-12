@@ -55,7 +55,7 @@ class WitherSkeleton extends Skeleton{
 
 	public function getDrops(){
 		$drops = [];
-		if($this->lastDamageCause instanceof EntityDamageByEntityEvent and $this->lastDamageCause->getEntity() instanceof Player){
+		if($this->lastDamageCause instanceof EntityDamageByEntityEvent and $this->lastDamageCause->getDamager() instanceof Player){
 			$count = mt_rand(0, 1);
 			if($count > 0){
 				$drops[] = ItemItem::get(ItemItem::COAL, 0, $count);

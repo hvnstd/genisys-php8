@@ -179,6 +179,7 @@ class FallingSand extends Entity{
 	}
 
 	public function saveNBT(){
+		parent::saveNBT();
 		$this->namedtag->TileID = new IntTag("TileID", $this->blockId);
 		$this->namedtag->Data = new ByteTag("Data", $this->damage);
 	}

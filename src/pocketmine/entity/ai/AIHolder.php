@@ -511,14 +511,17 @@ class AIHolder{
 	 * 获取某坐标(位置)的亮度
 	 */
 	public function getLight(Position $pos){
-		$chunk = $pos->getLevel()->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		if($pos->y < 0 or $pos->y >= 128){
+			return 15;
+		}
+		$x = (int) floor($pos->x); $y = (int) floor($pos->y); $z = (int) floor($pos->z);
+		$chunk = $pos->getLevel()->getChunk($x >> 4, $z >> 4, false);
 		$l = 0;
 		if($chunk instanceof FullChunk){
-			$l = $chunk->getBlockSkyLight($pos->x & 0x0f, $pos->y & 0x7f, $pos->z & 0x0f);
-			if($l < 15){
-				//$l = \max($chunk->getBlockLight($pos->x & 0x0f, $pos->y & 0x7f, $pos->z & 0x0f));
-				$l = $chunk->getBlockLight($pos->x & 0x0f, $pos->y & 0x7f, $pos->z & 0x0f);
-			}
+			$l = max(
+				$chunk->getBlockSkyLight($x & 0x0f, $y & 0x7f, $z & 0x0f),
+				$chunk->getBlockLight($x & 0x0f, $y & 0x7f, $z & 0x0f)
+			);
 		}
 		return $l;
 	}
@@ -920,21 +923,21 @@ class AIHolder{
 			//$this->server->getLogger()->info("准备生成僵尸");
 			$level = $p->getLevel();
 			$max = 15;
-			//if ($level->getTime() >= 13500) {  //是夜晚
+			//if (($level->getTime() % 24000) >= 13500) {  //是夜晚
 			//$this->server->getLogger()->info("时间OK");
 			$v3 = new Vector3($p->getX() + mt_rand(-$this->birth_r, $this->birth_r), $p->getY(), $p->getZ() + mt_rand(-$this->birth_r, $this->birth_r));
 			for($y0 = $p->getY() - 10; $y0 <= $p->getY() + 10; $y0++){
 				$v3->y = $y0;
 				if($this->whatBlock($level, $v3) == "block"){
 					//$this->server->getLogger()->info("方块OK");
-					$v3_1 = $v3;
+					$v3_1 = clone $v3;
 					$v3_1->y = $y0 + 1;
-					$v3_2 = $v3;
+					$v3_2 = clone $v3;
 					$v3_2->y = $y0 + 2;
 					$random = mt_rand(0, 1);
 
 
-					if($level->getBlock($v3_1)->getID() == 0 and $level->getBlock($v3_2)->getID() == 0){  //找到地面
+					if($level->getChunk(((int) floor($v3->x)) >> 4, ((int) floor($v3->z)) >> 4, false) !== null and $level->getBlock($v3_1)->getID() == 0 and $level->getBlock($v3_2)->getID() == 0){  //找到地面且区块已加载
 						/** @var Entity[] $zoC */
 						$zoC = [];
 						/** @var Entity[] $cowc */
@@ -946,9 +949,9 @@ class AIHolder{
 
 
 						if(count($zoC) > $max){
-							for($i = 0; $i < (count($zoC) - $max); $i++) $zoC[$i]->kill();
-						}elseif($random == 0 && $level->getTime() >= 13500){
-							$pos = new Position($v3->x, $v3->y, $v3->z, $level);
+							for($i = 0; $i < (count($zoC) - $max); $i++) $zoC[$i]->close(); //超限清理不掉落/不给经验
+						}elseif($random == 0 && ($level->getTime() % 24000) >= 13500 and $this->getLight(new Position($v3->x, $v3->y + 1, $v3->z, $level)) <= 7){
+							$pos = new Position($v3->x, $v3->y + 1, $v3->z, $level);
 
 							$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Zombie::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
 							if(!$ev->isCancelled()){
@@ -963,9 +966,9 @@ class AIHolder{
 						}
 
 						if(count($cowc) > $max){
-							for($i = 0; $i < (count($cowc) - $max); $i++) $cowc[$i]->kill();
+							for($i = 0; $i < (count($cowc) - $max); $i++) $cowc[$i]->close(); //超限清理不掉落/不给经验
 						}elseif($random == 1){
-							$pos = new Position($v3->x, $v3->y, $v3->z, $level);
+							$pos = new Position($v3->x, $v3->y + 1, $v3->z, $level);
 
 							$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Cow::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
 							if(!$ev->isCancelled()){
@@ -975,7 +978,7 @@ class AIHolder{
 						}
 
 						//女巫 / 凋灵骷髅 / 流浪者:低概率自然生成(每 45 秒每玩家一次判定)
-						$pos = new Position($v3->x, $v3->y, $v3->z, $level);
+						$pos = new Position($v3->x, $v3->y + 1, $v3->z, $level);
 						if($level->getDimension() == Level::DIMENSION_NETHER){
 							//下界(要塞区域未单独识别,先用全下界低概率):凋灵骷髅
 							$witherCount = 0;
@@ -988,7 +991,7 @@ class AIHolder{
 									$this->spawnWitherSkeleton($ev->getPosition());
 								}
 							}
-						}elseif($level->getTime() >= 13500){
+						}elseif(($level->getTime() % 24000) >= 13500){
 							$biomeId = $level->getBiomeId((int) $v3->x, (int) $v3->z);
 							$witchCount = 0;
 							$strayCount = 0;

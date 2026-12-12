@@ -40,12 +40,13 @@ class AnvilInventory extends ContainerInventory{
 		$who->updateExperience();
 		parent::onClose($who);
 
-		$this->getHolder()->getLevel()->dropItem($this->getHolder()->add(0.5, 0.5, 0.5), $this->getItem(1));
-		$this->getHolder()->getLevel()->dropItem($this->getHolder()->add(0.5, 0.5, 0.5), $this->getItem(0));
-
-		$this->clear(0);
-		$this->clear(1);
-		$this->clear(2);
+		for($i = 0; $i < 3; ++$i){
+			$item = $this->getItem($i);
+			if($item->getId() !== 0 and $item->getCount() > 0){
+				$this->getHolder()->getLevel()->dropItem($this->getHolder()->add(0.5, 0.5, 0.5), $item);
+			}
+			$this->clear($i);
+		}
 	}
 
 }
