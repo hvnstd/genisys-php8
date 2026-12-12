@@ -66,6 +66,10 @@ class EntityDamageEvent extends EntityEvent implements Cancellable{
 	private $modifiers;
 	private $originals;
 	private $use_armors = [];
+	/** @var array|null Java 玩家攻击者位置 [x,y,z](无 PE 实体时供盾牌正面判定) */
+	public $javaAttackerPos = null;
+	/** @var bool Java 攻击者是否持斧(盾牌破盾判定) */
+	public $javaAttackerAxe = false;
 
 
 	/**

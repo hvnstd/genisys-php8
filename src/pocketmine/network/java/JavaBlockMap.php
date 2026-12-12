@@ -1887,6 +1887,7 @@ class JavaBlockMap{
 		1005 => "netherite_pickaxe", 1006 => "netherite_axe", 1007 => "netherite_hoe",
 		1008 => "netherite_helmet", 1009 => "netherite_chestplate",
 		1010 => "netherite_leggings", 1011 => "netherite_boots",
+		1012 => "shield", 1013 => "crossbow", 1014 => "trident",
 	];
 
 	/** 染料 351:meta → 1.19.2 拆分后的物品名(rose_red→red_dye,cactus_green→green_dye) */

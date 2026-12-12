@@ -547,6 +547,9 @@ class Item{
 	const ELYTRA = 1013;
 	const FIREWORK_ROCKET = 1014; //meta=飞行时长1-3
 	const SHULKER_SHELL = 1015;
+	const SHIELD = 1012;
+	const CROSSBOW = 1013;
+	const TRIDENT = 1014;
 
 	/**
 	 * canonical id => [PE 替身 id, NBT 标记值, PE 显示名]
@@ -575,6 +578,9 @@ class Item{
 		self::ELYTRA => [self::DIAMOND_CHESTPLATE, "elytra", "Elytra"],
 		self::FIREWORK_ROCKET => [self::PAPER, "firework_rocket", "Firework Rocket"],
 		self::SHULKER_SHELL => [self::BOWL, "shulker_shell", "Shulker Shell"],
+		self::SHIELD => [self::IRON_DOOR, "shield", "Shield"],
+		self::CROSSBOW => [self::BOW, "crossbow", "Crossbow"],
+		self::TRIDENT => [self::DIAMOND_SWORD, "trident", "Trident"],
 	];
 
 	/** @return array|null [替身 id, 标记, 显示名],非回移植物品返回 null */
@@ -821,6 +827,9 @@ class Item{
 			self::$list[self::ELYTRA] = Elytra::class;
 			self::$list[self::FIREWORK_ROCKET] = FireworkRocket::class;
 			self::$list[self::SHULKER_SHELL] = ShulkerShell::class;
+			self::$list[self::SHIELD] = Shield::class;
+			self::$list[self::CROSSBOW] = Crossbow::class;
+			self::$list[self::TRIDENT] = Trident::class;
 
 			for($i = 0; $i < 256; ++$i){
 				if(Block::$list[$i] !== null){
@@ -1168,7 +1177,7 @@ class Item{
 				Item::NETHERITE_PICKAXE, Item::NETHERITE_AXE,
 				Item::NETHERITE_HELMET, Item::NETHERITE_CHESTPLATE,
 				Item::NETHERITE_LEGGINGS, Item::NETHERITE_BOOTS,
-				Item::ENDER_EYE, Item::ENDER_PEARL] as $netheriteId){
+				Item::ENDER_EYE, Item::ENDER_PEARL, Item::SHULKER_BOX, Item::ELYTRA, Item::FIREWORK_ROCKET, Item::SHULKER_SHELL, Item::SHIELD, Item::CROSSBOW, Item::TRIDENT] as $netheriteId){
 				self::addCreativeItem(Item::get($netheriteId, 0));
 			}
 			//潜影盒17色/鞘翅/烟花(PE 端替身显示,Java 端真身)

@@ -102,6 +102,7 @@ class JavaEntityMap{
 		"pocketmine\\entity\\Strider" => "strider",
 		"pocketmine\\entity\\Wither" => "wither",
 		"pocketmine\\entity\\WitherSkull" => "wither_skull",
+		"pocketmine\\entity\\Trident" => "trident",
 	];
 
 	/** PE 0.14 NETWORK_ID => Java 1.19.2 entity type 名(兜底表 + 刷怪蛋 meta 对照) */

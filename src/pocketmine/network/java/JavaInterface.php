@@ -259,6 +259,24 @@ class JavaInterface implements SourceInterface{
 		}
 	}
 
+	/** 广播 Java 玩家装备(主手/副手/盔甲)给其他 Java 会话 */
+	public function broadcastJavaEquipment(JavaSession $from){
+		foreach($this->sessions as $session){
+			if($session !== $from and $session->getState() === JavaSession::STATE_PLAY){
+				$session->sendEquipmentOf($from);
+			}
+		}
+	}
+
+	/** 广播 Java 玩家举盾/拉弓等 hand-active 状态给其他 Java 会话 */
+	public function broadcastJavaHandActive(JavaSession $from){
+		foreach($this->sessions as $session){
+			if($session !== $from and $session->getState() === JavaSession::STATE_PLAY){
+				$session->sendHandActiveOf($from);
+			}
+		}
+	}
+
 	/**
 	 * Java 玩家离开:广播销毁 + 玩家列表移除
 	 */
