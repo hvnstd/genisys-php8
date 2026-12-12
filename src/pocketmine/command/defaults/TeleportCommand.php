@@ -54,7 +54,7 @@ class TeleportCommand extends VanillaCommand{
 		$origin = $sender;
 
 		if(count($args) === 1 or count($args) === 3){
-			if($sender instanceof Player){
+			if($this->isPlayerSender($sender)){
 				$target = $sender;
 			}else{
 				$sender->sendMessage(TextFormat::RED . "Please provide a player!");
@@ -62,7 +62,7 @@ class TeleportCommand extends VanillaCommand{
 				return true;
 			}
 			if(count($args) === 1){
-				$target = $sender->getServer()->getPlayer($args[0]);
+				$target = $this->resolvePlayerTarget($sender, $args[0]);
 				if($target === null){
 					$sender->sendMessage(TextFormat::RED . "Can't find player " . $args[0]);
 
@@ -70,7 +70,7 @@ class TeleportCommand extends VanillaCommand{
 				}
 			}
 		}else{
-			$target = $sender->getServer()->getPlayer($args[0]);
+			$target = $this->resolvePlayerTarget($sender, $args[0]);
 			if($target === null){
 				$sender->sendMessage(TextFormat::RED . "Can't find player " . $args[0]);
 
@@ -78,7 +78,7 @@ class TeleportCommand extends VanillaCommand{
 			}
 			if(count($args) === 2){
 				$origin = $target;
-				$target = $sender->getServer()->getPlayer($args[1]);
+				$target = $this->resolvePlayerTarget($sender, $args[1]);
 				if($target === null){
 					$sender->sendMessage(TextFormat::RED . "Can't find player " . $args[1]);
 
@@ -88,7 +88,7 @@ class TeleportCommand extends VanillaCommand{
 		}
 
 		if(count($args) < 3){
-			$origin->teleport($target);
+			$origin->teleport($target instanceof \pocketmine\network\java\JavaCommandSender ? $target->getPosition() : $target); //PE Player::teleport 要 Vector3
 			Command::broadcastCommandMessage($sender, new TranslationContainer("commands.tp.success", [$origin->getName(), $target->getName()]));
 
 			return true;

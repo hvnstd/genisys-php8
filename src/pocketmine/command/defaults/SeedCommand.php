@@ -43,7 +43,7 @@ class SeedCommand extends VanillaCommand{
 			return true;
 		}
 
-		$level = $sender instanceof Player ? $sender->getLevel() : $sender->getServer()->getDefaultLevel();
+		$level = $this->isPlayerSender($sender) ? $sender->getLevel() : $sender->getServer()->getDefaultLevel();
 		if($level === null){
 			$sender->sendMessage(TextFormat::RED . "No level is loaded");
 			return true;

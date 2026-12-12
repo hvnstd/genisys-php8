@@ -195,6 +195,39 @@ class JavaInterface implements SourceInterface{
 	/**
 	 * 按 Java 实体 id 找会话
 	 */
+	/** 按用户名找在线 Java 会话(命令按名目标用);exact=false 时前缀匹配 */
+	public function getSessionByName(string $name, bool $exact = false) : ?JavaSession{
+		$name = strtolower($name);
+		$found = null;
+		foreach($this->sessions as $session){
+			if($session->getState() !== JavaSession::STATE_PLAY or $session->getUsername() === null){
+				continue;
+			}
+			$username = strtolower($session->getUsername());
+			if($username === $name){
+				return $session;
+			}
+			if(!$exact and strpos($username, $name) === 0){
+				if($found !== null){
+					return null; //前缀歧义,与 Server::getPlayer 一致不猜
+				}
+				$found = $session;
+			}
+		}
+		return $found;
+	}
+
+	/** @return JavaSession[] 全部在线 Java 会话 */
+	public function getSessions() : array{
+		$out = [];
+		foreach($this->sessions as $session){
+			if($session->getState() === JavaSession::STATE_PLAY){
+				$out[] = $session;
+			}
+		}
+		return $out;
+	}
+
 	public function getSessionByEntityId(int $entityId) : ?JavaSession{
 		foreach($this->sessions as $session){
 			if($session->getState() === JavaSession::STATE_PLAY && $session->getEntityId() === $entityId){

@@ -52,7 +52,7 @@ class GiveCommand extends VanillaCommand{
 			return true;
 		}
 
-		$player = $sender->getServer()->getPlayer($args[0]);
+		$player = $this->resolvePlayerTarget($sender, $args[0]);
 		$item = Item::fromString($args[1]);
 
 		if(!isset($args[2])){
@@ -81,7 +81,7 @@ class GiveCommand extends VanillaCommand{
 			$item->setNamedTag($tags);
 		}
 
-		if($player instanceof Player){
+		if($player !== null){
 			if($item->getId() === 0){
 				$sender->sendMessage(new TranslationContainer(TextFormat::RED . "%commands.give.item.notFound", [$args[1]]));
 

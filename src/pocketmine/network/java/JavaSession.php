@@ -188,6 +188,251 @@ class JavaSession implements ChunkLoader{
 		return Server::getInstance()->getDefaultLevel();
 	}
 
+	//---- 命令面 API:供 JavaCommandSender 适配内置命令的自目标/按名目标 ----
+
+	public function getCommandSender() : JavaCommandSender{
+		if($this->commandSender === null){
+			$this->commandSender = new JavaCommandSender($this);
+		}
+		return $this->commandSender;
+	}
+
+	public function getYaw() : float{
+		return $this->yaw;
+	}
+
+	public function getPitch() : float{
+		return $this->pitch;
+	}
+
+	public function getY() : float{
+		return $this->position[1];
+	}
+
+	public function isOnline() : bool{
+		return !$this->closed and $this->state === self::STATE_PLAY;
+	}
+
+	public function getGamemode() : int{
+		return $this->gamemode;
+	}
+
+	/** 与 PE Player::setGamemode 同语义:无效/未变化返回 false */
+	public function setGamemode(int $gm) : bool{
+		if($gm < 0 or $gm > 2 or $this->gamemode === $gm){
+			return false; //旁观(3)无 PE 对应玩法,不接受
+		}
+		$this->gamemode = $gm;
+		$this->allowFlight = ($gm === 1);
+		if($gm !== 1){
+			$this->flying = false;
+		}
+		//game_state_change reason 3 = change gamemode,value 为新模式
+		$body = new JavaBinaryStream();
+		$body->writeByte(3);
+		$body->writeFloat((float)$gm);
+		$this->sendPacket(0x1d, $body->getBuffer());
+		//abilities 同步(创造 allowFlying+creative)
+		$p = new JavaBinaryStream();
+		$p->writeByte($gm === 1 ? 0x0c : 0);
+		$p->writeFloat(0.05);
+		$p->writeFloat(0.1);
+		$this->sendPacket(0x31, $p->getBuffer());
+		$this->savePlayerData();
+		return true;
+	}
+
+	/**
+	 * 命令传送:$pos 为 Vector3/Position,或 Player/JavaCommandSender(取其位置)。
+	 * 发 position 包拉客户端,tickWorld 按新位置补区块;PE/Java 观察者同步移动。
+	 */
+	public function teleport($pos, $yaw = null, $pitch = null) : bool{
+		if($pos instanceof \pocketmine\Player){
+			$x = $pos->x; $y = $pos->y; $z = $pos->z;
+			$yaw = $yaw ?? $pos->getYaw();
+			$pitch = $pitch ?? $pos->getPitch();
+		}elseif($pos instanceof JavaCommandSender){
+			$sp = $pos->getSession()->getPosition();
+			$x = $sp->x; $y = $sp->y; $z = $sp->z;
+			$yaw = $yaw ?? $pos->getSession()->getYaw();
+			$pitch = $pitch ?? $pos->getSession()->getPitch();
+		}elseif($pos instanceof Vector3){
+			$x = $pos->x; $y = $pos->y; $z = $pos->z;
+		}else{
+			return false;
+		}
+		$this->dismountPeEntity();
+		$this->position = [(float)$x, (float)$y, (float)$z];
+		if($yaw !== null){
+			$this->yaw = (float)$yaw;
+		}
+		if($pitch !== null){
+			$this->pitch = max(-90.0, min(90.0, (float)$pitch));
+		}
+		$this->fallStartY = null;
+		$this->airborneSince = null;
+		$this->moveBudget = 2.0;
+		$this->upBudget = 1.6;
+		$this->lastPositionTime = microtime(true);
+		$this->lastPositionCorrection = 0.0;
+		$this->sendPositionCorrection(); //强制位置包(节流已清零)
+		$this->lastMoveBroadcast = 0.0;
+		$this->broadcastPeMove();
+		$this->interface->broadcastJavaMove($this);
+		return true;
+	}
+
+	public function getHealth() : float{
+		return $this->javaHealth;
+	}
+
+	/** 与 PE setHealth 同语义:<=0 死亡(不触发图腾,/kill 直达) */
+	public function setHealth(float $health){
+		if($this->dead){
+			return;
+		}
+		$this->javaHealth = max(0.0, min(20.0, $health));
+		$this->sendHealth();
+		if($this->javaHealth <= 0.0){
+			$this->die("死了");
+		}
+	}
+
+	public function getFood() : int{
+		return $this->food;
+	}
+
+	public function getExperience() : int{
+		return $this->exp;
+	}
+
+	public function addExperience(int $n){
+		$this->addExp($n);
+	}
+
+	/** XpCommand 的 L 后缀:本服 20 exp = 1 级 */
+	public function addExpLevel($levels){
+		$this->addExp((int)$levels * 20);
+	}
+
+	/** PE Item 入 Java 背包;无 Java 对应物返回 false(不蒸发,由调用方报错) */
+	public function givePeItem(\pocketmine\item\Item $item) : bool{
+		$slot = self::javaItemOf($item);
+		if($slot === null){
+			return false;
+		}
+		$slot[1] = max(1, $item->getCount()); //javaItemOf 钳 64,give 可超一组,addToInventory 按 64 拆
+		$this->addToInventory($slot);
+		return true;
+	}
+
+	/** 手持物品(PE 形态,供 /enchant);空手返回 air Item */
+	public function getHeldPeItem() : \pocketmine\item\Item{
+		$slot = $this->inventory[36 + $this->heldSlot] ?? null;
+		return $slot === null ? \pocketmine\item\Item::get(0, 0, 0) : self::javaToPeItem($slot);
+	}
+
+	public function setHeldPeItem(\pocketmine\item\Item $item){
+		$slot = self::javaItemOf($item);
+		$this->inventory[36 + $this->heldSlot] = $slot;
+		$this->sendInventory();
+	}
+
+	/**
+	 * /clear 语义:清全部或指定物品,maxCount=0 只计数不清除。
+	 * $peId/$peMeta 为 PE 物品 id/meta;返回实际清除(或计数)数量。
+	 */
+	public function clearInventory($peId = null, $peMeta = null, int $maxCount = -1) : int{
+		$removed = 0;
+		foreach($this->inventory as $i => $slot){
+			if($slot === null){
+				continue;
+			}
+			if($peId !== null){
+				$pe = self::javaToPeItem($slot);
+				if($pe->getId() !== (int)$peId or ($peMeta !== null and $pe->getDamage() !== (int)$peMeta)){
+					continue;
+				}
+			}
+			if($maxCount === 0){
+				$removed += $slot[1];
+				continue;
+			}
+			$take = $maxCount < 0 ? $slot[1] : min($slot[1], $maxCount - $removed);
+			if($take <= 0){
+				break;
+			}
+			$removed += $take;
+			$slot[1] -= $take;
+			$this->inventory[$i] = $slot[1] > 0 ? $slot : null;
+			if($maxCount > 0 and $removed >= $maxCount){
+				break;
+			}
+		}
+		if($maxCount !== 0 and $removed > 0){
+			$this->sendInventory();
+		}
+		return $removed;
+	}
+
+	/** 效果命令面:存储+发 entity_effect;瞬间治疗/伤害直接结算血量 */
+	public function addCommandEffect(\pocketmine\entity\Effect $effect){
+		$id = $effect->getId();
+		if($id === \pocketmine\entity\Effect::HEALING){
+			$this->setHealth($this->javaHealth + 4.0 * (1 << $effect->getAmplifier()));
+			return;
+		}
+		if($id === \pocketmine\entity\Effect::HARMING){
+			$this->damage(6.0 * (1 << $effect->getAmplifier()), "被魔法杀死了", "generic");
+			return;
+		}
+		$this->commandEffects[$id] = [$effect->getAmplifier(), $this->tickCount + max(1, $effect->getDuration())];
+		$this->sendPeEffect($this->entityId, $id, $effect->getAmplifier(), $effect->getDuration());
+	}
+
+	public function removeCommandEffect(int $id){
+		unset($this->commandEffects[$id]);
+		$this->sendPeEffectRemove($this->entityId, $id);
+	}
+
+	/** @return \pocketmine\entity\Effect[] 未过期效果(克隆,防命令改表) */
+	public function getCommandEffects() : array{
+		$out = [];
+		foreach($this->commandEffects as $id => $e){
+			if($e[1] <= $this->tickCount){
+				unset($this->commandEffects[$id]);
+				continue;
+			}
+			$effect = \pocketmine\entity\Effect::getEffect($id);
+			if($effect !== null){
+				$effect = clone $effect;
+				$effect->setAmplifier($e[0]);
+				$effect->setDuration($e[1] - $this->tickCount);
+				$out[$id] = $effect;
+			}
+		}
+		return $out;
+	}
+
+	public function hasCommandEffect(int $id) : bool{
+		return isset($this->commandEffects[$id]) and $this->commandEffects[$id][1] > $this->tickCount;
+	}
+
+	/** /spawnpoint:个人出生点(持久化,respawn 优先用它) */
+	public function setSpawnPoint(Vector3 $pos){
+		$this->customSpawn = [(float)$pos->x, (float)$pos->y, (float)$pos->z];
+		$this->spawnPoint = $this->customSpawn;
+		$this->savePlayerData();
+	}
+
+	public function getSpawnPoint() : array{
+		return $this->customSpawn ?? $this->spawnPoint;
+	}
+
+	public function kick(string $reason = ""){
+		$this->disconnect($reason === "" ? "Kicked by admin" : $reason);
+	}
+
 	public function onChunkChanged(FullChunk $chunk){
 		if($this->closed or $this->state !== self::STATE_PLAY){
 			return;
@@ -313,6 +558,12 @@ class JavaSession implements ChunkLoader{
 	private $lastPositionTime = 0.0;
 	/** @var float 上次发送位置纠正包的时间(防洪泛) */
 	private $lastPositionCorrection = 0.0;
+	/** @var array 命令面效果表 effectId => [amplifier, expireTick] */
+	private $commandEffects = [];
+	/** @var JavaCommandSender|null 命令发送者适配器(缓存,保 === 身份) */
+	private $commandSender = null;
+	/** @var float[]|null /spawnpoint 设置的个人出生点(持久化) */
+	private $customSpawn = null;
 	/** @var int[] 容器占用锁:坐标 key => sessionId(Java 会话间互斥,PE 玩家不在此列) */
 	private static $containerLocks = [];
 	/** @var int 熔炉写回 PE tile 的节流计数 */
@@ -1143,7 +1394,7 @@ class JavaSession implements ChunkLoader{
 		$this->fallStartY = null;
 		$this->lastHungerTick = 0;
 		$this->lastStarveDamage = 0;
-		$this->position = $this->spawnPoint;
+		$this->position = $this->customSpawn ?? $this->spawnPoint;
 
 		$p = new JavaBinaryStream();
 		$p->writeVarInt(0); //dimension: overworld=0
@@ -3903,7 +4154,7 @@ class JavaSession implements ChunkLoader{
 					$s->readBool(); //signedPreview
 					$this->skipSignedChatTail($s);
 					if($command !== ""){
-						$sender = new JavaCommandSender($this);
+						$sender = $this->getCommandSender();
 						Server::getInstance()->dispatchCommand($sender, $command);
 					}
 				}catch(\Throwable $e){
@@ -4502,6 +4753,12 @@ class JavaSession implements ChunkLoader{
 			if(isset($data["pitch"]) and is_numeric($data["pitch"]) and is_finite((float)$data["pitch"])){
 				$this->pitch = max(-90.0, min(90.0, (float)$data["pitch"]));
 			}
+			if(isset($data["spawnPoint"]) and is_array($data["spawnPoint"]) and count($data["spawnPoint"]) === 3){
+				$sx = (float)$data["spawnPoint"][0]; $sy = (float)$data["spawnPoint"][1]; $sz = (float)$data["spawnPoint"][2];
+				if(is_finite($sx) and is_finite($sy) and is_finite($sz) and $sy >= 0.0 and $sy <= 512.0){
+					$this->customSpawn = [$sx, $sy, $sz];
+				}
+			}
 			if(isset($data["position"]) and is_array($data["position"]) and count($data["position"]) === 3){
 				$px = (float)$data["position"][0];
 				$py = (float)$data["position"][1];
@@ -4553,6 +4810,7 @@ class JavaSession implements ChunkLoader{
 				"position" => $this->dead ? $this->spawnPoint : $this->position,
 				"yaw" => $this->yaw,
 				"pitch" => $this->pitch,
+				"spawnPoint" => $this->customSpawn,
 				"savedAt" => time(),
 			];
 			$json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -4629,8 +4887,8 @@ class JavaSession implements ChunkLoader{
 			$this->disconnect("No safe spawn position in spawn chunk");
 			return;
 		}
-		$this->spawnPoint = [$spawn->x, $spawn->y, $spawn->z];
-		$this->position = $this->spawnPoint;
+		$this->spawnPoint = $this->customSpawn ?? [$spawn->x, $spawn->y, $spawn->z];
+		$this->position = [$spawn->x, $spawn->y, $spawn->z];
 		//存档位置:所在区块有地形才采用,否则回退世界出生点(防卡虚空/未生成区)
 		if($this->savedPosition !== null){
 			$saveCx = ((int)floor($this->savedPosition[0])) >> 4;

@@ -35,7 +35,7 @@ class CaveCommand extends VanillaCommand{
 			return true;
 		}
 
-		if($sender instanceof Player and $args[0] == "getmypos"){
+		if($this->isPlayerSender($sender) and $args[0] == "getmypos"){
 			$sender->sendMessage("You position ({$sender->getX()}, {$sender->getY()}, {$sender->getZ()}, {$sender->getLevel()->getFolderName()})");
 			return true;
 		}

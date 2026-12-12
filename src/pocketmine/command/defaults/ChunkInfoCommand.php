@@ -44,13 +44,13 @@ class ChunkInfoCommand extends VanillaCommand{
 			return true;
 		}
 
-		if(!$sender instanceof Player and count($args) < 4){
+		if(!$this->isPlayerSender($sender) and count($args) < 4){
 			$sender->sendMessage(new TranslationContainer("commands.generic.usage", [$this->usageMessage]));
 
 			return false;
 		}
 
-		if($sender instanceof Player and count($args) < 4){
+		if($this->isPlayerSender($sender) and count($args) < 4){
 			$pos = $sender->getPosition();
 		}else{
 			$level = $sender->getServer()->getLevelByName($args[3]);

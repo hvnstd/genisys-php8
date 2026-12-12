@@ -50,7 +50,7 @@ class SummonCommand extends VanillaCommand{
 				$x = $args[1];
 			}elseif(strcmp($args[1], "~") >= 0){	//x is given with a "~"
 				$offset_x = trim($args[1], "~");
-				if($sender instanceof Player){			//using in-game
+				if($this->isPlayerSender($sender)){			//using in-game
 					$x = is_numeric($offset_x) ? ($sender->x + $offset_x) : $sender->x;
 				}else{															//using in console
 					$sender->sendMessage(TextFormat::RED . "You must specify a position where the entity is spawned to when using in console");
@@ -66,7 +66,7 @@ class SummonCommand extends VanillaCommand{
 				$y = $args[2];
 			}elseif(strcmp($args[2], "~") >= 0){	//y is given with a "~"
 				$offset_y = trim($args[2], "~");
-				if($sender instanceof Player){			//using in-game
+				if($this->isPlayerSender($sender)){			//using in-game
 					$y = is_numeric($offset_y) ? ($sender->y + $offset_y) : $sender->y;
 					if($y < 0) $y = 0;								//in case y is outside the range of [0,128]
 					if($y > 128) $y = 128;
@@ -84,7 +84,7 @@ class SummonCommand extends VanillaCommand{
 				$z = $args[3];
 			}elseif(strcmp($args[3], "~") >= 0){	//z is given with a "~"
 				$offset_z = trim($args[3], "~");
-				if($sender instanceof Player){			//using in-game
+				if($this->isPlayerSender($sender)){			//using in-game
 					$z = is_numeric($offset_z) ? ($sender->z + $offset_z) : $sender->z;
 				}else{															//using in console
 					$sender->sendMessage(TextFormat::RED . "You must specify a position where the entity is spawned to when using in console");
@@ -97,7 +97,7 @@ class SummonCommand extends VanillaCommand{
 		}	//finish setting the location
 
 		if(count($args) == 1){
-			if($sender instanceof Player){
+			if($this->isPlayerSender($sender)){
 				$x = $sender->x;
 				$y = $sender->y;
 				$z = $sender->z;
@@ -109,7 +109,7 @@ class SummonCommand extends VanillaCommand{
 
 		$entity = null;
 		$type = $args[0];
-		$level = ($sender instanceof Player) ? $sender->getLevel() : $sender->getServer()->getDefaultLevel();
+		$level = ($this->isPlayerSender($sender)) ? $sender->getLevel() : $sender->getServer()->getDefaultLevel();
 		$chunk = $level->getChunk(round($x) >> 4, round($z) >> 4);
 		$nbt = new CompoundTag("", [
 			"Pos" => new ListTag("Pos", [

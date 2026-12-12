@@ -58,7 +58,7 @@ class BanCommand extends VanillaCommand{
 		$reason = implode(" ", $args);
 		$sender->getServer()->getNameBans()->addBan($name, $reason, $until, $sender->getName());
 
-		if(($player = $sender->getServer()->getPlayerExact($name)) instanceof Player){
+		if(($player = $this->resolvePlayerTarget($sender, $name, true)) !== null){
 			$player->kick("Banned by admin." . ($reason !== "" ? " Reason: " . $reason : "") . " Until: " . ($until === null ? "Forever" : date('r', $until)));
 		}
 

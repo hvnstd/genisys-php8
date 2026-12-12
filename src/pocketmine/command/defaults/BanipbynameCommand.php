@@ -32,12 +32,13 @@ class BanipbynameCommand extends VanillaCommand{
 		$name = \array_shift($args);
 		$reason = \implode(" ", $args);
 		
-		if ($sender->getServer()->getPlayer($name) instanceof Player) $target = $sender->getServer()->getPlayer($name);
-		else return \false;
+		$target = $this->resolvePlayerTarget($sender, $name);
+		if ($target === null) return \false;
 
 		$sender->getServer()->getIPBans()->addBan($target->getAddress(), $reason, \null, $sender->getName());
 
-		if(($player = $sender->getServer()->getPlayerExact($name)) instanceof Player){
+		$player = $target;
+		if($player !== null){
 			$player->kick($reason !== "" ? "Banned by admin. Reason:" . $reason : "Banned by admin.");
 		}
 

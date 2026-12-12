@@ -55,6 +55,9 @@ class DeopCommand extends VanillaCommand{
 		$player->setOp(false);
 		if($player instanceof Player){
 			$player->sendMessage(TextFormat::GRAY . "You are no longer op!");
+		}elseif(($java = $this->resolvePlayerTarget($sender, $name, true)) !== null){
+			$java->recalculatePermissions();
+			$java->sendMessage(TextFormat::GRAY . "You are no longer op!");
 		}
 		Command::broadcastCommandMessage($sender, new TranslationContainer("commands.deop.success", [$player->getName()]));
 
