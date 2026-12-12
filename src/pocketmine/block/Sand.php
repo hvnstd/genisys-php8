@@ -41,6 +41,10 @@ class Sand extends Fallable{
 	}
 
 	public function getName() : string{
+		$carrier = BlockCarrier::displayName($this->id, $this->meta);
+		if($carrier !== null){
+			return $carrier; //meta 2 为黑色混凝土粉末载体
+		}
 		if($this->meta === 0x01){
 			return "Red Sand";
 		}
@@ -48,4 +52,11 @@ class Sand extends Fallable{
 		return "Sand";
 	}
 
+	public function onUpdate($type){
+		//混凝土粉末载体遇水先硬化,不再走下落逻辑
+		if(BlockCarrier::tryHarden($this)){
+			return;
+		}
+		parent::onUpdate($type);
+	}
 }

@@ -28,8 +28,8 @@ class Cobblestone extends Solid{
 
 	protected $id = self::COBBLESTONE;
 
-	public function __construct(){
-
+	public function __construct($meta = 0){
+		$this->meta = $meta; //meta 1-15 为混凝土载体,见 BlockCarrier
 	}
 
 	public function getToolType(){
@@ -37,17 +37,17 @@ class Cobblestone extends Solid{
 	}
 
 	public function getName() : string{
-		return "Cobblestone";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Cobblestone";
 	}
 
 	public function getHardness() {
-		return 2;
+		return BlockCarrier::isCarrier($this->id, $this->meta) ? 1.8 : 2; //混凝土硬度 1.8
 	}
 
 	public function getDrops(Item $item) : array {
 		if($item->isPickaxe() >= 1){
 			return [
-				[Item::COBBLESTONE, 0, 1],
+				[Item::COBBLESTONE, $this->meta, 1],
 			];
 		}else{
 			return [];

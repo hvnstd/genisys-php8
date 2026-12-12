@@ -56,6 +56,13 @@ class JavaCrafting{
 			$defs[] = ["pattern" => ["##", " S", " S"], "key" => ["#" => $material, "S" => $stick], "result" => [$tier . "_hoe", 1]];
 		}
 
+		//混凝土粉末:4 沙 + 4 沙砾 + 1 染料 → 8(载体方块,见 BlockCarrier)
+		foreach(["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+			"light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"] as $color){
+			$defs[] = ["shapeless" => true, "pattern" => ["SSSS", "GGGG", "D"],
+				"key" => ["S" => ["sand"], "G" => ["gravel"], "D" => [$color . "_dye"]],
+				"result" => [$color . "_concrete_powder", 8]];
+		}
 		$out = [];
 		foreach($defs as $def){
 			$compiled = self::compile($def);
