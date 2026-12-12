@@ -224,6 +224,12 @@ class Enchantment{
 				return 2;
 			case self::TYPE_ARMOR_EXPLOSION_PROTECTION:
 				return 5;
+			case self::TYPE_ARMOR_PROJECTILE_PROTECTION:
+				return 5;
+			case self::TYPE_ARMOR_THORNS:
+				return 1;
+			case self::TYPE_WATER_SPEED:
+				return 2;
 			case self::TYPE_WATER_BREATHING:
 				return 2;
 			case self::TYPE_WATER_AFFINITY:
@@ -256,6 +262,9 @@ class Enchantment{
 				return 2;
 			case self::TYPE_BOW_INFINITY:
 				return 1;
+			case self::TYPE_FISHING_FORTUNE:
+			case self::TYPE_FISHING_LURE:
+				return 2;
 		}
 		return 0;
 	}

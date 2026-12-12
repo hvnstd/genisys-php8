@@ -246,6 +246,16 @@ class JavaSession implements ChunkLoader{
 	private $ridingEid = null;
 	/** @var array 临时槽窗口(附魔台/铁砧):windowId => [槽 => item] */
 	private $tempSlots = [];
+	/** @var string|null 附魔台坐标 key(数书架用) */
+	private $enchantPos = null;
+	/** @var int 附魔种子(选项刷新时重掷,发给客户端 property 3) */
+	private $enchantSeed = 0;
+	/** @var int[] 三档等级需求(property 0-2);0 = 不可附魔 */
+	private $enchantCosts = [0, 0, 0];
+	/** @var array 三档附魔结果:option => [[peEnchId, lvl], ...]|null */
+	private $enchantOffers = [null, null, null];
+	/** @var string|null 上次生成 offers 时槽 0 物品签名,变化才重掷 */
+	private $enchantOfferSig = null;
 	/** @var int 乘坐同步节流 */
 	private $rideTick = 0;
 	/** @var string|null 酿造台 tile 坐标 key */
@@ -455,7 +465,7 @@ class JavaSession implements ChunkLoader{
 		$this->sendHealth();
 		if($this->food <= 0 and $now - $this->lastStarveDamage >= 4000){
 			$this->lastStarveDamage = $now;
-			$this->damage(1.0, "饿死了");
+			$this->damage(1.0, "饿死了", "starve");
 		}
 	}
 
@@ -595,7 +605,7 @@ class JavaSession implements ChunkLoader{
 				$cd = $this->mobAttackCd[$hid] ?? 0;
 				if($now - $cd >= 2.0){
 					$this->mobAttackCd[$hid] = $now;
-					$this->damage(2.0, "被骷髅射死了");
+					$this->damage(2.0, "被骷髅射死了", "projectile");
 					//骷髅挥臂音效
 					$this->playBlockSoundAt($entity->x, $entity->y, $entity->z, "minecraft:entity.skeleton.shoot");
 				}
@@ -636,7 +646,7 @@ class JavaSession implements ChunkLoader{
 		$reach = $radius * 2;
 		if($dist < $reach){
 			$dmg = max(1.0, round($radius * 7 * (1 - $dist / $reach)));
-			$this->damage($dmg, "被炸死了");
+			$this->damage($dmg, "被炸死了", "explosion");
 		}
 	}
 
@@ -768,7 +778,7 @@ class JavaSession implements ChunkLoader{
 					}
 				}
 				if(!$buffered){
-					$this->damage((float)floor($fall - 3.0), "摔死了");
+					$this->damage((float)floor($fall - 3.0), "摔死了", "fall");
 				}
 			}
 		}
@@ -800,10 +810,28 @@ class JavaSession implements ChunkLoader{
 
 	/**
 	 * 统一扣血入口
+	 * @param string $cause generic|fall|fire|explosion|projectile|starve
+	 * 保护附魔实际生效:EPF 总和(保护每级 1,专项每级 2)封顶 20,减伤 EPF/25;
+	 * 摔落只吃摔落保护,饥饿不吃保护(原版)
 	 */
-	public function damage(float $amount, string $reason = "死了"){
+	public function damage(float $amount, string $reason = "死了", string $cause = "generic"){
 		if($this->dead or $amount <= 0){
 			return;
+		}
+		if($cause !== "starve"){
+			$epf = $this->armorEnchantLevel("minecraft:protection");
+			if($cause === "fall"){
+				$epf = $this->armorEnchantLevel("minecraft:feather_falling") * 3;
+			}elseif($cause === "fire"){
+				$epf += $this->armorEnchantLevel("minecraft:fire_protection") * 2;
+			}elseif($cause === "explosion"){
+				$epf += $this->armorEnchantLevel("minecraft:blast_protection") * 2;
+			}elseif($cause === "projectile"){
+				$epf += $this->armorEnchantLevel("minecraft:projectile_protection") * 2;
+			}
+			if($epf > 0){
+				$amount *= 1.0 - min(20, $epf) / 25.0;
+			}
 		}
 		$this->javaHealth = max(0.0, $this->javaHealth - $amount);
 		$this->sendHealth();
@@ -1670,6 +1698,9 @@ class JavaSession implements ChunkLoader{
 	 * 发送当前窗口全部槽位(window_items 0x11)
 	 */
 	private function sendWindowItems(){
+		if($this->windowId === 5){
+			$this->refreshEnchantOffers();
+		}
 		$body = new JavaBinaryStream();
 		$body->writeUByte($this->windowId);
 		$body->writeVarInt($this->windowStateId);
@@ -1679,6 +1710,9 @@ class JavaSession implements ChunkLoader{
 		}
 		$this->writeSlot($body, $this->carriedItem);
 		$this->sendPacket(0x11, $body->getBuffer());
+		if($this->windowId === 5){
+			$this->sendEnchantProperties();
+		}
 	}
 
 	/**
@@ -2085,11 +2119,17 @@ class JavaSession implements ChunkLoader{
 
 	/**
 	 * 打开附魔台(windowId=5,menu type 12;PE 附魔台无存储,纯临时槽 + 退回)
+	 * 坐标用于数书架:原版规则为台子周围 2 格环、同高与高一层、中间须为空气,上限 15
 	 */
-	private function openEnchanting(){
+	private function openEnchanting(int $x, int $y, int $z){
 		$this->closeWindow();
 		$this->tempSlots[5] = [];
 		$this->windowId = 5;
+		$this->enchantPos = "$x,$y,$z";
+		$this->enchantSeed = mt_rand();
+		$this->enchantCosts = [0, 0, 0];
+		$this->enchantOffers = [null, null, null];
+		$this->enchantOfferSig = null;
 		$this->carriedItem = null;
 		++$this->windowStateId;
 		$p = new JavaBinaryStream();
@@ -2097,6 +2137,221 @@ class JavaSession implements ChunkLoader{
 		$p->writeVarInt(12); //menu type: enchanting
 		$p->writeString(json_encode(["text" => "Enchant"], JSON_UNESCAPED_UNICODE));
 		$this->sendPacket(0x2d, $p->getBuffer());
+		$this->sendWindowItems();
+	}
+
+	/** 数附魔台周围有效书架(原版:2 格环 + 中间空气,同高/高一层,上限 15) */
+	private function countBookshelves() : int{
+		if($this->enchantPos === null){
+			return 0;
+		}
+		$level = Server::getInstance()->getDefaultLevel();
+		if($level === null){
+			return 0;
+		}
+		list($x, $y, $z) = array_map("intval", explode(",", $this->enchantPos));
+		$count = 0;
+		for($dy = 0; $dy <= 1; ++$dy){
+			for($dz = -2; $dz <= 2; ++$dz){
+				for($dx = -2; $dx <= 2; ++$dx){
+					if(abs($dx) !== 2 and abs($dz) !== 2){
+						continue;
+					}
+					if($level->getBlockIdAt($x + $dx, $y + $dy, $z + $dz) !== 47){ //bookshelf
+						continue;
+					}
+					//书架与台子之间一格须为空气(原版 power 判定)
+					$mx = $x + intdiv($dx, 2);
+					$mz = $z + intdiv($dz, 2);
+					if($level->getBlockIdAt($mx, $y + $dy, $mz) === 0){
+						++$count;
+					}
+				}
+			}
+		}
+		return min(15, $count);
+	}
+
+	/**
+	 * 槽 0 物品变化时按核心 Enchantment 系统重掷三档 offers
+	 * 成本公式与 PE EnchantInventory 一致(原版):base=rand(1,8)+书架/2+rand(0,书架)
+	 */
+	private function refreshEnchantOffers(){
+		$slot = $this->tempSlots[5][0] ?? null;
+		$sig = $slot === null ? "" : json_encode($slot);
+		if($sig === $this->enchantOfferSig){
+			return;
+		}
+		$this->enchantOfferSig = $sig;
+		$this->enchantCosts = [0, 0, 0];
+		$this->enchantOffers = [null, null, null];
+		if($slot === null or !empty($slot[2]["ench"])){
+			return; //空槽/已附魔:不可再附(原版规则)
+		}
+		$peItem = self::javaToPeItem($slot);
+		if($peItem->getId() === 0){
+			return;
+		}
+		$ability = \pocketmine\item\enchantment\Enchantment::getEnchantAbility($peItem);
+		if($ability <= 0){
+			return; //不可附魔物品
+		}
+		$shelves = $this->countBookshelves();
+		$base = mt_rand(1, 8) + intdiv($shelves, 2) + mt_rand(0, $shelves);
+		$costs = [max(intdiv($base, 3), 1), intdiv($base * 2, 3) + 1, max($base, $shelves * 2)];
+		for($i = 0; $i < 3; ++$i){
+			$offer = $this->rollCoreEnchantments($peItem, $costs[$i], $ability);
+			if($offer !== []){
+				$this->enchantCosts[$i] = $costs[$i];
+				$this->enchantOffers[$i] = $offer;
+			}
+		}
+	}
+
+	/**
+	 * 核心附魔抽取:修正等级 → EnchantmentLevelTable 候选 → 按权重抽 1 条,
+	 * 再按原版概率追加额外附魔(去冲突)。返回 [[peEnchId, lvl], ...]
+	 */
+	private function rollCoreEnchantments(\pocketmine\item\Item $peItem, int $cost, int $ability) : array{
+		$k = $cost + mt_rand(0, (int)round(round($ability / 4) * 2)) + 1;
+		$bonus = ((mt_rand() / mt_getrandmax()) + (mt_rand() / mt_getrandmax()) - 1) * 0.15 + 1;
+		$modified = (int)round($k * $bonus + 0.5);
+		$possible = \pocketmine\item\enchantment\EnchantmentLevelTable::getPossibleEnchantments($peItem, max(1, $modified));
+		$result = [];
+		while($possible !== []){
+			$picked = self::weightedEnchantPick($possible);
+			if($picked === null){
+				break;
+			}
+			$result[] = [$picked->getId(), $picked->getLevel()];
+			$possible = self::removeEnchantConflicts($picked, $possible);
+			$modified = intdiv($modified, 2);
+			if(mt_rand(0, 50) > $modified + 1){
+				break; //原版追加概率:rand(0,50) <= modified/2+1 才继续
+			}
+		}
+		return $result;
+	}
+
+	/** @param \pocketmine\item\enchantment\Enchantment[] $possible */
+	private static function weightedEnchantPick(array $possible){
+		$total = 0;
+		$weights = [];
+		foreach($possible as $idx => $ench){
+			$w = \pocketmine\item\enchantment\Enchantment::getEnchantWeight($ench->getId());
+			$weights[$idx] = max(1, $w);
+			$total += $weights[$idx];
+		}
+		if($total <= 0){
+			return null;
+		}
+		$v = mt_rand(1, $total);
+		foreach($weights as $idx => $w){
+			$v -= $w;
+			if($v <= 0){
+				return $possible[$idx];
+			}
+		}
+		return end($possible);
+	}
+
+	/** 去掉与已抽附魔冲突的候选(同 id/保护系互斥/锋利系互斥/精准vs时运/无限vs经验修补类) */
+	private static function removeEnchantConflicts($picked, array $possible) : array{
+		$pid = $picked->getId();
+		$out = [];
+		foreach($possible as $ench){
+			$id = $ench->getId();
+			if($id === $pid){
+				continue;
+			}
+			if($id <= 4 and $pid <= 4){
+				continue; //保护系互斥
+			}
+			if($id >= 9 and $id <= 11 and $pid >= 9 and $pid <= 11){
+				continue; //锋利/亡灵杀手/节肢杀手互斥
+			}
+			if(($id === 16 and $pid === 18) or ($id === 18 and $pid === 16)){
+				continue; //精准采集 vs 时运
+			}
+			$out[] = $ench;
+		}
+		return $out;
+	}
+
+	/** 附魔台窗口属性(craft_progress_bar 0x12):0-2 成本,3 种子,4-6 提示附魔,7-9 提示等级 */
+	private function sendEnchantProperties(){
+		for($i = 0; $i < 3; ++$i){
+			$p = new JavaBinaryStream();
+			$p->writeUByte(5);
+			$p->writeShort($i);
+			$p->writeShort($this->enchantCosts[$i]);
+			$this->sendPacket(0x12, $p->getBuffer());
+		}
+		$p = new JavaBinaryStream();
+		$p->writeUByte(5);
+		$p->writeShort(3);
+		$p->writeShort($this->enchantSeed & 0xffff);
+		$this->sendPacket(0x12, $p->getBuffer());
+		//提示附魔注册表数字 id 未核实,发 -1 表示不提示,避免显示错误附魔名;实际结果以 offers 为准
+		for($i = 4; $i <= 9; ++$i){
+			$p = new JavaBinaryStream();
+			$p->writeUByte(5);
+			$p->writeShort($i);
+			$p->writeShort(-1);
+			$this->sendPacket(0x12, $p->getBuffer());
+		}
+	}
+
+	/**
+	 * 执行附魔点击:校验 offers/等级/青金石,扣 (option+1) 级与青金石,
+	 * 附魔写回槽 0 tag(ench),经 javaToPeItem 落 PE NBT,双端一致。书 → 附魔书。
+	 */
+	private function handleEnchantClick(int $option){
+		if($option < 0 or $option > 2 or ($this->enchantOffers[$option] ?? null) === null){
+			return;
+		}
+		$item = $this->tempSlots[5][0] ?? null;
+		if($item === null or !empty($item[2]["ench"])){
+			return;
+		}
+		$cost = $this->enchantCosts[$option];
+		$lapisNeed = $option + 1;
+		$lapis = $this->tempSlots[5][1] ?? null;
+		$lapisName = $lapis === null ? null : JavaBlockMap::itemIdToName($lapis[0]);
+		if($this->gamemode !== 1){
+			if($lapisName !== "lapis_lazuli" or $lapis[1] < $lapisNeed){
+				return;
+			}
+			if(intdiv($this->exp, 20) < $cost){
+				return; //等级不足(本服经验模型:20 点 = 1 级)
+			}
+			$lapis[1] -= $lapisNeed;
+			$this->tempSlots[5][1] = $lapis[1] > 0 ? $lapis : null;
+			$this->addExp(-$lapisNeed * 20); //扣 option+1 级,保留级内进度
+		}
+		$tag = $item[2] ?? [];
+		$enchs = [];
+		foreach($this->enchantOffers[$option] as $e){
+			$javaId = JavaBlockMap::ENCH_PE_TO_JAVA[$e[0]] ?? null;
+			if($javaId !== null){
+				$enchs[] = [$javaId, $e[1]];
+			}
+		}
+		if($enchs === []){
+			return;
+		}
+		$tag["ench"] = $enchs;
+		$itemId = $item[0];
+		if(JavaBlockMap::itemIdToName($itemId) === "book"){
+			$bookId = JavaBlockMap::blockItemId("enchanted_book");
+			if($bookId !== null){
+				$itemId = $bookId;
+			}
+		}
+		$this->tempSlots[5][0] = [$itemId, $item[1], $tag];
+		$this->enchantSeed = mt_rand();
+		$this->enchantOfferSig = null; //强制重掷(已附魔 → costs 归零)
+		++$this->windowStateId;
 		$this->sendWindowItems();
 	}
 
@@ -2136,35 +2391,6 @@ class JavaSession implements ChunkLoader{
 		$m->writeFloat($health);
 		$m->writeByte(0xff);
 		$this->sendPacket(0x50, $m->getBuffer()); //entity_metadata
-	}
-
-	/**
-	 * 附魔台 roll:按物品类型选附魔池,option 0-2 对应强度 I-III
-	 * @return array [javaEnchId, lvl]
-	 */
-	private function rollEnchantment(int $option, int $itemId){
-		$name = JavaBlockMap::itemIdToName($itemId) ?? "";
-		$pool = ["minecraft:unbreaking", "minecraft:efficiency", "minecraft:protection"];
-		if(strpos($name, "sword") !== false){
-			$pool = ["minecraft:sharpness", "minecraft:knockback", "minecraft:looting"];
-		}elseif(substr($name, -8) === "_pickaxe"){
-			$pool = ["minecraft:efficiency", "minecraft:fortune", "minecraft:unbreaking"];
-		}elseif(substr($name, -4) === "_axe"){
-			$pool = ["minecraft:sharpness", "minecraft:efficiency", "minecraft:unbreaking"];
-		}elseif(substr($name, -7) === "_shovel"){
-			$pool = ["minecraft:efficiency", "minecraft:silk_touch", "minecraft:unbreaking"];
-		}elseif(substr($name, -7) === "_helmet"){
-			$pool = ["minecraft:protection", "minecraft:respiration", "minecraft:unbreaking"];
-		}elseif(substr($name, -10) === "_chestplate"){
-			$pool = ["minecraft:protection", "minecraft:fire_protection", "minecraft:unbreaking"];
-		}elseif(substr($name, -8) === "_leggings"){
-			$pool = ["minecraft:protection", "minecraft:thorns", "minecraft:unbreaking"];
-		}elseif(substr($name, -6) === "_boots"){
-			$pool = ["minecraft:protection", "minecraft:feather_falling", "minecraft:unbreaking"];
-		}elseif($name === "bow"){
-			$pool = ["minecraft:power", "minecraft:punch", "minecraft:flame"];
-		}
-		return [$pool[$option % 3], $option + 1];
 	}
 
 	/**
@@ -2938,7 +3164,8 @@ class JavaSession implements ChunkLoader{
 			foreach($tag["ench"] as $e){
 				$ench[] = ["id" => JavaNbt::str($e[0]), "lvl" => JavaNbt::s($e[1])];
 			}
-			$nbt["Enchantments"] = JavaNbt::lst(JavaNbt::T_COMPOUND, $ench); //1.19.2 字段名,1.20.5 才改
+			$enchField = JavaBlockMap::itemIdToName($item[0]) === "enchanted_book" ? "StoredEnchantments" : "Enchantments";
+			$nbt[$enchField] = JavaNbt::lst(JavaNbt::T_COMPOUND, $ench); //1.19.2 字段名,1.20.5 才改;附魔书用 StoredEnchantments
 			$nbt["RepairCost"] = JavaNbt::i(1);
 		}
 		if(!empty($tag["name"])){
@@ -3455,7 +3682,7 @@ class JavaSession implements ChunkLoader{
 							break;
 						}
 						if($targetId === 116){
-							$this->openEnchanting();
+							$this->openEnchanting($x, $y, $z);
 							$this->sendDigAck($x, $y, $z, $targetId, $sequence, true);
 							break;
 						}
@@ -3500,16 +3727,8 @@ class JavaSession implements ChunkLoader{
 					$s = new JavaBinaryStream($payload);
 					$winId = $s->readByte();
 					$option = $s->readByte();
-					if($winId === $this->windowId and $this->windowId === 5 and isset($this->tempSlots[5][0])){
-						$item = $this->tempSlots[5][0];
-						$tag = $item[2] ?? [];
-						$enchs = $tag["ench"] ?? [];
-						$enchs[] = $this->rollEnchantment(max(0, min(2, $option)), $item[0]);
-						$tag["ench"] = $enchs;
-						$this->tempSlots[5][0] = [$item[0], $item[1], $tag];
-						$this->addExp(-15); //附魔消耗
-						++$this->windowStateId;
-						$this->sendWindowItems();
+					if($winId === $this->windowId and $this->windowId === 5){
+						$this->handleEnchantClick($option);
 					}
 				}catch(\Throwable $e){
 				}
@@ -4973,24 +5192,100 @@ class JavaSession implements ChunkLoader{
 		}
 	}
 
-	/** Java 手持武器攻击伤害,与 PE Player 原生表一致 */
-	private function getJavaAttackDamage() : float{
+	/** 手持物品某附魔等级(Java tag ench),无则 0 */
+	private function heldEnchantLevel(string $javaEnchId) : int{
+		$item = $this->inventory[36 + $this->heldSlot] ?? null;
+		foreach($item[2]["ench"] ?? [] as $e){
+			if($e[0] === $javaEnchId){
+				return max(0, (int)$e[1]);
+			}
+		}
+		return 0;
+	}
+
+	/** 盔甲四件某附魔等级总和(槽 5-8 头/胸/腿/靴) */
+	private function armorEnchantLevel(string $javaEnchId) : int{
+		$total = 0;
+		for($slot = 5; $slot <= 8; ++$slot){
+			$item = $this->inventory[$slot] ?? null;
+			foreach($item[2]["ench"] ?? [] as $e){
+				if($e[0] === $javaEnchId){
+					$total += max(0, (int)$e[1]);
+				}
+			}
+		}
+		return $total;
+	}
+
+	/**
+	 * Java 手持武器攻击伤害,与 PE Player 原生表一致;
+	 * 附魔实际生效:锋利 0.5+0.5/级,亡灵杀手/节肢杀手 2.5/级(按目标类型)
+	 * @param mixed $target PE Entity|JavaSession|null
+	 */
+	private function getJavaAttackDamage($target = null) : float{
 		$item = $this->inventory[36 + $this->heldSlot] ?? null;
 		$name = $item === null ? "" : (JavaBlockMap::itemIdToName($item[0]) ?? "");
-		if(strpos($name, "diamond_sword") !== false) return 7.0;
-		if(strpos($name, "iron_sword") !== false) return 6.0;
-		if(strpos($name, "stone_sword") !== false) return 5.0;
-		if(strpos($name, "sword") !== false) return 4.0;
-		if(strpos($name, "diamond_axe") !== false) return 6.0;
-		if(strpos($name, "iron_axe") !== false) return 5.0;
-		if(strpos($name, "_axe") !== false) return 3.0;
-		if(strpos($name, "diamond_pickaxe") !== false) return 5.0;
-		if(strpos($name, "iron_pickaxe") !== false) return 4.0;
-		if(strpos($name, "_pickaxe") !== false) return 2.0;
-		if(strpos($name, "diamond_shovel") !== false) return 4.0;
-		if(strpos($name, "iron_shovel") !== false) return 3.0;
-		if(strpos($name, "_shovel") !== false) return 1.0;
-		return 1.0;
+		if(strpos($name, "diamond_sword") !== false) $base = 7.0;
+		elseif(strpos($name, "iron_sword") !== false) $base = 6.0;
+		elseif(strpos($name, "stone_sword") !== false) $base = 5.0;
+		elseif(strpos($name, "sword") !== false) $base = 4.0;
+		elseif(strpos($name, "diamond_axe") !== false) $base = 6.0;
+		elseif(strpos($name, "iron_axe") !== false) $base = 5.0;
+		elseif(strpos($name, "_axe") !== false) $base = 3.0;
+		elseif(strpos($name, "diamond_pickaxe") !== false) $base = 5.0;
+		elseif(strpos($name, "iron_pickaxe") !== false) $base = 4.0;
+		elseif(strpos($name, "_pickaxe") !== false) $base = 2.0;
+		elseif(strpos($name, "diamond_shovel") !== false) $base = 4.0;
+		elseif(strpos($name, "iron_shovel") !== false) $base = 3.0;
+		elseif(strpos($name, "_shovel") !== false) $base = 1.0;
+		else $base = 1.0;
+		return $base + $this->enchantDamageBonus($target);
+	}
+
+	/** 附魔伤害加成(与战斗公平包接口:伤害计算在此读附魔) */
+	private function enchantDamageBonus($target) : float{
+		$bonus = 0.0;
+		$sharp = $this->heldEnchantLevel("minecraft:sharpness");
+		if($sharp > 0){
+			$bonus += 0.5 + 0.5 * $sharp;
+		}
+		if($target instanceof \pocketmine\entity\Entity){
+			$smite = $this->heldEnchantLevel("minecraft:smite");
+			if($smite > 0 and ($target instanceof \pocketmine\entity\Zombie
+				or $target instanceof \pocketmine\entity\Skeleton)){
+				$bonus += 2.5 * $smite;
+			}
+			$bane = $this->heldEnchantLevel("minecraft:bane_of_arthropods");
+			if($bane > 0 and ($target instanceof \pocketmine\entity\Spider
+				or $target instanceof \pocketmine\entity\CaveSpider
+				or $target instanceof \pocketmine\entity\Silverfish)){
+				$bonus += 2.5 * $bane;
+			}
+		}
+		return $bonus;
+	}
+
+	/** 火焰附加/击退附魔命中效果(PE 实体目标) */
+	private function applyHitEnchants(\pocketmine\entity\Entity $target){
+		$fire = $this->heldEnchantLevel("minecraft:fire_aspect");
+		if($fire > 0){
+			try{
+				$target->setOnFire($fire * 4);
+			}catch(\Throwable $e){
+			}
+		}
+		$kb = $this->heldEnchantLevel("minecraft:knockback");
+		if($kb > 0 and $target instanceof \pocketmine\entity\Living){
+			try{
+				$dx = $target->x - $this->position[0];
+				$dz = $target->z - $this->position[2];
+				$len = sqrt($dx * $dx + $dz * $dz);
+				if($len > 0.001){
+					$target->knockBack($target, 0, $dx / $len, $dz / $len, 0.4 + 0.4 * $kb);
+				}
+			}catch(\Throwable $e){
+			}
+		}
 	}
 
 	/**
@@ -5018,7 +5313,7 @@ class JavaSession implements ChunkLoader{
 					$interface->broadcastJavaAnimation($this);
 				}
 			}
-			$target->damage($this->getJavaAttackDamage(), "被 " . $this->username . " 击杀了");
+			$target->damage($this->getJavaAttackDamage($target), "被 " . $this->username . " 击杀了");
 			return;
 		}
 		//PE 玩家:找实体 id 对应玩家
@@ -5036,11 +5331,12 @@ class JavaSession implements ChunkLoader{
 						or $server->getDifficulty() === 0){
 						return;
 					}
-					$dmg = $this->getJavaAttackDamage();
+					$dmg = $this->getJavaAttackDamage($pePlayer);
 					$event = new \pocketmine\event\entity\EntityDamageEvent(
 						$pePlayer, \pocketmine\event\entity\EntityDamageEvent::CAUSE_ENTITY_ATTACK, $dmg
 					);
 					$pePlayer->attack($dmg, $event);
+					$this->applyHitEnchants($pePlayer);
 					return;
 			}
 		}
@@ -5059,6 +5355,7 @@ class JavaSession implements ChunkLoader{
 							$entity, \pocketmine\event\entity\EntityDamageEvent::CAUSE_ENTITY_ATTACK, $dmg
 						);
 					$entity->attack($dmg, $event);
+					$this->applyHitEnchants($entity);
 				}
 			}
 	}
