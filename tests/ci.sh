@@ -10,7 +10,7 @@
 #   CI_SKIP_SMOKE      Set to 1 to run lint only (no server boot).
 #
 # Notes:
-#   - src.bak/, src.bak-shim/ and pm5/ are reference snapshots, not live
+#   - src.bak/ and src.bak-shim/ are reference snapshots, not live
 #     code, and are intentionally NOT linted here.
 #   - The smoke server runs with --data/--plugins pointing at a fresh
 #     temporary directory (both options are supported by

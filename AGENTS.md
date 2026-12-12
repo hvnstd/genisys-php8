@@ -32,6 +32,7 @@ BigBrother 对照确认仍值得后续补的协议行为(不阻塞基本生存):
 - `src/pocketmine/compat/` — 并发兼容层:`pmmpthread-adapter.php`(真线程:全局 Threaded/Volatile/Collectable/Thread/Worker/ThreadedLogger 家族 + PTHREADS_* 常量桥 + autoload 桥)与 `pthreads-shim.php`(NTS 单线程模拟,已无对应运行时,保留备用)、`yaml-polyfill.php`(Spyc,zts85 自带 yaml 用不到)
 - `src.bak/` — 兼容移植前的 0.14.x 原始快照(对照用)
 - `src.bak-shim/` — NTS shim 移植完成态快照(pmmpthread 迁移前的回滚点)
+- `docs/pm5-reference.md` — 原 `pm5/` 参考树(PocketMine-MP 5.44.4 快照)已于 2026-12-12 删除;需要对照 PM5 设计时按该文档从上游 pmmp/PocketMine-MP 重新获取,不要再整棵塞回仓库
 - `tools-port/` — 移植用的批量修复/扫描脚本(scan、fix-braces、fix-backticks、fix-nullable、fix-rtc、fix-shifts 系)
 - `tests/ci.sh` — 唯一的测试脚本:全量 `php -l` lint + 启动冒烟测试(向进程 stdin 喂 `version/ms/stop`,期望产出 phar);bash/Linux 向,Windows 上手动等价执行
 
