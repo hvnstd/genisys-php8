@@ -531,6 +531,10 @@ class JavaSession implements ChunkLoader{
 	private $brewPos = null;
 	/** @var string|null 铁砧改名输入(name_item 包) */
 	private $anvilName = null;
+	/** @var int|null 当前交易村民 eid(windowId=7 merchant) */
+	private $merchantEid = null;
+	/** @var int 当前选中交易下标(offers 数组内位置) */
+	private $selectedTrade = 0;
 	/** @var bool 上次同步给 Java 的天气状态 */
 	private $lastRainState = false;
 	/** @var int 区块生成节流计数 */
@@ -2613,11 +2617,6 @@ class JavaSession implements ChunkLoader{
 			if($slot < $cap){
 				return $this->tempSlots[$this->windowId][$slot] ?? null;
 			}
-			if($this->windowId === 7 and $slot === 2){
-			$this->handleMerchantResultClick();
-			$this->finishWindowClick();
-			return;
-		}
 		if($this->windowId === 6 and $slot === 2){
 				return null; //铁砧输出槽恒空
 			}
@@ -2737,6 +2736,25 @@ class JavaSession implements ChunkLoader{
 				return; //铁砧输出槽只读
 			}
 			$s2 = $slot - ($this->windowId === 6 ? 3 : 2);
+			if($s2 >= 0 and $s2 < 27){
+				$this->inventory[9 + $s2] = $item;
+			}elseif($s2 >= 27 and $s2 < 36){
+				$this->inventory[36 + ($s2 - 27)] = $item;
+			}
+			return;
+		}
+		if($this->windowId === 7){
+			if($slot === 0 or $slot === 1){
+				if(!isset($this->tempSlots[7])){
+					$this->tempSlots[7] = [];
+				}
+				$this->tempSlots[7][$slot] = $item;
+				return;
+			}
+			if($slot === 2){
+				return; //结果槽只读,点击在 handleWindowClick 拦截
+			}
+			$s2 = $slot - 3;
 			if($s2 >= 0 and $s2 < 27){
 				$this->inventory[9 + $s2] = $item;
 			}elseif($s2 >= 27 and $s2 < 36){
@@ -3099,7 +3117,7 @@ class JavaSession implements ChunkLoader{
 		];
 	}
 
-	private function merchantResult() : ?array{
+	private function wanderingResult() : ?array{
 		if($this->merchantTrades === null){
 			return null;
 		}
@@ -3116,7 +3134,7 @@ class JavaSession implements ChunkLoader{
 		return $outId === null ? null : [$outId, $trade[3]];
 	}
 
-	private function sendTradeList(){
+	private function sendWanderingTradeList(){
 		if($this->merchantTrades === null){
 			return;
 		}
@@ -3144,7 +3162,7 @@ class JavaSession implements ChunkLoader{
 		$this->sendPacket(0x27, $b->getBuffer()); //trade_list
 	}
 
-	private function openMerchant($entity) : bool{
+	private function openWanderingMerchant($entity) : bool{
 		$this->closeWindow();
 		$this->merchantTrades = [];
 		foreach(self::wanderingTrades() as $t){
@@ -3163,7 +3181,7 @@ class JavaSession implements ChunkLoader{
 		$p->writeString(json_encode(["text" => "Wandering Trader"], JSON_UNESCAPED_UNICODE));
 		$this->sendPacket(0x2d, $p->getBuffer()); //open_window
 		$this->sendWindowItems();
-		$this->sendTradeList();
+		$this->sendWanderingTradeList();
 		return true;
 	}
 
@@ -3213,7 +3231,7 @@ class JavaSession implements ChunkLoader{
 
 	/** 商人结果槽点击成交:扣付款、给货、记 uses、刷新列表 */
 	private function handleMerchantResultClick() : bool{
-		$result = $this->merchantResult();
+		$result = $this->wanderingResult();
 		if($result === null or $this->carriedItem !== null){
 			return false;
 		}
@@ -3228,7 +3246,7 @@ class JavaSession implements ChunkLoader{
 		$this->merchantTrades[$this->merchantSelected][5] = ($trade[5] ?? 0) + 1;
 		$this->carriedItem = $result;
 		$this->addExp(3);
-		$this->sendTradeList();
+		$this->sendWanderingTradeList();
 		return true;
 	}
 
@@ -4134,12 +4152,12 @@ class JavaSession implements ChunkLoader{
 			$this->consumeHeld(1);
 			return;
 		}
-		//流浪商人交易(村民交易框架由村民包提供时优先其实现:类存在则不抢)
-		if(stripos($class, "WanderingTrader") !== false){
-			$this->openMerchant($entity);
+		//流浪商人走小交易表;普通村民走村民交易框架(集成裁决:同 windowId=7)
+		if($entity instanceof \pocketmine\entity\WanderingTrader){
+			$this->openWanderingMerchant($entity);
 			return;
 		}
-		if($entity instanceof \pocketmine\entity\Villager and !class_exists("pocketmine\\entity\\VillagerTrades")){
+		if($entity instanceof \pocketmine\entity\Villager and $entity->isAlive() and !$entity->isBaby()){
 			$this->openMerchant($entity);
 			return;
 		}
@@ -4310,6 +4328,224 @@ class JavaSession implements ChunkLoader{
 		$this->sendSystemChat("§a升级成功:" . $upgrades[$heldName]);
 	}
 
+	// ---- 村民交易(windowId=7,menu type 18 merchant,trade_list 0x27) ----
+
+	private function merchantVillager() : ?\pocketmine\entity\Villager{
+		if($this->merchantEid === null){
+			return null;
+		}
+		$level = Server::getInstance()->getDefaultLevel();
+		$entity = $level !== null ? $level->getEntity($this->merchantEid) : null;
+		if($entity instanceof \pocketmine\entity\Villager and !$entity->closed and $entity->isAlive()){
+			return $entity;
+		}
+		return null;
+	}
+
+	private function openMerchant(\pocketmine\entity\Villager $villager){
+		$dx = $villager->x - $this->position[0];
+		$dy = $villager->y - $this->position[1];
+		$dz = $villager->z - $this->position[2];
+		if($dx * $dx + $dy * $dy + $dz * $dz > 64){
+			return; //8 格外不开窗
+		}
+		$this->closeWindow();
+		$this->windowId = 7;
+		$this->merchantEid = $villager->getId();
+		$this->selectedTrade = 0;
+		$this->tempSlots[7] = [0 => null, 1 => null];
+		$this->carriedItem = null;
+		++$this->windowStateId;
+		$p = new JavaBinaryStream();
+		$p->writeVarInt(7); //windowId
+		$p->writeVarInt(18); //menu type: merchant
+		$p->writeString(json_encode(["text" => $villager->getProfessionName()], JSON_UNESCAPED_UNICODE));
+		$this->sendPacket(0x2d, $p->getBuffer()); //open_window
+		$this->sendTradeList();
+		$this->sendWindowItems();
+	}
+
+	/** trade_list(0x27):windowId, 数量 byte, 每条 offer, 等级/经验/标志 */
+	private function sendTradeList(){
+		if($this->merchantTrades !== null){
+			$this->sendWanderingTradeList(); //流浪商人分支
+			return;
+		}
+		$villager = $this->merchantVillager();
+		if($villager === null){
+			return;
+		}
+		$offers = $villager->getOffers();
+		$body = new JavaBinaryStream();
+		$body->writeVarInt(7);
+		$body->writeByte(count($offers));
+		foreach($offers as $offer){
+			$this->writeSlot($body, self::javaItemOf(\pocketmine\item\Item::get($offer["buy"][0], $offer["buy"][1], $offer["buy"][2])));
+			$this->writeSlot($body, self::javaItemOf(\pocketmine\entity\VillagerTrades::sellItem($offer)));
+			$this->writeSlot($body, $offer["buy2"] !== null
+				? self::javaItemOf(\pocketmine\item\Item::get($offer["buy2"][0], $offer["buy2"][1], $offer["buy2"][2]))
+				: null);
+			$body->writeBool($offer["disabled"]);
+			$body->writeInt($offer["uses"]);
+			$body->writeInt($offer["maxUses"]);
+			$body->writeInt($offer["xp"]);
+			$body->writeInt(0); //specialPrice(声望折扣未做)
+			$body->writeFloat(0.05); //priceMultiplier
+			$body->writeInt(0); //demand
+		}
+		$body->writeVarInt($villager->getTradeLevel());
+		$body->writeVarInt($villager->getTradeXp());
+		$body->writeBool(true); //isRegularVillager
+		$body->writeBool(true); //canRestock
+		$this->sendPacket(0x27, $body->getBuffer()); //trade_list
+	}
+
+	/** 当前选中 offer(offers 数组位置),无效返回 null */
+	private function selectedOffer() : ?array{
+		$villager = $this->merchantVillager();
+		if($villager === null){
+			return null;
+		}
+		$offers = $villager->getOffers();
+		return $offers[$this->selectedTrade] ?? null;
+	}
+
+	/** 付款槽是否满足某 buy 规格(Java 物品 id + 数量) */
+	private function paymentSatisfies(int $paySlot, array $spec) : bool{
+		$need = self::javaItemOf(\pocketmine\item\Item::get($spec[0], $spec[1], $spec[2]));
+		$have = $this->tempSlots[7][$paySlot] ?? null;
+		return $need !== null and $have !== null and $have[0] === $need[0] and $have[1] >= $need[1];
+	}
+
+	/** 结果槽内容:付款满足且未售罄时为 sell 物品,否则空 */
+	private function merchantResult() : ?array{
+		if($this->merchantTrades !== null){
+			return $this->wanderingResult(); //流浪商人分支
+		}
+		$offer = $this->selectedOffer();
+		if($offer === null or $offer["disabled"]){
+			return null;
+		}
+		if(!$this->paymentSatisfies(0, $offer["buy"])){
+			return null;
+		}
+		if($offer["buy2"] !== null and !$this->paymentSatisfies(1, $offer["buy2"])){
+			return null;
+		}
+		return self::javaItemOf(\pocketmine\entity\VillagerTrades::sellItem($offer));
+	}
+
+	/** select_trade:切换选中条,付款槽退回后按新 offer 自动填付款 */
+	private function selectTrade(int $slot){
+		if($this->windowId !== 7){
+			return;
+		}
+		if($this->merchantTrades !== null){
+			$this->handleSelectTrade($slot); //流浪商人分支
+			return;
+		}
+		$villager = $this->merchantVillager();
+		if($villager === null){
+			return;
+		}
+		$offers = $villager->getOffers();
+		if($slot < 0 or $slot >= count($offers)){
+			return;
+		}
+		$this->selectedTrade = $slot;
+		$this->returnTempSlots(7);
+		$this->tempSlots[7] = [0 => null, 1 => null];
+		$this->fillMerchantPayment();
+		++$this->windowStateId;
+		$this->sendWindowItems();
+	}
+
+	/** 从背包自动填付款槽(原版 select_trade 行为) */
+	private function fillMerchantPayment(){
+		$offer = $this->selectedOffer();
+		if($offer === null or $offer["disabled"]){
+			return;
+		}
+		foreach([[0, $offer["buy"]], [1, $offer["buy2"]]] as [$paySlot, $spec]){
+			if($spec === null){
+				continue;
+			}
+			$need = self::javaItemOf(\pocketmine\item\Item::get($spec[0], $spec[1], $spec[2]));
+			if($need === null){
+				continue;
+			}
+			$existing = $this->tempSlots[7][$paySlot] ?? null;
+			$existingCount = ($existing !== null and $existing[0] === $need[0]) ? $existing[1] : 0;
+			$remaining = $need[1] - $existingCount;
+			$filled = $existingCount;
+			foreach(array_merge(range(36, 44), range(9, 35)) as $i){
+				if($remaining <= 0){
+					break;
+				}
+				$item = $this->inventory[$i] ?? null;
+				if($item === null or $item[0] !== $need[0] or isset($item[2])){
+					continue;
+				}
+				$take = min($remaining, $item[1]);
+				$item[1] -= $take;
+				$this->inventory[$i] = $item[1] > 0 ? $item : null;
+				$filled += $take;
+				$remaining -= $take;
+			}
+			if($filled > 0){
+				$this->tempSlots[7][$paySlot] = [$need[0], $filled];
+			}
+		}
+	}
+
+	/** 点击结果槽成交:$toInventory 为 shift 点击直接入包 */
+	private function takeMerchantResult(bool $toInventory){
+		if($this->merchantTrades !== null){
+			$this->handleMerchantResultClick(); //流浪商人分支(shift 同普通点击)
+			return;
+		}
+		$villager = $this->merchantVillager();
+		$offer = $this->selectedOffer();
+		$result = $this->merchantResult();
+		if($villager === null or $offer === null or $result === null){
+			return;
+		}
+		if(!$toInventory and $this->carriedItem !== null){
+			//手上有东西时只允许同类叠加
+			if($this->carriedItem[0] !== $result[0] or isset($this->carriedItem[2]) or isset($result[2])
+				or $this->carriedItem[1] + $result[1] > 64){
+				return;
+			}
+		}
+		//扣付款
+		foreach([[0, $offer["buy"]], [1, $offer["buy2"]]] as [$paySlot, $spec]){
+			if($spec === null){
+				continue;
+			}
+			$need = self::javaItemOf(\pocketmine\item\Item::get($spec[0], $spec[1], $spec[2]));
+			$have = $this->tempSlots[7][$paySlot];
+			$have[1] -= $need[1];
+			$this->tempSlots[7][$paySlot] = $have[1] > 0 ? $have : null;
+		}
+		$record = $villager->recordTrade($offer["index"]);
+		if($toInventory){
+			$this->addToInventory($result);
+		}elseif($this->carriedItem === null){
+			$this->carriedItem = $result;
+		}else{
+			$this->carriedItem[1] += $result[1];
+		}
+		if($record !== null){
+			$this->addExp($record["playerXp"]);
+			if($record["leveledUp"]){
+				$this->sendSystemChat("§6村民升级到 " . $record["level"] . " 级,解锁新交易!");
+			}
+		}
+		//成交后自动补付款(连续交易)并刷新 offer 列表(uses/售罄/等级)
+		$this->fillMerchantPayment();
+		$this->sendTradeList();
+	}
+
 	private function openCraftingTable(){
 		$this->closeWindow(); //旧窗口写回/退回,防物品丢失
 		$this->windowId = 1;
@@ -4339,8 +4575,11 @@ class JavaSession implements ChunkLoader{
 			$this->saveBrewingStand(); //酿造台内容写回 PE tile
 			$this->brewPos = null;
 		}
-		if($this->windowId === 5 or $this->windowId === 6){
-			$this->returnTempSlots($this->windowId); //附魔台/铁砧临时槽退回
+		if($this->windowId === 5 or $this->windowId === 6 or $this->windowId === 7){
+			$this->returnTempSlots($this->windowId); //附魔台/铁砧/交易付款槽退回
+		}
+		if($this->windowId === 7){
+			$this->merchantEid = null;
 		}
 		if($this->windowId === 8){
 			$this->saveGeneric(); //漏斗/发射器/投掷器/驴箱写回
@@ -4550,8 +4789,15 @@ class JavaSession implements ChunkLoader{
 			return;
 		}
 
+		if($this->windowId === 7 and $slot === 2){
+			//村民交易结果槽:校验付款 -> 扣付款 -> 给货 -> 记录交易
+			$this->takeMerchantResult($mode === 1);
+			$this->finishWindowClick();
+			return;
+		}
+
 		if($this->windowId === 3 or $this->windowId === 4 or $this->windowId === 5 or $this->windowId === 6 or $this->windowId === 7 or $this->windowId === 8){
-			//箱子/酿造台/附魔台/铁砧:全部槽位通用点击(无结果槽)
+			//箱子/酿造台/附魔台/铁砧/交易付款槽:通用点击
 			$current = $this->getWindowSlot($slot);
 			if($current === null){
 				if($this->carriedItem !== null){
@@ -5820,7 +6066,7 @@ class JavaSession implements ChunkLoader{
 				try{
 					$s = new JavaBinaryStream($payload);
 					$slot = $s->readVarInt();
-					$this->handleSelectTrade($slot);
+					$this->selectTrade($slot);
 				}catch(\Throwable $e){
 				}
 				break;

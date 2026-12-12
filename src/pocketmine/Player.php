@@ -36,6 +36,8 @@ use pocketmine\entity\Entity;
 use pocketmine\entity\FishingHook;
 use pocketmine\entity\Human;
 use pocketmine\entity\Item as DroppedItem;
+use pocketmine\entity\Villager;
+use pocketmine\entity\VillagerTrades;
 use pocketmine\entity\Living;
 use pocketmine\entity\Minecart;
 use pocketmine\entity\Projectile;
@@ -216,6 +218,8 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 	protected $currentTransaction = null;
 	/** @var float */
 	protected $lastJavaAttackTime = 0.0;
+	/** @var array|null PE 村民交易选择状态 [villagerEid, offerPos, time] */
+	protected $villagerTradeSel = null;
 	public $craftingType = 0; //0 = 2x2 crafting, 1 = 3x3 crafting, 2 = stonecutter
 
 	protected $isCrafting = false;
@@ -3437,7 +3441,9 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 				}
 
 				if($packet->action === InteractPacket::ACTION_RIGHT_CLICK){
-					if($target instanceof Entity and method_exists($target, "interact")){
+					if($target instanceof Villager and $this->isAlive() and $target->isAlive() and !$target->isBaby()){
+						$this->handleVillagerTrade($target);
+					}elseif($target instanceof Entity and method_exists($target, "interact")){
 						$target->interact($this, $this->getInventory()->getItemInHand());
 					}
 					break;
@@ -4029,6 +4035,85 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 		}
 
 		return false;
+	}
+
+	/**
+	 * PE 端村民交易降级交互(0.14 无交易界面):
+	 * 右键 = 展示交易列表并循环选中下一条;潜行+右键 = 确认选中条。
+	 * 付款/给货走真实背包,经验与补货由 Villager 统一记录,双端一致。
+	 */
+	public function handleVillagerTrade(Villager $villager){
+		if(!$this->canInteract($villager, 8)){
+			return;
+		}
+		$offers = $villager->getOffers();
+		if($offers === []){
+			$this->sendMessage("§e这个村民暂时没有交易");
+			return;
+		}
+		$now = microtime(true);
+		$sel = $this->villagerTradeSel;
+		$same = $sel !== null and $sel[0] === $villager->getId() and $now - $sel[2] < 30;
+		$pos = $same ? min($sel[1], count($offers) - 1) : 0;
+
+		if($this->isSneaking() and $same){
+			//确认交易
+			$offer = $offers[$pos];
+			if($offer["disabled"]){
+				$this->sendMessage("§c这条交易已售罄,等村民补货(每天最多补 2 次)");
+				return;
+			}
+			$inv = $this->getInventory();
+			$buy1 = Item::get($offer["buy"][0], $offer["buy"][1], $offer["buy"][2]);
+			$buy2 = $offer["buy2"] !== null ? Item::get($offer["buy2"][0], $offer["buy2"][1], $offer["buy2"][2]) : null;
+			if(!$this->isCreative()){
+				if(!$inv->contains($buy1) or ($buy2 !== null and !$inv->contains($buy2))){
+					$this->sendMessage("§c材料不足:需要 " . VillagerTrades::itemLabel($offer["buy"])
+						. ($buy2 !== null ? " + " . VillagerTrades::itemLabel($offer["buy2"]) : ""));
+					return;
+				}
+				$inv->removeItem($buy1);
+				if($buy2 !== null){
+					$inv->removeItem($buy2);
+				}
+			}
+			$sell = VillagerTrades::sellItem($offer);
+			$leftover = $inv->addItem($sell);
+			foreach($leftover as $item){
+				$this->level->dropItem($this->add(0, 0.5, 0), $item, null, 10);
+			}
+			$result = $villager->recordTrade($offer["index"]);
+			if($result !== null){
+				$this->addExperience($result["playerXp"]);
+				$this->sendMessage("§a交易成功:获得 " . VillagerTrades::itemLabel($offer["sell"], $offer["ench"]));
+				if($result["leveledUp"]){
+					$this->sendMessage("§6村民升级到 " . $result["level"] . " 级,解锁新交易!");
+				}
+			}
+			$this->villagerTradeSel = [$villager->getId(), $pos, $now];
+			return;
+		}
+
+		//展示并推进选择(首次右键选中第 1 条,之后每次右键下一条循环)
+		if($same and !$this->isSneaking()){
+			$pos = ($pos + 1) % count($offers);
+		}
+		$this->villagerTradeSel = [$villager->getId(), $pos, $now];
+		$head = "§6" . $villager->getProfessionName() . " §7Lv." . $villager->getTradeLevel()
+			. " §7(右键切换,潜行+右键确认)";
+		$this->sendMessage($head);
+		foreach($offers as $i => $offer){
+			$mark = $i === $pos ? "§a▶ " : "§7  ";
+			$line = $mark . VillagerTrades::itemLabel($offer["buy"])
+				. ($offer["buy2"] !== null ? " + " . VillagerTrades::itemLabel($offer["buy2"]) : "")
+				. " §f→ " . VillagerTrades::itemLabel($offer["sell"], $offer["ench"]);
+			if($offer["disabled"]){
+				$line .= " §c[售罄]";
+			}else{
+				$line .= " §8(剩 " . ($offer["maxUses"] - $offer["uses"]) . ")";
+			}
+			$this->sendMessage($line);
+		}
 	}
 
 	/**
