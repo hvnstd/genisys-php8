@@ -115,16 +115,31 @@ class Hopper extends Spawnable implements \pocketmine\inventory\InventoryHolder,
 		return $this->inventory;
 	}
 
-	public function getName(){
-		return isset($this->namedtag->CustomName) ? $this->namedtag->CustomName : "Hopper";
+	public function getName() : string{
+		return isset($this->namedtag->CustomName) ? $this->namedtag->CustomName->getValue() : "Hopper";
 	}
 
 	public function hasName(){
-		return isset($this->namedtag->CustomName) and $this->namedtag->CustomName !== "";
+		return isset($this->namedtag->CustomName) and $this->namedtag->CustomName->getValue() !== "";
 	}
 
 	public function setName($name){
 		$this->namedtag->CustomName = new \pocketmine\nbt\tag\StringTag("CustomName", $name);
+	}
+
+	public function getSpawnCompound(){
+		$c = new CompoundTag("", [
+			new \pocketmine\nbt\tag\StringTag("id", Tile::HOPPER),
+			new IntTag("x", (int) $this->x),
+			new IntTag("y", (int) $this->y),
+			new IntTag("z", (int) $this->z)
+		]);
+
+		if($this->hasName()){
+			$c->CustomName = $this->namedtag->CustomName;
+		}
+
+		return $c;
 	}
 
 	public function onUpdate(){

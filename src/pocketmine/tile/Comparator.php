@@ -16,6 +16,7 @@ namespace pocketmine\tile;
 use pocketmine\level\format\FullChunk;
 use pocketmine\nbt\tag\CompoundTag;
 use pocketmine\nbt\tag\IntTag;
+use pocketmine\nbt\tag\StringTag;
 
 /** 比较器 tile:只存输出信号强度(原版 OutputSignal)。 */
 class Comparator extends Spawnable{
@@ -34,5 +35,15 @@ class Comparator extends Spawnable{
 	public function setOutputSignal(int $signal){
 		$this->namedtag->OutputSignal = new IntTag("OutputSignal", max(0, min(15, $signal)));
 		$this->markChunkChanged();
+	}
+
+	public function getSpawnCompound(){
+		return new CompoundTag("", [
+			new StringTag("id", Tile::COMPARATOR),
+			new IntTag("x", (int) $this->x),
+			new IntTag("y", (int) $this->y),
+			new IntTag("z", (int) $this->z),
+			new IntTag("OutputSignal", $this->getOutputSignal())
+		]);
 	}
 }

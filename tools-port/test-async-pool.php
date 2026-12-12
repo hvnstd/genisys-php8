@@ -10,8 +10,13 @@
 
 namespace pocketmine{
 	class Server{
+		private static $instance;
 		private $logger;
-		public function __construct($logger){ $this->logger = $logger; }
+		public function __construct($logger){
+			$this->logger = $logger;
+			self::$instance = $this;
+		}
+		public static function getInstance(){ return self::$instance; }
 		public function getLogger(){ return $this->logger; }
 		public function getLoader(){ return null; }
 		public static function microSleep($us){ usleep($us); }
