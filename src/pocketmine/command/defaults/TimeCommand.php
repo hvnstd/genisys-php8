@@ -36,7 +36,7 @@ class TimeCommand extends VanillaCommand{
 			"%pocketmine.command.time.description",
 			"%pocketmine.command.time.usage"
 		);
-		$this->setPermission("pocketmine.command.time.add;pocketmine.command.time.set;pocketmine.command.time.start;pocketmine.command.time.stop");
+		$this->setPermission("pocketmine.command.time.add;pocketmine.command.time.set;pocketmine.command.time.start;pocketmine.command.time.stop;pocketmine.command.time.query");
 	}
 
 	public function execute(CommandSender $sender, $currentAlias, array $args){

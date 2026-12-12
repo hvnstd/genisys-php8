@@ -55,7 +55,7 @@ class SetBlockCommand extends VanillaCommand{
 		$itemblock = Item::fromString($args[3]);
 		if($itemblock instanceof ItemBlock){
 			$block = $itemblock->getBlock();
-			if(isset($args[4]) and is_numeric($args[4])) $block->setDamage((int)$args[4]);
+			if(isset($args[4]) and is_numeric($args[4])) $block->setDamage(max(0, min(15, (int)$args[4])));
 
 			$x = $args[0];
 			$y = $args[1];
@@ -74,6 +74,10 @@ class SetBlockCommand extends VanillaCommand{
 				if($y < 0 or $y > 128) return false;
 			}elseif(is_numeric($y)){
 				$y = (int)round($y);
+				if($y < 0 or $y > 127){
+					$sender->sendMessage(new TranslationContainer("commands.generic.usage", [$this->usageMessage]));
+					return false;
+				}
 			}else{
 				$sender->sendMessage(new TranslationContainer("commands.generic.usage", [$this->usageMessage]));
 				return false;

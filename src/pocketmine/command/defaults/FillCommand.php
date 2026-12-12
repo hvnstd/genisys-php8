@@ -59,8 +59,14 @@ class FillCommand extends VanillaCommand{
 						$zmin = min($args[2] + 0, $args[5] + 0);
 						$zmax = max($args[2] + 0, $args[5] + 0);
 						$level = ($sender instanceof Player) ? $sender->getLevel() : $sender->getServer()->getDefaultLevel();
+						$ymin = max(0, $ymin);
+						$ymax = min(127, $ymax);
 						$n = 0;
 						$nmax = ($xmax - $xmin + 1) * ($ymax - $ymin + 1) * ($zmax - $zmin + 1);
+						if($nmax > 32768){
+							$sender->sendMessage(TextFormat::RED . "Fill volume too large: $nmax blocks (max 32768)");
+							return false;
+						}
 						for($x = $xmin; $x <= $xmax; $x++){
 							for($y = $ymin; $y <= $ymax; $y++){
 								for($z = $zmin; $z <= $zmax; $z++){

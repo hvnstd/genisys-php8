@@ -110,6 +110,9 @@ class WhitelistCommand extends VanillaCommand{
 	}
 
 	private function badPerm(CommandSender $sender, $perm){
+		//on/off 是 enable/disable 的别名,权限节点按后者注册
+		if($perm === "on") $perm = "enable";
+		if($perm === "off") $perm = "disable";
 		if(!$sender->hasPermission("pocketmine.command.whitelist.$perm")){
 			$sender->sendMessage(new TranslationContainer(TextFormat::RED . "%commands.generic.permission"));
 

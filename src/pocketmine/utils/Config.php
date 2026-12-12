@@ -88,7 +88,6 @@ class Config{
 		$this->config = [];
 		$this->nestedCache = [];
 		$this->correct = false;
-		$this->load($this->file);
 		$this->load($this->file, $this->type);
 	}
 
@@ -367,6 +366,7 @@ class Config{
 			$currPath =& $currPath[$component];
 		}
 		$currPath[$final] = $value;
+		$this->nestedCache = [];
 	}
 
 	/**
@@ -376,7 +376,7 @@ class Config{
 	public function set($k, $v = true){
 		$this->config[$k] = $v;
 		foreach($this->nestedCache as $nestedKey => $nvalue){
-			if(substr($nestedKey, 0, strlen($k) + 1) === ($k . ".")){
+			if($nestedKey === $k or substr($nestedKey, 0, strlen($k) + 1) === ($k . ".")){
 				unset($this->nestedCache[$nestedKey]);
   			}
 		}
@@ -387,6 +387,7 @@ class Config{
 	 */
 	public function setAll($v){
 		$this->config = $v;
+		$this->nestedCache = [];
 	}
 
 	/**
@@ -410,6 +411,11 @@ class Config{
 	 */
 	public function remove($k){
 		unset($this->config[$k]);
+		foreach($this->nestedCache as $nestedKey => $nvalue){
+			if($nestedKey === $k or substr($nestedKey, 0, strlen($k) + 1) === ($k . ".")){
+				unset($this->nestedCache[$nestedKey]);
+			}
+		}
 	}
 
 	/**
