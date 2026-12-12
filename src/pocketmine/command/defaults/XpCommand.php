@@ -52,11 +52,11 @@ class XpCommand extends VanillaCommand{
 				if(strcasecmp(substr($args[0], -1), "L") == 0){			//Set Experience Level(with "L" after args[0])
 					$level = rtrim($args[0], "Ll");
 					if(is_numeric($level)){
-						$player->addExpLevel($level);
+						$player->addExpLevel((int) $level);
 						$sender->sendMessage("Successfully added $level Level of experience to $name");
 					}
 				}elseif(is_numeric($args[0])){											//Set Experience
-					$player->addExperience($args[0]);
+					$player->addExperience((int) $args[0]);
 					$sender->sendMessage("Successfully added $args[0] of experience to $name");
 				}else{
 					$sender->sendMessage("Argument error");
@@ -67,6 +67,6 @@ class XpCommand extends VanillaCommand{
 				return false;
 			}
 		}
-		return false;
+		return true;
 	}
 }

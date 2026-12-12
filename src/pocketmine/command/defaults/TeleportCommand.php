@@ -106,8 +106,8 @@ class TeleportCommand extends VanillaCommand{
 			$pitch = $target->getPitch();
 
 			if(count($args) === 6 or (count($args) === 5 and $pos === 3)){
-				$yaw = $args[$pos++];
-				$pitch = $args[$pos++];
+				$yaw = (float) $args[$pos++];
+				$pitch = max(-90.0, min(90.0, (float) $args[$pos++]));
 			}
 
 			$target->teleport(new Vector3($x, $y, $z), $yaw, $pitch);

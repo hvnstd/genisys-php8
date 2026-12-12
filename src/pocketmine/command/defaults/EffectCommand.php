@@ -85,7 +85,7 @@ class EffectCommand extends VanillaCommand{
 		$amplification = 0;
 
 		if(count($args) >= 3){
-			$duration = (int) $args[2];
+			$duration = max(0, min((int) $args[2], 1000000));
 			if(!($effect instanceof InstantEffect)){
 				$duration *= 20;
 			}
@@ -94,7 +94,7 @@ class EffectCommand extends VanillaCommand{
 		}
 
 		if(count($args) >= 4){
-			$amplification = (int) $args[3];
+			$amplification = max(0, min((int) $args[3], 255));
 		}
 
 		if(count($args) >= 5){

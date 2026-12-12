@@ -50,21 +50,16 @@ class BanCommand extends VanillaCommand{
 		}
 
 		$name = array_shift($args);
-		if(isset($args[0]) and isset($args[1])){
-			$reason = $args[0];
-			if($args[1] != null and is_numeric($args[1])){
-				$until = $args[1] * 86400 + time();
-			}else{
-				$until = null;
-			}
-
-			$sender->getServer()->getNameBans()->addBan($name, $reason, $until, $sender->getName());
+		$until = null;
+		//末尾数字参数 = 封禁天数(如 /ban Steve griefing 7);其余为理由
+		if(count($args) >= 2 and is_numeric(end($args)) and (float) end($args) > 0){
+			$until = (int) ((float) array_pop($args) * 86400) + time();
 		}
-		$sender->getServer()->getNameBans()->addBan($name, $reason = implode(" ", $args), null, $sender->getName());
-
+		$reason = implode(" ", $args);
+		$sender->getServer()->getNameBans()->addBan($name, $reason, $until, $sender->getName());
 
 		if(($player = $sender->getServer()->getPlayerExact($name)) instanceof Player){
-			$player->kick($reason !== "" ? "Banned by admin. Reason: " . $reason : "Banned by admin." . "Banned Until:" . date('r'), $until = "Forever");
+			$player->kick("Banned by admin." . ($reason !== "" ? " Reason: " . $reason : "") . " Until: " . ($until === null ? "Forever" : date('r', $until)));
 		}
 
 		Command::broadcastCommandMessage($sender, new TranslationContainer("%commands.ban.success", [$player !== null ? $player->getName() : $name]));

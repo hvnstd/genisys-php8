@@ -57,8 +57,11 @@ class GiveCommand extends VanillaCommand{
 
 		if(!isset($args[2])){
 			$item->setCount($item->getMaxStackSize());
+		}elseif(is_numeric($args[2]) and (int) $args[2] > 0){
+			$item->setCount(min((int) $args[2], 2304)); //36 格 * 64,防天文数字卡服
 		}else{
-			$item->setCount((int) $args[2]);
+			$sender->sendMessage(new TranslationContainer("commands.generic.usage", [$this->usageMessage]));
+			return true;
 		}
 
 		if(isset($args[3])){
@@ -85,8 +88,9 @@ class GiveCommand extends VanillaCommand{
 				return true;
 			}
 
-			//TODO: overflow
-			$player->getInventory()->addItem(clone $item);
+			foreach($player->getInventory()->addItem(clone $item) as $leftover){
+				$player->getLevel()->dropItem($player, $leftover);
+			}
 		}else{
 			$sender->sendMessage(new TranslationContainer(TextFormat::RED . "%commands.generic.player.notFound"));
 

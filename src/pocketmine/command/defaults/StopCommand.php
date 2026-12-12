@@ -42,19 +42,12 @@ class StopCommand extends VanillaCommand{
 			return true;
 		}
 
-		$msg = "";
-		if(isset($args[0])){
-			$msg = $args[0];
-		}
-
 		$restart = false;
-		if(isset($args[1])){
-			if($args[0] == 'force'){
-				$restart = true;
-			}else{
-				$restart = false;
-			}
+		if(isset($args[0]) and strtolower($args[0]) === "force"){
+			$restart = true;
+			array_shift($args);
 		}
+		$msg = implode(" ", $args);
 
 		Command::broadcastCommandMessage($sender, new TranslationContainer("commands.stop.start"));
 

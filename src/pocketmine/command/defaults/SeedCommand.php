@@ -24,6 +24,7 @@ namespace pocketmine\command\defaults;
 use pocketmine\command\CommandSender;
 use pocketmine\event\TranslationContainer;
 use pocketmine\Player;
+use pocketmine\utils\TextFormat;
 
 
 class SeedCommand extends VanillaCommand{
@@ -42,11 +43,12 @@ class SeedCommand extends VanillaCommand{
 			return true;
 		}
 
-		if($sender instanceof Player){
-			$seed = $sender->getLevel()->getSeed();
-		}else{
-			$seed = $sender->getServer()->getDefaultLevel()->getSeed();
+		$level = $sender instanceof Player ? $sender->getLevel() : $sender->getServer()->getDefaultLevel();
+		if($level === null){
+			$sender->sendMessage(TextFormat::RED . "No level is loaded");
+			return true;
 		}
+		$seed = $level->getSeed();
 		$sender->sendMessage(new TranslationContainer("commands.seed.success", [$seed]));
 
 		return true;

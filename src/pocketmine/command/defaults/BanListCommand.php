@@ -63,7 +63,7 @@ class BanListCommand extends VanillaCommand{
 			$message .= $entry->getName() . ", ";
 		}
 		
-		if(!isset($args[0])) return \false;
+		if(!isset($args[0])) $args[0] = "players";
 		if($args[0] === "ips"){
 			$sender->sendMessage(Server::getInstance()->getLanguage()->translateString("commands.banlist.ips", [\count($list)]));
 		}elseif($args[0] === "players"){

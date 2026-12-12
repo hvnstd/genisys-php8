@@ -59,7 +59,7 @@ class EnchantCommand extends VanillaCommand{
 		}
 
 		$enchantId = (int) $args[1];
-		$enchantLevel = isset($args[2]) ? (int) $args[2] : 1;
+		$enchantLevel = isset($args[2]) ? max(1, min((int) $args[2], 255)) : 1;
 
 		$enchantment = Enchantment::getEnchantment($enchantId);
 		if($enchantment->getId() === Enchantment::TYPE_INVALID){
