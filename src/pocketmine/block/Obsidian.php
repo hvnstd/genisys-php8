@@ -27,19 +27,33 @@ use pocketmine\math\Vector3;
 
 class Obsidian extends Solid{
 
+	/**
+	 * 载体约定(回移植):meta 1 = 远古残骸(ancient_debris)。
+	 * PE 0.14 客户端不认识远古残骸,借黑曜石 id 49 的空闲 meta 1 渲染
+	 * (黑曜石本体 meta 恒为 0,meta 不参与朝向/状态);Java 端由
+	 * JavaBlockMap::META[49] 翻译成真身 ancient_debris。
+	 * 服务端行为(硬度/掉落)在本类按 meta 分支,见 isAncientDebris()。
+	 */
+	const META_ANCIENT_DEBRIS = 1;
+
 	protected $id = self::OBSIDIAN;
-	
+
 	/** @var Vector3  */
 	private $temporalVector = null;
 
-	public function __construct(){
+	public function __construct($meta = 0){
+		$this->meta = $meta;
 		if($this->temporalVector === null){
 			$this->temporalVector = new Vector3(0, 0, 0);
 		}
 	}
 
+	public function isAncientDebris() : bool{
+		return $this->meta === self::META_ANCIENT_DEBRIS;
+	}
+
 	public function getName() : string{
-		return "Obsidian";
+		return $this->isAncientDebris() ? "Ancient Debris" : "Obsidian";
 	}
 
 	public function getToolType(){
@@ -47,13 +61,19 @@ class Obsidian extends Solid{
 	}
 
 	public function getHardness() {
-		return 50;
+		//原版远古残骸硬度 30,黑曜石 50
+		return $this->isAncientDebris() ? 30 : 50;
+	}
+
+	public function getResistance(){
+		//原版远古残骸爆炸抗性 1200(免疫 TNT/恶魂火球),黑曜石同为 1200
+		return 1200;
 	}
 
 	public function getDrops(Item $item) : array {
-		if($item->isPickaxe() >= 5){
+		if($item->isPickaxe() >= Tool::TIER_DIAMOND){
 			return [
-				[Item::OBSIDIAN, 0, 1],
+				[Item::OBSIDIAN, $this->isAncientDebris() ? self::META_ANCIENT_DEBRIS : 0, 1],
 			];
 		}else{
 			return [];
@@ -62,7 +82,12 @@ class Obsidian extends Solid{
 	
 	public function onBreak(Item $item) {
 		parent::onBreak($item);
-		
+
+		//远古残骸不是传送门框架,挖掉不能连带拆传送门
+		if($this->isAncientDebris()){
+			return;
+		}
+
 		if($this->getLevel()->getServer()->netherEnabled){
 			for($i = 0;$i <= 6;$i++){
 				if($this->getSide($i)->getId() == self::PORTAL){

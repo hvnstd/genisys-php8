@@ -25,6 +25,7 @@ use pocketmine\block\Block;
 use pocketmine\block\Gravel;
 use pocketmine\block\Lava;
 use pocketmine\block\NetherQuartzOre;
+use pocketmine\block\Obsidian;
 use pocketmine\block\SoulSand;
 use pocketmine\level\ChunkManager;
 use pocketmine\level\generator\biome\Biome;
@@ -116,6 +117,12 @@ class Nether extends Generator{
 			new OreType(new SoulSand(), 5, 64, 0, 128),
 			new OreType(new Gravel(), 5, 64, 0, 128),
 			new OreType(new Lava(), 1, 16, 0, $this->waterHeight),
+			//远古残骸(黑曜石载体 meta 1,Ore 放置时按 getDamage() 写 meta):
+			//仿原版分布——每区块 2 条埋藏矿脉(1-3 块,y 8-22 深层最密)
+			//+ 1 条稀有矿脉(1-2 块,y 8-119)。本生成器 y 上限 128,
+			//且矿脉只替换下界岩,暴露面矿脉实际很少露出,符合原版稀有度。
+			new OreType(new Obsidian(Obsidian::META_ANCIENT_DEBRIS), 2, 3, 8, 22),
+			new OreType(new Obsidian(Obsidian::META_ANCIENT_DEBRIS), 1, 2, 8, 119),
 		]);
 		$this->populators[] = $ores;
 		$this->populators[] = new NetherGlowStone();
