@@ -39,6 +39,12 @@ class CommandReader extends Thread{
 	private $kbApi = null;
 	/** @var string 当前未提交的输入行 */
 	private $inputLine = "";
+	/** @var bool shim 非 Windows:stdin 已切非阻塞 */
+	private $stdinNonBlocking = false;
+	/** @var bool shim 非 Windows:stdin 已 EOF,不再轮询 */
+	private $stdinEof = false;
+	/** @var bool shim 非 Windows + readline:回调已安装 */
+	private $readlineInstalled = false;
 	/**
 	 * Windows 主进程侧:控制台读取守护(读取在子进程)。
 	 * 注意:本类是 ThreadSafe 派生(Thread),成员属性禁止持有普通对象
@@ -110,13 +116,96 @@ class CommandReader extends Thread{
 			return self::$daemon->readLine(); //Windows:主线程直接非阻塞轮询子进程 socket
 		}
 		if(!extension_loaded("pthreads") and !extension_loaded("pmmpthread")){
-			$this->pollKeyboard(); //shim 模式:后台线程不跑,由主循环非阻塞轮询键盘
+			//shim 模式:Thread::start() 是空操作,run() 永不执行,主循环必须自己
+			//非阻塞轮询 stdin。Windows 走 FFI 键盘轮询;其余平台直接读 STDIN
+			//(此前非 Windows 也只调 pollKeyboard,msvcrt.dll 加载必失败,
+			//管道/重定向喂入的命令永远无人消费)。
+			if(Utils::getOS() == "win"){
+				$this->pollKeyboard();
+			}else{
+				$this->pollStdin();
+			}
 		}
 		if($this->buffer->count() !== 0){
 			return $this->buffer->shift();
 		}
 
 		return null;
+	}
+
+	/**
+	 * shim 非 Windows 的非阻塞控制台输入:主循环每 tick 调一次。
+	 * - readline + tty:安装回调后用 stream_select(0 超时)守门逐字喂
+	 *   readline_callback_read_char(),行编辑/历史与真线程路径一致;
+	 * - 管道/文件重定向/无 readline 的 tty:stdin 切非阻塞后 fread 排空
+	 *   可用字节,按 \n 切行入队,未完的半行留 $inputLine 等后续字节,
+	 *   EOF 时把残行作为最后一行交出并停止轮询。
+	 * 每 tick 读取量封顶,粘贴大段输入不会拖住 tick;checkConsole 每 tick
+	 * 取一行(20/s),命令响应在秒级内。
+	 */
+	private function pollStdin(){
+		if($this->stdinEof){
+			return;
+		}
+		if($this->readline){
+			if(!$this->readlineInstalled){
+				$this->readlineInstalled = true;
+				readline_callback_handler_install("Genisys> ", [$this, "readline_callback"]);
+				$this->logger->setConsoleCallback("readline_redisplay");
+			}
+			for($i = 0; $i < 4096; ++$i){
+				$r = [\STDIN];
+				$w = null;
+				$e = null;
+				if(@stream_select($r, $w, $e, 0, 0) <= 0){
+					break;
+				}
+				if(feof(\STDIN)){
+					$this->stdinEof = true;
+					break;
+				}
+				readline_callback_read_char();
+			}
+			return;
+		}
+		if(!$this->stdinNonBlocking){
+			$this->stdinNonBlocking = true;
+			@stream_set_blocking(\STDIN, false);
+		}
+		$read = 0;
+		while($read < 65536){
+			//先 select 守门再读:无数据时不碰 fread/feof,避免非阻塞空读
+			//后 feof 误报,把"写端还没喂"误判成 EOF 而永久停读。
+			$r = [\STDIN];
+			$w = null;
+			$e = null;
+			$ready = @stream_select($r, $w, $e, 0, 0);
+			if($ready === 0){
+				break;
+			}
+			$chunk = @fread(\STDIN, 8192);
+			if($chunk === false or $chunk === ""){
+				//select 说可读却读不到字节 = 真 EOF(写端已关/文件读完)
+				if($ready > 0){
+					$this->stdinEof = true;
+					$line = trim($this->inputLine);
+					$this->inputLine = "";
+					if($line !== ""){
+						$this->buffer[] = $line;
+					}
+				}
+				break;
+			}
+			$read += strlen($chunk);
+			$this->inputLine .= $chunk;
+			while(($pos = strpos($this->inputLine, "\n")) !== false){
+				$line = trim(substr($this->inputLine, 0, $pos));
+				$this->inputLine = substr($this->inputLine, $pos + 1);
+				if($line !== ""){
+					$this->buffer[] = $line;
+				}
+			}
+		}
 	}
 
 	/**

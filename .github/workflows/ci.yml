@@ -81,7 +81,8 @@ jobs:
             tools-port/test-forms-api.php \
             tools-port/test-java-command-sender.php \
             tools-port/test-network-malformed.php \
-            tools-port/test-villager-trades.php
+            tools-port/test-villager-trades.php \
+            tools-port/test-console-stdin.php
           do
             echo "== $t"
             if php "$t"; then

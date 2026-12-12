@@ -76,6 +76,7 @@ OFFLINE_TESTS=(
     tools-port/test-java-command-sender.php
     tools-port/test-network-malformed.php
     tools-port/test-villager-trades.php
+    tools-port/test-console-stdin.php
 )
 
 test_pass=0
