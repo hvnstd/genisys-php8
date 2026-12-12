@@ -35,7 +35,7 @@ BigBrother 对照确认仍值得后续补的协议行为(不阻塞基本生存):
 - `bin/php/` — **唯一运行时:PHP 8.5.0 ZTS x64**(PM5 官方构建,2025-12,vs22),自带 **pmmpthread 6.3.0**、yaml、sockets、sqlite3、curl、openssl、mbstring,真线程;`php.ini` 已设 `error_reporting=E_ALL & ~E_DEPRECATED`(弃用通知不刷屏)。旧的 8.6 NTS 与 8.3 ZTS 已按用户要求移除
 - `src/pocketmine/compat/` — 并发兼容层:`pmmpthread-adapter.php`(真线程:全局 Threaded/Volatile/Collectable/Thread/Worker/ThreadedLogger 家族 + PTHREADS_* 常量桥 + autoload 桥)与 `pthreads-shim.php`(NTS 单线程模拟,已无对应运行时,保留备用)、`yaml-polyfill.php`(Spyc,zts85 自带 yaml 用不到)
 - ~~`src.bak/` / `src.bak-shim/` / `pm5/`~~ — 三棵对照/参考树已于 2026-12-12 移除,仓库只有 `src/` 一棵源码树;bak 快照从 git 历史取(`git show 853318b:src.bak/...`),PM5 对照见 `docs/pm5-reference.md`,不要再整棵塞回仓库
-- `tools-port/` — 移植用的批量修复/扫描脚本(scan、fix-braces、fix-backticks、fix-nullable、fix-rtc、fix-shifts 系)
+- `tools-port/` — 离线回归测试(`test-*.php`,CI 跑 5 件套)与 ping 工具;一次性批量修复/扫描脚本已归档到 `tools-port/archive/`
 - `tests/ci.sh` — lint `src/` + 隔离目录冒烟启动(可用 `PHP_BIN` 指定 PHP);离线回归在 `tools-port/test-*.php`(codec/framing/chunk/known-bugs/entity-map 等),GitHub Actions 跑 lint+离线测试
 
 ## 常用命令(Windows)

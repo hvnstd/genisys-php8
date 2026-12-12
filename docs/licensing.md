@@ -8,7 +8,7 @@
 - 仓库根 `LICENSE` 是 **GPL-3.0 全文**（619 行）。整体分发时按 GPL-3.0 处理是当前最稳妥的口径。
 - 活代码 `src/` 是**混合许可证**：PocketMine 血统文件带 LGPL-3.0-or-later 头，Genisys/iTX 新增文件带 GPL-3.0-or-later 头，还有一批无文件头。LGPL 代码可以并入 GPL 作品分发（LGPL-3.0 §2 允许按 GPL 条款再分发），所以根 LICENSE 用 GPL-3.0 与文件头不冲突；但**逐文件的 LGPL 头不要删**，它们是上游的归属声明。
 - Java 互通层源自对 BigBrother（LGPL-3.0）的改写/参考，见 §4。当前文件头已统一成 PocketMine LGPL 头，**没有 BigBrother 归属声明**，这是本清单标出的主要合规缺口，建议补（见 §7）。
-- `pm5/` 是 PocketMine-MP 5 的 LGPL-3.0 快照（正在移除）；移除后本节仅作历史记录。
+- `pm5/` 是 PocketMine-MP 5 的 LGPL-3.0 快照（已于 2026-12-12 移除）；本节仅作历史记录。
 
 ## 2. 活代码 `src/`（1127 个 PHP 文件）
 
@@ -60,8 +60,8 @@ PocketMine-MP（LGPL-3.0，shoghicp / PocketMine Team）
 
 | 目录 | 内容 | 许可证 |
 |---|---|---|
-| `pm5/`（12M，1498 个 PHP） | PocketMine-MP 5.44.4 开发版完整快照 | LGPL-3.0（`pm5/LICENSE` 全文 + `composer.json` 声明 `"license": "LGPL-3.0"`，文件头全 LGPL）。正在移除；移除前若公开仓库，等于再分发一份 PMMP 源码，LGPL 义务（保留声明、提供源码）由快照本身满足，但无必要且增加体积 |
-| `src.bak/`（5.9M）、`src.bak-shim/`（6.0M） | 移植过程的源码快照 | 与 `src/` 相同的混合头分布；同样建议移除（见仓库瘦身任务），历史由 git 保存 |
+| `pm5/`（12M，1498 个 PHP） | PocketMine-MP 5.44.4 开发版完整快照 | LGPL-3.0（`pm5/LICENSE` 全文 + `composer.json` 声明 `"license": "LGPL-3.0"`，文件头全 LGPL）。已移除；移除前若公开仓库，等于再分发一份 PMMP 源码，LGPL 义务（保留声明、提供源码）由快照本身满足，但无必要且增加体积 |
+| `src.bak/`（5.9M）、`src.bak-shim/`（6.0M） | 移植过程的源码快照 | 与 `src/` 相同的混合头分布；已于 2026-12-12 移除，历史由 git 保存 |
 
 `tools-port/`、`tests/` 的脚本无版权头，随仓库 GPL-3.0。
 
@@ -79,6 +79,6 @@ PocketMine-MP（LGPL-3.0，shoghicp / PocketMine Team）
 - [ ] 根 `LICENSE`（GPL-3.0）随包
 - [ ] BigBrother 归属声明已补（§7.1）
 - [ ] minecraft-data MIT 声明随数据文件（§7.2）
-- [ ] `pm5/`、`src.bak*` 已移除或确认有意分发
+- [x] `pm5/`、`src.bak*` 已移除（2026-12-12）
 - [ ] phar/二进制附带对应源码获取方式（GPL 要求）
 - [ ] README 非官方声明保留
