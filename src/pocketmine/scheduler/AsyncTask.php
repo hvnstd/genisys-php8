@@ -224,6 +224,15 @@ abstract class AsyncTask extends \Collectable{
 				$clean = \Closure::bind(function() use ($names){
 					foreach($names as $name){
 						try{
+							//只清占内存的值(数组/对象/字符串/资源:chunk 数据、tiles 等);
+							//标量(int/float/bool)保留——清掉它们不省内存,却会让
+							//onCompletion 交付后池外仍持有的任务状态(计数/标志/taskId)
+							//全部变 null,交付结果不可再查(test-async-pool 6 FAIL 即此因:
+							//任务其实跑了也交付了,事后读 runs/completions 全是 null)
+							$value = $this->{$name};
+							if(is_int($value) or is_float($value) or is_bool($value) or $value === null){
+								continue;
+							}
 							$this->{$name} = null;
 						}catch(\Throwable $e){
 							//typed 属性等写不进去的跳过,不中断其余清理

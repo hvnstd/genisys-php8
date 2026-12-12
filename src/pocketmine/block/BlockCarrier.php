@@ -101,8 +101,11 @@ class BlockCarrier{
 		if(self::$byName !== null){
 			return;
 		}
+		//入口先把三张表全部初始化再填充:填充期间若有任何路径回调
+		//shapeByBlock/carrierFor 等,守卫已成立、读到的是部分表而非重入 build
 		self::$byName = [];
 		self::$byCarrier = [];
+		self::$shapes = [];
 		self::add("target", 45 /*BRICKS_BLOCK*/, 2, "Target");
 		foreach(self::COLORS as $i => $color){
 			//混凝土:圆石 meta 1-15(色 0-14)+ 砖块 meta 1(黑)
@@ -301,7 +304,7 @@ class BlockCarrier{
 		self::add("deepslate_diamond_ore", 56, 1, "Deepslate Diamond Ore", 4.5, ["diamond", 1]);
 
 		//形状载体:楼梯借现有楼梯 id 的 bit3(meta+8)区分材质
-		self::$shapes = [];
+		//($shapes 已在 build() 入口初始化,这里不再重置,防重入时清掉已填条目)
 		self::addShape("cobbled_deepslate_stairs", 67, 8, 8, 8, "Cobbled Deepslate Stairs", 3.5);
 		self::addShape("polished_deepslate_stairs", 156, 8, 8, 8, "Polished Deepslate Stairs", 3.5);
 		self::addShape("deepslate_brick_stairs", 109, 8, 8, 8, "Deepslate Brick Stairs", 3.5);
@@ -372,17 +375,44 @@ class BlockCarrier{
 		return $out;
 	}
 
+	/** 石材族形状载体($shapes)直查,不回调任何公开 API */
+	private static function stoneShapeName(int $peId, int $m) : ?string{
+		foreach(self::$shapes as $name => $sh){
+			if($sh[0] === $peId and ($m & $sh[3]) === $sh[2]){
+				return $name;
+			}
+		}
+		return null;
+	}
+
+	/** 木材族形状载体(SHAPE_CARRIERS)直查:bit3 置位且 id 命中才算 */
+	private static function woodShapeName(int $peId, int $m) : ?string{
+		if(($m & 8) === 0){
+			return null;
+		}
+		foreach(self::SHAPE_CARRIERS as $name => $e){
+			if($e[0] === $peId){
+				return $name;
+			}
+		}
+		return null;
+	}
+
 	/** 形状载体识别:(peId, 放置后 meta) → [javaName, displayName, hardness];非形状载体返回 null */
 	public static function shapeByBlock(int $peId, ?int $peMeta) : ?array{
 		self::build();
 		$m = ($peMeta ?? 0) & 0xf;
-		foreach(self::$shapes as $name => $sh){
-			if($sh[0] === $peId and ($m & $sh[3]) === $sh[2]){
-				return [$name, $sh[4], $sh[5]];
-			}
+		//注意:这里绝不能调 shapeCarrierName()、shapeCarrierName 也不能调本方法——
+		//集成时两套 API 互通写成了互递归,meta bit3 置位且非形状载体的方块
+		//(启动期 getName/hardness 扫到任意 meta>=8 的普通方块)会无限递归爆内存。
+		//两边都只走上面的直查 helper。
+		$stone = self::stoneShapeName($peId, $m);
+		if($stone !== null){
+			$sh = self::$shapes[$stone];
+			return [$stone, $sh[4], $sh[5]];
 		}
 		//木材族形状载体(SHAPE_CARRIERS)同表识别,两套 API 互通(集成裁决)
-		$wood = self::shapeCarrierName($peId, $m);
+		$wood = self::woodShapeName($peId, $m);
 		if($wood !== null){
 			return [$wood, self::SHAPE_CARRIERS[$wood][1], 2.0];
 		}
@@ -422,16 +452,17 @@ class BlockCarrier{
 
 	/** (peId, peMeta) 是形状载体时返回 javaName,否则 null */
 	public static function shapeCarrierName(int $peId, ?int $peMeta) : ?string{
-		if((($peMeta ?? 0) & 8) === 0){
+		$m = ($peMeta ?? 0) & 0xf;
+		if(($m & 8) === 0){
 			return null;
 		}
-		foreach(self::SHAPE_CARRIERS as $name => $e){
-			if($e[0] === $peId){
-				return $name;
-			}
+		self::build();
+		$wood = self::woodShapeName($peId, $m);
+		if($wood !== null){
+			return $wood;
 		}
-		$sh = self::shapeByBlock($peId, $peMeta);
-		return $sh === null ? null : $sh[0];
+		//石材族形状载体同表识别;直查 helper,不回调 shapeByBlock(防互递归,见上)
+		return self::stoneShapeName($peId, $m);
 	}
 
 	/** (peId, peMeta) → [javaName, displayName];非载体返回 null */
