@@ -1974,6 +1974,9 @@ class JavaBlockMap{
 			}
 			return $name;
 		}
+		if($peItemId === 1012){ //潜影盒 meta=颜色
+			return \pocketmine\item\ShulkerBox::javaName($peMeta);
+		}
 		if($peItemId === 351){
 			return self::PE_DYES[$peMeta & 0xf] ?? null;
 		}
@@ -2079,6 +2082,11 @@ class JavaBlockMap{
 		];
 		if(isset($metaVariants[$javaName])){
 			return $metaVariants[$javaName];
+		}
+		//彩色潜影盒 → canonical 1012+颜色 meta
+		$shulkerMeta = \pocketmine\item\ShulkerBox::metaFromJavaName($javaName);
+		if($shulkerMeta !== null){
+			return [1012, $shulkerMeta];
 		}
 		//刷怪蛋:Java 按生物拆名 → 383+实体 NETWORK_ID
 		if(substr($javaName, -10) === "_spawn_egg"){

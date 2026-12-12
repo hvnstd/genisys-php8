@@ -22,6 +22,7 @@
 namespace pocketmine\block;
 
 use pocketmine\item\Item;
+use pocketmine\item\ShulkerBox;
 use pocketmine\item\Tool;
 use pocketmine\math\AxisAlignedBB;
 use pocketmine\nbt\NBT;
@@ -78,8 +79,9 @@ class Chest extends Transparent{
 
 		$chest = null;
 		$this->meta = $faces[$player instanceof Player ? $player->getDirection() : 0];
+		$isShulker = $item->getId() === Item::SHULKER_BOX;
 
-		for($side = 2; $side <= 5; ++$side){
+		for($side = 2; !$isShulker and $side <= 5; ++$side){
 			if(($this->meta === 4 or $this->meta === 5) and ($side === 4 or $side === 5)){
 				continue;
 			}elseif(($this->meta === 3 or $this->meta === 2) and ($side === 2 or $side === 3)){
@@ -88,7 +90,7 @@ class Chest extends Transparent{
 			$c = $this->getSide($side);
 			if($c instanceof Chest and $c->getDamage() === $this->meta){
 				$tile = $this->getLevel()->getTile($c);
-				if($tile instanceof TileChest and !$tile->isPaired()){
+				if($tile instanceof TileChest and !$tile->isPaired() and ShulkerBox::tileColor($tile) === null){
 					$chest = $tile;
 					break;
 				}
@@ -109,13 +111,16 @@ class Chest extends Transparent{
 			$nbt->CustomName = new StringTag("CustomName", $item->getCustomName());
 		}
 
-		if($item->hasCustomBlockData()){
+		if(!$isShulker and $item->hasCustomBlockData()){
 			foreach($item->getCustomBlockData() as $key => $v){
 				$nbt->{$key} = $v;
 			}
 		}
 
 		$tile = Tile::createTile("Chest", $this->getLevel()->getChunk($this->x >> 4, $this->z >> 4), $nbt);
+		if($isShulker and $tile instanceof TileChest){
+			ShulkerBox::applyToTile($item, $tile); //标记颜色+内容灌入
+		}
 
 		if($chest instanceof TileChest and $tile instanceof TileChest){
 			$chest->pairWith($tile);

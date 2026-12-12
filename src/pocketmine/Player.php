@@ -1875,6 +1875,13 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 
 	}
 
+	/** @var bool 鞘翅滑翔中(服务端模拟,PE 客户端无滑翔物理) */
+	public $elytraGliding = false;
+	/** @var float 烟花加速截止时间 */
+	public $elytraBoostUntil = 0.0;
+	/** @var int 滑翔耐久节流 */
+	public $elytraTick = 0;
+
 	public $foodTick = 0;
 
 	public $starvationTick = 0;
@@ -1901,6 +1908,67 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 			foreach($entries as $entry){
 				$entry->markSynchronized();
 			}
+		}
+	}
+
+
+	/** 胸甲位是否穿着可用鞘翅 */
+	public function wearingElytra() : bool{
+		$chest = $this->inventory->getArmorItem(1);
+		return $chest !== null and $chest->getId() === Item::ELYTRA and $chest->getDamage() < 432;
+	}
+
+	/**
+	 * PE 鞘翅滑翔(服务端模拟):穿鞘翅+离地+下落+视线近水平时自动展开,
+	 * 按视线方向发速度包;落地/入水/潜行/脱下结束。耐久 1/秒。
+	 * PE 0.14 客户端无滑翔姿态,他人视角为钻石胸甲替身平移,属已知降级。
+	 */
+	public function tickElytra($tickDiff){
+		if(!$this->spawned or !$this->isAlive() or $this->isCreative() or $this->isSpectator()){
+			$this->elytraGliding = false;
+			return;
+		}
+		$inWater = $this->isInsideOfWater();
+		if($this->onGround or $inWater or $this->isSneaking() or !$this->wearingElytra()){
+			$this->elytraGliding = false;
+			return;
+		}
+		if(!$this->elytraGliding){
+			//展开条件:正在下落且视线不陡向下(pitch>25 为俯冲不展开,防劫持普通坠落)
+			if($this->motionY < -0.35 and $this->pitch < 25){
+				$this->elytraGliding = true;
+			}else{
+				return;
+			}
+		}
+		$dir = $this->getDirectionVector();
+		$boosting = microtime(true) < $this->elytraBoostUntil;
+		$speed = $boosting ? 1.6 : 0.85; //格/tick,约 17/32 格每秒
+		$vy = $boosting ? max(0.1, $dir->y * $speed) : max(-0.12, $dir->y * $speed - 0.04);
+		$this->setMotion(new Vector3($dir->x * $speed, $vy, $dir->z * $speed));
+		$this->fallDistance = 0; //滑翔落地不计摔伤
+		$this->elytraTick += $tickDiff;
+		if($this->elytraTick >= 20){
+			$this->elytraTick = 0;
+			$chest = $this->inventory->getArmorItem(1);
+			$chest->setDamage($chest->getDamage() + 1);
+			$this->inventory->setArmorItem(1, $chest);
+			if($chest->getDamage() >= 432){
+				$this->elytraGliding = false;
+			}
+		}
+	}
+
+	/** PE 烟花:滑翔中加速,否则粒子烟花;消耗 1 个(创造不消耗) */
+	public function useFireworkRocket(Item $item){
+		$flight = max(1, min(3, (int)$item->getDamage()));
+		if($this->elytraGliding){
+			$this->elytraBoostUntil = microtime(true) + 0.5 + $flight * 0.5;
+		}
+		$this->level->addParticle(new \pocketmine\level\particle\HugeExplodeParticle($this->add(0, 1, 0)));
+		if(!$this->isCreative()){
+			$item->setCount($item->getCount() - 1);
+			$this->inventory->setItemInHand($item->getCount() > 0 ? $item : Item::get(Item::AIR, 0, 0));
 		}
 	}
 
@@ -1996,6 +2064,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 				}
 			}
 			$this->processMovement($tickDiff);
+			$this->tickElytra($tickDiff);
 
 			if(!$this->isSpectator()) $this->entityBaseTick($tickDiff);
 
@@ -2017,7 +2086,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 						}
 						$this->inAirTicks = 0;
 					}else{
-						if(!$this->allowFlight and $this->inAirTicks > 10 and !$this->isSleeping() and $this->getDataProperty(self::DATA_NO_AI) !== 1){
+						if(!$this->allowFlight and !$this->elytraGliding and $this->inAirTicks > 10 and !$this->isSleeping() and $this->getDataProperty(self::DATA_NO_AI) !== 1){
 							//expectedVelocity here is not calculated correctly
 							//This causes players to fall too fast when bouncing on slime when antiFly is enabled
 							$expectedVelocity = (-$this->gravity) / $this->drag - ((-$this->gravity) / $this->drag) * exp(-$this->drag * ($this->inAirTicks - $this->startAirTicks));
@@ -2869,6 +2938,10 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 						break;
 					}
 
+					if($item->getId() === Item::FIREWORK_ROCKET){
+						$this->useFireworkRocket($item);
+						break;
+					}
 					if($item->getId() === Item::FISHING_ROD){
 						if($this->isFishing()){
 							$this->server->getPluginManager()->callEvent($ev = new PlayerUseFishingRodEvent($this, PlayerUseFishingRodEvent::ACTION_STOP_FISHING));

@@ -543,6 +543,10 @@ class Item{
 	const NETHERITE_BOOTS = 1011;
 	const ENDER_EYE = 1012;
 	const ENDER_PEARL = 1013;
+	const SHULKER_BOX = 1012; //meta=颜色 0未染色 1-16白..黑
+	const ELYTRA = 1013;
+	const FIREWORK_ROCKET = 1014; //meta=飞行时长1-3
+	const SHULKER_SHELL = 1015;
 
 	/**
 	 * canonical id => [PE 替身 id, NBT 标记值, PE 显示名]
@@ -567,6 +571,10 @@ class Item{
 		//PE 0.14 客户端原生认识 381/368,替身即真 id(服务端此前无此类)
 		self::ENDER_EYE => [381, "ender_eye", "Eye of Ender"],
 		self::ENDER_PEARL => [368, "ender_pearl", "Ender Pearl"],
+		self::SHULKER_BOX => [self::CHEST, "shulker_box", "Shulker Box"],
+		self::ELYTRA => [self::DIAMOND_CHESTPLATE, "elytra", "Elytra"],
+		self::FIREWORK_ROCKET => [self::PAPER, "firework_rocket", "Firework Rocket"],
+		self::SHULKER_SHELL => [self::BOWL, "shulker_shell", "Shulker Shell"],
 	];
 
 	/** @return array|null [替身 id, 标记, 显示名],非回移植物品返回 null */
@@ -809,6 +817,10 @@ class Item{
 			self::$list[self::NETHERITE_BOOTS] = NetheriteBoots::class;
 			self::$list[self::ENDER_EYE] = EnderEye::class;
 			self::$list[self::ENDER_PEARL] = EnderPearl::class;
+			self::$list[self::SHULKER_BOX] = ShulkerBox::class;
+			self::$list[self::ELYTRA] = Elytra::class;
+			self::$list[self::FIREWORK_ROCKET] = FireworkRocket::class;
+			self::$list[self::SHULKER_SHELL] = ShulkerShell::class;
 
 			for($i = 0; $i < 256; ++$i){
 				if(Block::$list[$i] !== null){
@@ -1158,6 +1170,15 @@ class Item{
 				Item::NETHERITE_LEGGINGS, Item::NETHERITE_BOOTS,
 				Item::ENDER_EYE, Item::ENDER_PEARL] as $netheriteId){
 				self::addCreativeItem(Item::get($netheriteId, 0));
+			}
+			//潜影盒17色/鞘翅/烟花(PE 端替身显示,Java 端真身)
+			for($i = 0; $i <= 16; $i++){
+				self::addCreativeItem(Item::get(Item::SHULKER_BOX, $i));
+			}
+			self::addCreativeItem(Item::get(Item::ELYTRA, 0));
+			self::addCreativeItem(Item::get(Item::SHULKER_SHELL, 0));
+			for($i = 1; $i <= 3; $i++){
+				self::addCreativeItem(Item::get(Item::FIREWORK_ROCKET, $i));
 			}
 			self::addCreativeItem(Item::get(Item::LEVER, 0));
 			self::addCreativeItem(Item::get(Item::INACTIVE_REDSTONE_LAMP, 0));
