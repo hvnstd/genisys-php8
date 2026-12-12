@@ -5,6 +5,7 @@ bin/*
 timings/*
 *.log
 *.phar
+*.bak
 server.properties
 /pocketmine.yml
 *.txt

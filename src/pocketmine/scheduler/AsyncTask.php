@@ -45,6 +45,12 @@ abstract class AsyncTask extends \Collectable{
 
 	private $isFinished = false;
 
+	/** @var bool onRun() 正在 worker 线程执行中(与 Runnable::isRunning 互补:shim 下后者恒 false) */
+	private $running = false;
+
+	/** @var bool 异常已由 worker 的 handleException 记录,避免 collectTasks 重复记 critical */
+	private $exceptionLogged = false;
+
 	public function isGarbage() : bool{
 		return $this->isGarbage;
 	}
@@ -58,27 +64,43 @@ abstract class AsyncTask extends \Collectable{
 	}
 
 	public function isRunning() : bool{
-		return false;
+		//真线程:Collectable extends pmmp\thread\Runnable,parent::isRunning() 为真状态;
+		//shim:Collectable 提供恒 false 的 isRunning(),靠 $this->running 标志补齐。
+		//旧实现硬编码 return false,导致 AsyncPool::removeTask 的守卫恒不成立,
+		//关机时可把正在执行的任务抽走并 cleanObject(),结果被丢弃。
+		return $this->running === true or parent::isRunning();
+	}
+
+	public function hasLoggedException() : bool{
+		return $this->exceptionLogged === true;
 	}
 
 	public function run() : void{
 		$this->result = null;
 		$this->isGarbage = false;
+		$this->isFinished = false;
+		$this->crashed = false;
+		$this->exceptionLogged = false;
+		$this->running = true;
 
-		if($this->cancelRun !== true){
-			try{
-				$this->onRun();
-			}catch(\Throwable $e){
-				$this->crashed = true;
-				//pthreads 的魔法 worker 属性已移除,用 getCurrentThread 拿到执行本任务的 Worker
-				$current = class_exists("\\pmmp\\thread\\Thread") ? \pmmp\thread\Thread::getCurrentThread() : null;
-				if($current instanceof \pmmp\thread\Worker){
-					$current->handleException($e);
+		try{
+			if($this->cancelRun !== true){
+				try{
+					$this->onRun();
+				}catch(\Throwable $e){
+					$this->crashed = true;
+					//pthreads 的魔法 worker 属性已移除,用 getCurrentThread 拿到执行本任务的 Worker
+					$current = class_exists("\\pmmp\\thread\\Thread") ? \pmmp\thread\Thread::getCurrentThread() : null;
+					if($current instanceof \pmmp\thread\Worker and method_exists($current, "handleException")){
+						$current->handleException($e);
+						$this->exceptionLogged = true;
+					}
 				}
 			}
+		}finally{
+			$this->running = false;
+			$this->isFinished = true;
 		}
-
-		$this->isFinished = true;
 		//$this->setGarbage();
 	}
 
@@ -134,7 +156,10 @@ abstract class AsyncTask extends \Collectable{
 	 */
 	public function getFromThreadStore($identifier){
 		global $store;
-		return $this->isGarbage() ? null : $store[$identifier];
+		if($this->isGarbage() or !isset($store) or !is_array($store) or !array_key_exists($identifier, $store)){
+			return null;
+		}
+		return $store[$identifier];
 	}
 
 	/**
@@ -147,6 +172,9 @@ abstract class AsyncTask extends \Collectable{
 	public function saveToThreadStore($identifier, $value){
 		global $store;
 		if(!$this->isGarbage()){
+			if(!isset($store) or !is_array($store)){
+				$store = [];
+			}
 			$store[$identifier] = $value;
 		}
 	}
@@ -171,10 +199,42 @@ abstract class AsyncTask extends \Collectable{
 	}
 
 	public function cleanObject(){
-		//pmmp 的属性遍历会返回 \0 前缀的 mangled 名,不能动态访问;
-		//改为显式清理 AsyncTask 的自有属性
-		foreach(["worker", "result", "serialized", "cancelRun", "taskId", "crashed"] as $p){
-			$this->{$p} = null;
+		//清理基类 + 子类全部声明属性(子类常持有 chunk/tiles 等大字符串,
+		//旧实现只清基类 6 个,任务对象被池外引用时内存不释放)。
+		//注意:
+		// - pmmpthread 属性遍历会返回 \0 前缀的 mangled 名,不能靠遍历动态访问;
+		//   这里用反射只枚举声明属性名,再经 Closure::bind 以声明类作用域正常赋值,
+		//   赋值走 ThreadSafe 的常规写路径(写 null 是线程安全值)。
+		// - isGarbage/isFinished/running 不清:保持"已回收、不可复用"语义,
+		//   否则 submitTask 的 isGarbage 守卫失效,被清过的任务可被重新提交。
+		// - typed 非 nullable 属性写 null 会抛 TypeError,逐个 catch 跳过。
+		$keep = ["isGarbage" => true, "isFinished" => true, "running" => true];
+		$class = new \ReflectionClass($this);
+		while($class !== false){
+			$names = [];
+			foreach($class->getProperties() as $prop){
+				if($prop->isStatic() or $prop->getDeclaringClass()->getName() !== $class->getName()){
+					continue;
+				}
+				if(!isset($keep[$prop->getName()])){
+					$names[] = $prop->getName();
+				}
+			}
+			if(count($names) > 0){
+				$clean = \Closure::bind(function() use ($names){
+					foreach($names as $name){
+						try{
+							$this->{$name} = null;
+						}catch(\Throwable $e){
+							//typed 属性等写不进去的跳过,不中断其余清理
+						}
+					}
+				}, $this, $class->getName());
+				if($clean !== null){
+					$clean();
+				}
+			}
+			$class = $class->getParentClass();
 		}
 	}
 

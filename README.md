@@ -1,3 +1,18 @@
+# genisys-php8 — Genisys 0.14.x 的 PHP 8 移植 + Java 1.19.2 互通
+
+本仓库是 Genisys 0.14.x（Minecraft: Pocket Edition 0.14.3 服务端，PocketMine-MP 分支，上游已于 2019 年停止维护）的现代化移植，包含两部分工作：
+
+- **PHP 8 移植**：原 PHP 7 + pthreads 3.x 代码移植到 PHP 8。真线程模式使用 PHP 8.5 ZTS + pmmpthread 6.3，经 `src/pocketmine/compat/pmmpthread-adapter.php` 适配层桥接旧 pthreads API；无线程扩展时自动回退到单线程 shim（`pthreads-shim.php`）+ yaml polyfill。
+- **Java Edition 1.19.2 互通层**：`src/pocketmine/network/java/` 内置 Java 协议 760 监听（TCP 25565），Java 原版客户端可进入 PE 0.14 世界游玩（方块/物品/区块/实体/容器双向翻译）。PE 侧监听端口见 `server.properties`（本地配置为 27557）。
+
+**运行时要求**：首选自带运行时 `bin/php/`（PHP 8.5 ZTS + pmmpthread 6.3，含 yaml/sockets/sqlite3/curl/openssl/mbstring；该目录被 `.gitignore` 忽略、不随仓库分发，需自行构建或获取，启动脚本 `start.sh` / `start-mac.command` 均按此布局查找）。也可使用系统 PHP 8 走 shim 路径，此时需要 sockets、curl、sqlite3、zlib 扩展（yaml 缺失时自动使用 polyfill）。仓库内 `src/` 为活代码；`src.bak/`、`src.bak-shim/`、`pm5/` 是对照快照/参考树，不要在其上开发。详细背景与已知坑见 `AGENTS.md`；2026-12-12 全仓审计报告位于工作区 `genisys-php8-audit-2026-12-12.md`（不在本仓库内）。
+
+**验证**：`bash tests/ci.sh`（lint `src/` + 隔离目录冒烟启动，可用 `PHP_BIN` 指定 PHP）；离线回归测试在 `tools-port/test-java-*.php`，GitHub Actions（`.github/workflows/ci.yml`）在 PHP 8.3 上跑 lint 与离线三件套。
+
+---
+
+以下为原版 Genisys 的 README（历史文档，其中的下载/CI/Docker 链接指向原上游项目，不适用于本移植）：
+
 # Genisys (创世纪) - Advanced Minecraft: Pocket Edition Server for 0.14.0-0.14.3 versions
  
 ### Build status

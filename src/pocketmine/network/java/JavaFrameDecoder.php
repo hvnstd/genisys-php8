@@ -22,6 +22,9 @@ namespace pocketmine\network\java;
 
 class JavaFrameDecoder{
 
+	//解压后单帧上限:原版帧长上限约 2MiB,8MiB 已留足余量;防压缩炸弹在主线程展开到 GB 级
+	const MAX_DECOMPRESSED_LENGTH = 8388608; //8MiB
+
 	/** @var string */
 	private $buffer = "";
 	/** @var int */
@@ -80,9 +83,16 @@ class JavaFrameDecoder{
 				$payload = $s->getRemaining();
 			}elseif($dataLen < 0){
 				throw new \RuntimeException("Negative data length $dataLen");
+			}elseif($dataLen < $this->threshold){
+				//协议要求:小于阈值的包必须以 dataLen=0 明文发送,非零小长度是违规帧
+				throw new \RuntimeException("Compressed packet below threshold: declared $dataLen, threshold {$this->threshold}");
+			}elseif($dataLen > self::MAX_DECOMPRESSED_LENGTH){
+				//解压前先拒:声明长度超限的帧不给解压器任何展开机会
+				throw new \RuntimeException("Decompressed packet too large: $dataLen");
 			}else{
 				$compressed = $s->getRemaining();
-				$payload = zlib_decode($compressed);
+				//max_length 再兜一层:实际展开超过声明/上限时直接失败,不分配超限内存
+				$payload = @zlib_decode($compressed, self::MAX_DECOMPRESSED_LENGTH);
 				if($payload === false){
 					throw new \RuntimeException("Failed to inflate framed packet");
 				}

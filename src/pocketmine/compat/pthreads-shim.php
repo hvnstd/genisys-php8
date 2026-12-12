@@ -40,11 +40,24 @@ if(!extension_loaded("pthreads") and !extension_loaded("pmmpthread")){
 	abstract class Collectable{
 		public abstract function isGarbage();
 		public abstract function setGarbage();
+
+		//与真线程 Runnable 对齐:shim 同步执行,任务不在"运行中"状态被外部观察到,
+		//AsyncTask 用自有 $running 标志补齐;isTerminated 恒 false,完成判定走 isFinished/isCrashed
+		public function isRunning() : bool{
+			return false;
+		}
+
+		public function isTerminated() : bool{
+			return false;
+		}
 	}
 
 	#[\AllowDynamicProperties]
 	class Threaded implements \ArrayAccess, \Countable, \IteratorAggregate{
 		protected $_shimData = [];
+
+		public function __construct(){
+		}
 
 		public function offsetExists($offset) : bool{
 			return isset($this->_shimData[$offset]);
@@ -214,32 +227,202 @@ if(!extension_loaded("pthreads") and !extension_loaded("pmmpthread")){
 		}
 	}
 
-	class ThreadedLogger extends Thread{
-	}
-
-	class ThreadedLoggerAttachment extends Threaded{
-		private $callable;
-
-		public function __construct(?callable $callable = null){
-			$this->callable = $callable;
+	/**
+	 * ThreadedLogger 家族:pmmpthread 不提供,基于兼容 Thread/Threaded 自实现,
+	 * API 对齐 src/spl/ 原版(Logger/LoggerAttachment/AttachableLogger 接口 +
+	 * attachment 链),使插件旧 API(addAttachment 等)不 fatal、MainLogger 是 instanceof \Logger。
+	 * 接口文件在 autoloader 注册前就需要,故在此显式 require(预加载后 autoload 不会重复触发)。
+	 */
+	foreach(["Logger", "LoggerAttachment", "AttachableLogger"] as $__compat_iface){
+		if(!interface_exists($__compat_iface, false)){
+			$__compat_file = __DIR__ . "/../../spl/" . $__compat_iface . ".php";
+			if(file_exists($__compat_file)){
+				require_once $__compat_file;
+			}
 		}
+	}
+	unset($__compat_iface, $__compat_file);
 
-		public function call($level, $message){
-			if($this->callable !== null){
-				($this->callable)($level, $message);
+	if(!class_exists("ThreadedLogger", false)){
+		//必须可启动(logger 本身是线程),继承 Thread 而非 Threaded;
+		//abstract + implements \Logger 与 spl 原版一致,具体日志方法由 MainLogger 实现
+		abstract class ThreadedLogger extends Thread implements \Logger{
+			public function run() : void{
+				//默认空实现;MainLogger 覆盖自己的写盘循环
 			}
 		}
 	}
 
-	class AttachableThreadedLogger extends ThreadedLogger{
-		protected $attachment = null;
+	if(!class_exists("ThreadedLoggerAttachment", false)){
+		/**
+		 * spl 原版为 abstract、靠子类覆盖 log();这里保持可实例化以兼容
+		 * attachHandler(callable) 旧用法,log() 默认转发给构造时传入的 handler。
+		 * shim 单线程下 handler 可为任意 callable;真线程模式限制见适配层版本。
+		 */
+		class ThreadedLoggerAttachment extends Threaded implements \LoggerAttachment{
+			/** @var \LoggerAttachment|null 链上下一个 attachment */
+			protected $attachment = null;
+			/** @var callable|null shim 单线程可直接存 Closure/对象 callable */
+			private $handler = null;
+			/** @var bool 是否为 AttachableThreadedLogger 内部包装节点(不出现在 getAttachments 里) */
+			private $internal = false;
 
-		public function attachHandler(callable $callable){
-			$this->attachment = new ThreadedLoggerAttachment($callable);
+			public function __construct(?callable $callable = null, $internal = false){
+				parent::__construct(); //与真线程版统一:初始化 Threaded 内部容器
+				$this->internal = $internal === true;
+				if($callable !== null){
+					$this->handler = self::normalizeHandler($callable);
+				}
+			}
+
+			private static function normalizeHandler(callable $callable){
+				//shim 单线程模拟:Closure/对象 callable 可直接存属性;
+				//真线程模式见 pmmpthread-adapter.php,只接受字符串/静态 callable
+				return $callable;
+			}
+
+			public function isInternal() : bool{
+				return $this->internal === true;
+			}
+
+			public function log($level, $message){
+				if($this->handler !== null and is_callable($this->handler)){
+					$handler = $this->handler;
+					$handler($level, $message);
+				}
+			}
+
+			public function call($level, $message){
+				$this->log($level, $message);
+				if($this->attachment instanceof \ThreadedLoggerAttachment){
+					$this->attachment->call($level, $message);
+				}elseif($this->attachment instanceof \LoggerAttachment){
+					$this->attachment->log($level, $message);
+				}
+			}
+
+			public function addAttachment(\LoggerAttachment $attachment){
+				if($this->attachment instanceof \ThreadedLoggerAttachment){
+					$this->attachment->addAttachment($attachment);
+				}elseif($this->attachment instanceof \LoggerAttachment){
+					//链尾是普通 LoggerAttachment 时,用内部节点续链
+					$node = new \ThreadedLoggerAttachment(null, true);
+					$node->attachment = $this->attachment;
+					$node->addAttachment($attachment);
+					$this->attachment = $node;
+				}else{
+					$this->attachment = $attachment;
+				}
+			}
+
+			public function removeAttachment(\LoggerAttachment $attachment){
+				if($this->attachment === $attachment){
+					$children = $attachment instanceof \ThreadedLoggerAttachment ? $attachment->getAttachments() : [];
+					if($attachment instanceof \ThreadedLoggerAttachment){
+						$attachment->removeAttachments(); //摘除后清掉其链,防日后重新 add 时重复
+					}
+					$this->attachment = null;
+					foreach($children as $child){
+						$this->addAttachment($child);
+					}
+				}elseif($this->attachment instanceof \ThreadedLoggerAttachment){
+					$this->attachment->removeAttachment($attachment);
+				}
+			}
+
+			public function removeAttachments(){
+				if($this->attachment instanceof \ThreadedLoggerAttachment){
+					$this->attachment->removeAttachments();
+				}
+				$this->attachment = null;
+			}
+
+			/** @return \LoggerAttachment[] */
+			public function getAttachments(){
+				$attachments = [];
+				if($this->attachment instanceof \ThreadedLoggerAttachment){
+					if(!$this->attachment->isInternal()){
+						$attachments[] = $this->attachment;
+					}
+					$attachments = array_merge($attachments, $this->attachment->getAttachments());
+				}elseif($this->attachment instanceof \LoggerAttachment){
+					$attachments[] = $this->attachment;
+				}
+				return $attachments;
+			}
 		}
+	}
 
-		public function detachHandler(){
-			$this->attachment = null;
+	if(!class_exists("AttachableThreadedLogger", false)){
+		abstract class AttachableThreadedLogger extends ThreadedLogger implements \AttachableLogger{
+			/** @var \ThreadedLoggerAttachment|null 链头(MainLogger::send 靠 instanceof 判断后 call()) */
+			protected $attachment = null;
+			/** @var \ThreadedLoggerAttachment|null attachHandler 创建的节点,供 detachHandler 精确移除 */
+			private $handlerAttachment = null;
+
+			public function addAttachment(\LoggerAttachment $attachment){
+				if($this->attachment instanceof \ThreadedLoggerAttachment){
+					$this->attachment->addAttachment($attachment);
+				}elseif($attachment instanceof \ThreadedLoggerAttachment){
+					$this->attachment = $attachment;
+				}else{
+					//普通 LoggerAttachment 作链头时 MainLogger 不会 call 它,包一层内部节点
+					$node = new \ThreadedLoggerAttachment(null, true);
+					$node->addAttachment($attachment);
+					$this->attachment = $node;
+				}
+			}
+
+			public function removeAttachment(\LoggerAttachment $attachment){
+				if($this->handlerAttachment === $attachment){
+					$this->handlerAttachment = null;
+				}
+				if($this->attachment === $attachment){
+					$children = $attachment instanceof \ThreadedLoggerAttachment ? $attachment->getAttachments() : [];
+					if($attachment instanceof \ThreadedLoggerAttachment){
+						$attachment->removeAttachments(); //摘除后清掉其链,防日后重新 add 时重复
+					}
+					$this->attachment = null;
+					foreach($children as $child){
+						$this->addAttachment($child);
+					}
+				}elseif($this->attachment instanceof \ThreadedLoggerAttachment){
+					$this->attachment->removeAttachment($attachment);
+				}
+			}
+
+			public function removeAttachments(){
+				if($this->attachment instanceof \ThreadedLoggerAttachment){
+					$this->attachment->removeAttachments();
+				}
+				$this->attachment = null;
+				$this->handlerAttachment = null;
+			}
+
+			/** @return \LoggerAttachment[] */
+			public function getAttachments(){
+				if($this->attachment instanceof \ThreadedLoggerAttachment){
+					$attachments = $this->attachment->isInternal() ? [] : [$this->attachment];
+					return array_merge($attachments, $this->attachment->getAttachments());
+				}
+				return [];
+			}
+
+			/**
+			 * 兼容旧 compat API:以 callable 形式挂 handler。
+			 * shim 下任意 callable 均可;真线程模式限制见适配层版本。
+			 */
+			public function attachHandler(callable $callable){
+				$attachment = new \ThreadedLoggerAttachment($callable);
+				$this->handlerAttachment = $attachment;
+				$this->addAttachment($attachment);
+			}
+
+			public function detachHandler(){
+				if($this->handlerAttachment !== null){
+					$this->removeAttachment($this->handlerAttachment);
+				}
+			}
 		}
 	}
 }

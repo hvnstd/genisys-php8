@@ -82,6 +82,7 @@ class MobSpawner extends Spawnable{
 
 	public function setSpawnCount(int $value){
 		$this->namedtag->SpawnCount->setValue($value);
+		$this->markChunkChanged();
 	}
 
 	public function getSpawnRange(){
@@ -90,6 +91,7 @@ class MobSpawner extends Spawnable{
 
 	public function setSpawnRange(int $value){
 		$this->namedtag->SpawnRange->setValue($value);
+		$this->markChunkChanged();
 	}
 
 	public function getMinSpawnDelay(){
@@ -98,6 +100,7 @@ class MobSpawner extends Spawnable{
 
 	public function setMinSpawnDelay(int $value){
 		$this->namedtag->MinSpawnDelay->setValue($value);
+		$this->markChunkChanged();
 	}
 
 	public function getMaxSpawnDelay(){
@@ -106,6 +109,7 @@ class MobSpawner extends Spawnable{
 
 	public function setMaxSpawnDelay(int $value){
 		$this->namedtag->MaxSpawnDelay->setValue($value);
+		$this->markChunkChanged();
 	}
 
 	public function getDelay(){
@@ -114,6 +118,7 @@ class MobSpawner extends Spawnable{
 
 	public function setDelay(int $value){
 		$this->namedtag->Delay->setValue($value);
+		$this->markChunkChanged();
 	}
 
 	public function getName() : string{

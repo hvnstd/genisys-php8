@@ -152,6 +152,9 @@ class PluginManager{
 			if(preg_match($loader->getPluginFilters(), basename($path)) > 0){
 				$description = $loader->getPluginDescription($path);
 				if($description instanceof PluginDescription){
+					if(!$this->checkPluginCompatibility($description)){
+						return null;
+					}
 					if(($plugin = $loader->loadPlugin($path)) instanceof Plugin){
 						$this->plugins[$plugin->getDescription()->getName()] = $plugin;
 
@@ -168,6 +171,102 @@ class PluginManager{
 		}
 
 		return null;
+	}
+
+	/**
+	 * Parses a version string like "3.0" or "3.0.1" into [major, minor, patch],
+	 * padding missing components with 0 so short forms never trigger
+	 * undefined-index warnings. Non-numeric suffixes are truncated by intval().
+	 *
+	 * @param string|int|float $version
+	 *
+	 * @return int[]
+	 */
+	private function parseVersionParts($version){
+		$parts = array_map("intval", explode(".", (string) $version));
+		return [$parts[0] ?? 0, $parts[1] ?? 0, $parts[2] ?? 0];
+	}
+
+	/**
+	 * PocketMine API compatibility rule: a plugin is compatible only if it
+	 * declares the same major API version as the server and a minor/patch
+	 * version not newer than the server's (the server is backwards compatible
+	 * within a major version, but older major versions are not supported).
+	 *
+	 * @param array  $declaredVersions versions from plugin.yml "api"
+	 * @param string $serverVersion    server API version, e.g. "3.0.1"
+	 *
+	 * @return bool
+	 */
+	private function isApiCompatible(array $declaredVersions, $serverVersion){
+		$apiVersion = $this->parseVersionParts($serverVersion);
+		foreach($declaredVersions as $version){
+			$version = $this->parseVersionParts($version);
+			if($version[0] !== $apiVersion[0]){
+				//Completely different API version (older or newer major)
+				continue;
+			}
+			if($version[1] > $apiVersion[1]){
+				//Plugin requires newer API features
+				continue;
+			}
+			if($version[1] === $apiVersion[1] and $version[2] > $apiVersion[2]){
+				continue;
+			}
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Genisys API compatibility. Kept intentionally more lenient than the
+	 * PocketMine API check above: plugins that do not declare "geniapi" get a
+	 * default of 1.0.0 (see PluginDescription), and older major Genisys API
+	 * versions have historically been accepted.
+	 *
+	 * @param array  $declaredVersions versions from plugin.yml "geniapi"
+	 * @param string $serverVersion    server Genisys API version, e.g. "1.7.3"
+	 *
+	 * @return bool
+	 */
+	private function isGeniApiCompatible(array $declaredVersions, $serverVersion){
+		$apiVersion = $this->parseVersionParts($serverVersion);
+		foreach($declaredVersions as $version){
+			$version = $this->parseVersionParts($version);
+			if($version[0] > $apiVersion[0]){
+				continue;
+			}
+			if($version[0] < $apiVersion[0]){
+				return true;
+			}
+			if($version[1] > $apiVersion[1]){
+				continue;
+			}
+			if($version[1] === $apiVersion[1] and $version[2] > $apiVersion[2]){
+				continue;
+			}
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Checks both API version requirements of a plugin and logs a clear
+	 * error for the first one that fails.
+	 *
+	 * @return bool
+	 */
+	private function checkPluginCompatibility(PluginDescription $description){
+		if(!$this->isApiCompatible($description->getCompatibleApis(), $this->server->getApiVersion())){
+			$this->server->getLogger()->error($this->server->getLanguage()->translateString("pocketmine.plugin.loadError", [$description->getName(), "%pocketmine.plugin.incompatibleAPI"]));
+			$this->server->getLogger()->error("Plugin '" . $description->getName() . "' declares API version(s) [" . implode(", ", array_map("strval", $description->getCompatibleApis())) . "] but this server provides API " . $this->server->getApiVersion() . " (same major version required)");
+			return false;
+		}
+		if(!$this->isGeniApiCompatible($description->getCompatibleGeniApis(), $this->server->getGeniApiVersion())){
+			$this->server->getLogger()->error("Could not load plugin '{$description->getName()}': Incompatible GeniAPI version (declared [" . implode(", ", array_map("strval", $description->getCompatibleGeniApis())) . "], server provides " . $this->server->getGeniApiVersion() . ")");
+			return false;
+		}
+		return true;
 	}
 
 	/**
@@ -215,56 +314,9 @@ class PluginManager{
 								continue;
 							}
 
-							$compatible = false;
-							//Check multiple dependencies
-							foreach($description->getCompatibleApis() as $version){
-								//Format: majorVersion.minorVersion.patch
-								$version = array_map("intval", explode(".", $version));
-								$apiVersion = array_map("intval", explode(".", $this->server->getApiVersion()));
-								//Completely different API version
-								if($version[0] > $apiVersion[0]){
-									continue;
-								}
-								//If the plugin uses new API
-								if($version[0] < $apiVersion[0]){
-									$compatible = true;
-									break;
-								}
-								//If the plugin requires new API features, being backwards compatible
-								if($version[1] > $apiVersion[1]){
-									continue;
-								}
+							$compatible = $this->isApiCompatible($description->getCompatibleApis(), $this->server->getApiVersion());
 
-								$compatible = true;
-								break;
-							}
-
-							$compatiblegeniapi = false;
-							foreach($description->getCompatibleGeniApis() as $version){
-								//Format: majorVersion.minorVersion.patch
-								$version = array_map("intval", explode(".", $version));
-								$apiVersion = array_map("intval", explode(".", $this->server->getGeniApiVersion()));
-								//Completely different API version
-								if($version[0] > $apiVersion[0]){
-									continue;
-								}
-								//If the plugin uses new API
-								if($version[0] < $apiVersion[0]){
-									$compatiblegeniapi = true;
-									break;
-								}
-								//If the plugin requires new API features, being backwards compatible
-								if($version[1] > $apiVersion[1]){
-									continue;
-								}
-
-								if($version[1] == $apiVersion[1] and $version[2] > $apiVersion[2]){
-									continue;
-								}
-
-								$compatiblegeniapi = true;
-								break;
-							}
+							$compatiblegeniapi = $this->isGeniApiCompatible($description->getCompatibleGeniApis(), $this->server->getGeniApiVersion());
 
 							if($compatible === false){
 								$this->server->getLogger()->error($this->server->getLanguage()->translateString("pocketmine.plugin.loadError", [$name, "%pocketmine.plugin.incompatibleAPI"]));
@@ -757,10 +809,13 @@ class PluginManager{
 				}
 
 				$parameters = $method->getParameters();
-				if(count($parameters) === 1 and $parameters[0]->getClass() instanceof \ReflectionClass and is_subclass_of($parameters[0]->getClass()->getName(), Event::class)){
-					$class = $parameters[0]->getClass()->getName();
-					$reflection = new \ReflectionClass($class);
-					if(strpos((string) $reflection->getDocComment(), "@deprecated") !== false and $this->server->getProperty("settings.deprecated-verbose", true)){
+				if(count($parameters) !== 1){
+					continue;
+				}
+				$eventClasses = $this->resolveEventClasses($parameters[0]->getType(), $listener, $method);
+				foreach($eventClasses as $class){
+					$eventReflection = new \ReflectionClass($class);
+					if(strpos((string) $eventReflection->getDocComment(), "@deprecated") !== false and $this->server->getProperty("settings.deprecated-verbose", true)){
 						$this->server->getLogger()->warning($this->server->getLanguage()->translateString("pocketmine.plugin.deprecatedEvent", [
 							$plugin->getName(),
 							$class,
@@ -771,6 +826,55 @@ class PluginManager{
 				}
 			}
 		}
+	}
+
+	/**
+	 * Resolves the Event subclass(es) a listener method parameter accepts.
+	 *
+	 * Handles named types (including nullable "?SomeEvent"), and union types
+	 * by registering the method once per Event subclass in the union.
+	 * Untyped/builtin/non-Event parameters are simply not event handlers and
+	 * are skipped silently; types that look like attempted event handlers but
+	 * cannot be registered (intersection types, unknown classes) produce a
+	 * warning instead of being silently ignored.
+	 *
+	 * @return string[] Event class names
+	 */
+	private function resolveEventClasses(?\ReflectionType $type, Listener $listener, \ReflectionMethod $method){
+		if($type === null){
+			return [];
+		}
+		if($type instanceof \ReflectionNamedType){
+			$types = [$type];
+		}elseif($type instanceof \ReflectionUnionType){
+			$types = $type->getTypes();
+		}else{
+			//ReflectionIntersectionType: an event instance can never be
+			//guaranteed to satisfy all members, so it cannot be dispatched.
+			$this->server->getLogger()->warning("Plugin listener " . get_class($listener) . "->" . $method->getName() . "() uses an intersection type for its event parameter, which is not supported; the method will not be registered as an event handler");
+			return [];
+		}
+
+		$eventClasses = [];
+		foreach($types as $member){
+			if(!$member instanceof \ReflectionNamedType or $member->isBuiltin()){
+				continue;
+			}
+			$name = $member->getName();
+			if(strcasecmp($name, "self") === 0 or strcasecmp($name, "static") === 0 or strcasecmp($name, "parent") === 0){
+				//Resolved relative to the declaring class; a Listener is not
+				//an Event, so this can never be an event handler.
+				continue;
+			}
+			if(!class_exists($name) and !interface_exists($name)){
+				$this->server->getLogger()->warning("Plugin listener " . get_class($listener) . "->" . $method->getName() . "() references unknown class " . $name . " in its event parameter type; the method will not be registered for that type");
+				continue;
+			}
+			if(is_subclass_of($name, Event::class)){
+				$eventClasses[] = $name;
+			}
+		}
+		return $eventClasses;
 	}
 
 	/**

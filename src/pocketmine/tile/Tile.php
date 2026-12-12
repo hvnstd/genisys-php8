@@ -159,6 +159,18 @@ abstract class Tile extends Position{
 		return false;
 	}
 
+	/**
+	 * Marks the containing chunk as changed so the next chunk save
+	 * (autosave, unload, shutdown) persists this tile's state.
+	 * Every tile state mutation must call this; Level::saveChunks()
+	 * only writes chunks whose hasChanged() flag is set.
+	 */
+	public function markChunkChanged(){
+		if($this->chunk instanceof FullChunk){
+			$this->chunk->setChanged();
+		}
+	}
+
 	public final function scheduleUpdate(){
 		$this->level->updateTiles[$this->id] = $this;
 	}

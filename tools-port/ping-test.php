@@ -29,7 +29,10 @@ if($id === 0x1c){ // UNCONNECTED_PONG
 	$len = unpack("n", substr($buf, $off, 2))[1];
 	$name = substr($buf, $off + 2, $len);
 	echo "MOTD: " . $name . "\n";
+	socket_close($sock);
+	exit(0);
 }else{
-	echo "unexpected packet id 0x" . dechex($id) . "\n";
+	fwrite(STDERR, "unexpected packet id 0x" . dechex($id) . "\n");
+	socket_close($sock);
+	exit(1);
 }
-socket_close($sock);

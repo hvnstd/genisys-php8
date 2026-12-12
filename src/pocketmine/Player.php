@@ -204,6 +204,8 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 	public $lastCorrect;
 	/** @var SimpleTransactionGroup */
 	protected $currentTransaction = null;
+	/** @var float */
+	protected $lastJavaAttackTime = 0.0;
 	public $craftingType = 0; //0 = 2x2 crafting, 1 = 3x3 crafting, 2 = stonecutter
 
 	protected $isCrafting = false;
@@ -2495,6 +2497,12 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 
 		switch($packet::NETWORK_ID){
 			case ProtocolInfo::ITEM_FRAME_DROP_ITEM_PACKET:
+				if($this->spawned === false or $this->blocked === true or !$this->isAlive()){
+					break;
+				}
+				if(!$this->canInteract($this->temporalVector->setComponents($packet->x + 0.5, $packet->y + 0.5, $packet->z + 0.5), $this->isCreative() ? 13 : 6)){
+					break;
+				}
 				$tile = $this->level->getTile($this->temporalVector->setComponents($packet->x, $packet->y, $packet->z));
 				if($tile instanceof ItemFrame){
 					$block = $this->level->getBlock($tile);
@@ -3230,9 +3238,18 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 
 			//Java 虚拟玩家(eid >= 0x40000000)不在 level 实体表里,转给 JavaInterface 处理攻击/交互
 			if($target === null and $packet->target >= 0x40000000){
-				foreach($this->server->getInterfaces() as $interface){
-					if($interface instanceof \pocketmine\network\java\JavaInterface){
-						$interface->onPeInteract($this, (int)$packet->target, (int)$packet->action);
+				//底线校验:只有左键算攻击(右键不打人),遵守 pvp 开关与
+				//和平难度,旁观者不能攻击,并加攻击冷却防包洪泛瞬杀。
+				//距离校验需要 Java 会话位置,Player 侧拿不到,见审计报告。
+				if($packet->action === InteractPacket::ACTION_LEFT_CLICK and $this->getGamemode() !== Player::VIEW and $this->server->getConfigBoolean("pvp", true) !== false and $this->server->getDifficulty() !== 0){
+					$now = microtime(true);
+					if($now - $this->lastJavaAttackTime >= 0.5){
+						$this->lastJavaAttackTime = $now;
+						foreach($this->server->getInterfaces() as $interface){
+							if($interface instanceof \pocketmine\network\java\JavaInterface){
+								$interface->onPeInteract($this, (int)$packet->target, (int)$packet->action);
+							}
+						}
 					}
 				}
 				break;
@@ -3656,6 +3673,10 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 					break;
 				}
 
+				if($packet->item->getId() !== Item::AIR and ($packet->item->getCount() < 1 or $packet->item->getCount() > $packet->item->getMaxStackSize())){
+					break;
+				}
+
 				if($packet->windowid === 0){ //Our inventory
 					if($packet->slot >= $this->inventory->getSize()){
 						break;
@@ -3676,6 +3697,9 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 				}elseif(isset($this->windowIndex[$packet->windowid])){
 					$this->craftingType = 0;
 					$inv = $this->windowIndex[$packet->windowid];
+					if($packet->slot >= $inv->getSize()){
+						break;
+					}
 
 					/** @var $packet \pocketmine\network\protocol\ContainerSetSlotPacket */
 					if($inv instanceof EnchantInventory and $packet->item->hasEnchantments()){

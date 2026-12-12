@@ -92,24 +92,28 @@ class RegionLoader{
 		}
 
 		fseek($this->filePointer, $this->locationTable[$index][0] << 12);
-		$length = Binary::readInt(fread($this->filePointer, 4));
+		$header = fread($this->filePointer, 4);
+		if($header === false or strlen($header) < 4){
+			MainLogger::getLogger()->error("Corrupted chunk header detected in " . $this->filePath . " at chunk " . $x . "," . $z . " (index " . $index . "): short read, treating chunk as not generated");
+			return null;
+		}
+		$length = Binary::readInt($header);
 		$compression = ord(fgetc($this->filePointer));
 
 		if($length <= 0 or $length > self::MAX_SECTOR_LENGTH){ //Not yet generated / corrupted
-			if($length >= self::MAX_SECTOR_LENGTH){
-				$this->locationTable[$index][0] = ++$this->lastSector;
-				$this->locationTable[$index][1] = 1;
-				MainLogger::getLogger()->error("Corrupted chunk header detected");
-			}
+			//Do not mutate the location table here: relocating the entry in
+			//memory only (as the old code did) desyncs it from disk and can
+			//point a later save at sectors belonging to another chunk.
+			MainLogger::getLogger()->error("Corrupted chunk header detected in " . $this->filePath . " at chunk " . $x . "," . $z . " (index " . $index . ", length " . $length . "), treating chunk as not generated");
 			return null;
 		}
 
 		if($length > ($this->locationTable[$index][1] << 12)){ //Invalid chunk, bigger than defined number of sectors
-			MainLogger::getLogger()->error("Corrupted bigger chunk detected");
-			$this->locationTable[$index][1] = $length >> 12;
+			MainLogger::getLogger()->error("Corrupted bigger chunk detected in " . $this->filePath . " at chunk " . $x . "," . $z . " (index " . $index . ", length " . $length . ", sectors " . $this->locationTable[$index][1] . ")");
+			$this->locationTable[$index][1] = (int) ceil(($length + 4) / 4096);
 			$this->writeLocationIndex($index);
 		}elseif($compression !== self::COMPRESSION_ZLIB and $compression !== self::COMPRESSION_GZIP){
-			MainLogger::getLogger()->error("Invalid compression type");
+			MainLogger::getLogger()->error("Invalid compression type in " . $this->filePath . " at chunk " . $x . "," . $z . " (index " . $index . ", type " . $compression . ")");
 			return null;
 		}
 
@@ -151,6 +155,9 @@ class RegionLoader{
 
 		fseek($this->filePointer, $this->locationTable[$index][0] << 12);
 		fwrite($this->filePointer, str_pad(Binary::writeInt($length) . chr(self::COMPRESSION_ZLIB) . $chunkData, $sectors << 12, "\x00", STR_PAD_RIGHT));
+		//Flush chunk data before updating the location index, so a crash
+		//cannot leave the index pointing at sectors that never reached disk.
+		fflush($this->filePointer);
 
 		if($indexChanged){
 			$this->writeLocationIndex($index);
@@ -161,6 +168,7 @@ class RegionLoader{
 		$index = self::getChunkOffset($x, $z);
 		$this->locationTable[$index][0] = 0;
 		$this->locationTable[$index][1] = 0;
+		$this->writeLocationIndex($index);
 	}
 
 	public function writeChunk(FullChunk $chunk){
@@ -188,15 +196,30 @@ class RegionLoader{
 			}
 			fseek($this->filePointer, $this->locationTable[$i][0] << 12);
 			$chunk = fread($this->filePointer, $this->locationTable[$i][1] << 12);
+			if($chunk === false or strlen($chunk) < 5){
+				MainLogger::getLogger()->error("Corrupted chunk detected in " . $this->filePath . " at index " . $i . " during clean-up, removing it from index");
+				$this->locationTable[$i] = [0, 0, 0];
+				continue;
+			}
 			$length = Binary::readInt(substr($chunk, 0, 4));
-			if($length <= 1){
-				$this->locationTable[$i] = [0, 0, 0]; //Non-generated chunk, remove it from index
+			if($length <= 1 or $length > self::MAX_SECTOR_LENGTH){
+				$this->locationTable[$i] = [0, 0, 0]; //Non-generated/corrupted chunk, remove it from index
+				continue;
+			}
+			if(ord($chunk[4]) !== self::COMPRESSION_ZLIB){
+				continue; //Only zlib chunks can be recompressed here, leave others untouched
 			}
 
 			try{
-				$chunk = zlib_decode(substr($chunk, 5));
+				$chunk = zlib_decode(substr($chunk, 5, $length - 1));
 			}catch(\Throwable $e){
+				MainLogger::getLogger()->error("Corrupted chunk detected in " . $this->filePath . " at index " . $i . " during clean-up, removing it from index");
 				$this->locationTable[$i] = [0, 0, 0]; //Corrupted chunk, remove it
+				continue;
+			}
+			if($chunk === false){
+				MainLogger::getLogger()->error("Corrupted chunk detected in " . $this->filePath . " at index " . $i . " during clean-up, removing it from index");
+				$this->locationTable[$i] = [0, 0, 0];
 				continue;
 			}
 
@@ -207,8 +230,10 @@ class RegionLoader{
 				$this->locationTable[$i][0] = $this->lastSector + 1;
 				$this->lastSector += $sectors;
 			}
+			$this->locationTable[$i][1] = $sectors;
 			fseek($this->filePointer, $this->locationTable[$i][0] << 12);
 			fwrite($this->filePointer, str_pad($chunk, $sectors << 12, "\x00", STR_PAD_RIGHT));
+			fflush($this->filePointer);
 		}
 		$this->writeLocationTable();
 		$n = $this->cleanGarbage();
@@ -219,25 +244,35 @@ class RegionLoader{
 
 	private function cleanGarbage(){
 		$sectors = [];
+		$starts = [];
+		$stat = fstat($this->filePointer);
+		$fileSectors = $stat === false ? PHP_INT_MAX : (int) ceil($stat["size"] / 4096);
 		foreach($this->locationTable as $index => $data){ //Calculate file usage
 			if($data[0] === 0 or $data[1] === 0){
 				$this->locationTable[$index] = [0, 0, 0];
 				continue;
 			}
+			$starts[$index] = $data[0];
 			for($i = 0; $i < $data[1]; ++$i){
-				$sectors[$data[0]] = $index;
+				$sector = $data[0] + $i;
+				if($sector < 2 or $sector >= $fileSectors or isset($sectors[$sector])){
+					//Overlapping/out-of-file sector claims mean the location
+					//table is already corrupt; compacting on top of it could
+					//move live chunk data. Bail out and leave the file as-is.
+					MainLogger::getLogger()->error("Refusing region garbage collection on " . $this->filePath . ": sector " . $sector . " (index " . $index . ") is invalid or claimed twice");
+					return 0;
+				}
+				$sectors[$sector] = $index;
 			}
 		}
 
-		if(count($sectors) === ($this->lastSector - 2)){ //No collection needed
+		if(count($sectors) === 0){
 			return 0;
 		}
 
 		ksort($sectors);
 		$shift = 0;
 		$lastSector = 1; //First chunk - 1
-
-		fseek($this->filePointer, 8192);
 		$sector = 2;
 		foreach($sectors as $sector => $index){
 			if(($sector - $lastSector) > 1){
@@ -246,13 +281,29 @@ class RegionLoader{
 			if($shift > 0){
 				fseek($this->filePointer, $sector << 12);
 				$old = fread($this->filePointer, 4096);
+				if($old === false or strlen($old) < 4096){
+					MainLogger::getLogger()->error("Region garbage collection on " . $this->filePath . " aborted mid-compaction: short read at sector " . $sector);
+					fflush($this->filePointer);
+					return $shift;
+				}
 				fseek($this->filePointer, ($sector - $shift) << 12);
 				fwrite($this->filePointer, $old, 4096);
 			}
-			$this->locationTable[$index][0] -= $shift;
+			if($sector === $starts[$index]){
+				//Only the chunk's first sector moves its start offset; doing
+				//this for every sector (as the old code did) subtracted the
+				//shift once per sector and corrupted multi-sector chunks.
+				$this->locationTable[$index][0] -= $shift;
+			}
 			$lastSector = $sector;
 		}
-		ftruncate($this->filePointer, ($sector + 1) << 12); //Truncate to the end of file written
+		fflush($this->filePointer);
+		if($shift > 0){
+			//Truncate to the end of the compacted data, not the old end.
+			ftruncate($this->filePointer, (($sector - $shift) + 1) << 12);
+			$this->lastSector -= $shift;
+			fflush($this->filePointer);
+		}
 		return $shift;
 	}
 
@@ -281,13 +332,15 @@ class RegionLoader{
 		}
 		fseek($this->filePointer, 0);
 		fwrite($this->filePointer, pack("N*", ...$write), 4096 * 2);
+		fflush($this->filePointer);
 	}
 
 	protected function writeLocationIndex($index){
 		fseek($this->filePointer, $index << 2);
 		fwrite($this->filePointer, Binary::writeInt(($this->locationTable[$index][0] << 8) | $this->locationTable[$index][1]), 4);
 		fseek($this->filePointer, 4096 + ($index << 2));
-		fwrite($this->filePointer, Binary::writeInt($this->locationTable[$index][2]), 4);
+		fwrite($this->filePointer, Binary::writeInt($this->locationTable[$index][2] ?? time()), 4);
+		fflush($this->filePointer);
 	}
 
 	protected function createBlank(){
@@ -307,6 +360,7 @@ class RegionLoader{
 		}
 
 		fwrite($this->filePointer, $table, 4096 * 2);
+		fflush($this->filePointer);
 	}
 
 	public function getX(){

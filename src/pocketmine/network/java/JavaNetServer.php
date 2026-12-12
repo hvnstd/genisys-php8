@@ -26,6 +26,17 @@ use pocketmine\Thread;
 
 class JavaNetServer extends Thread{
 
+	//连接资源上限(shim 与线程模式共用同一组保守值):
+	//总数与每 IP 上限防连接洪泛/slowloris 把 socket 与会话表撑爆,每 IP 32 兼顾 NAT 后多玩家
+	const MAX_CLIENTS = 256;
+	const MAX_CLIENTS_PER_IP = 32;
+	//入站空闲超时(秒):握手/登录应在数秒内完成;PLAY 后服务端每 10 秒发 KeepAlive、
+	//客户端必回,60 秒无任何入站字节只可能是死连接或慢速占用,直接断开
+	const IDLE_TIMEOUT = 60;
+	//单连接发送缓冲上限:慢读客户端不消费时缓冲无界增长会吃光内存,超限断开该连接;
+	//单帧上限约 2MiB、出生区块突发为数 MiB 量级,8MiB 已留足余量
+	const MAX_SEND_BUFFER = 8388608; //8MiB
+
 	/** @var \ThreadedLogger */
 	private $logger;
 	/** @var string */
@@ -48,6 +59,10 @@ class JavaNetServer extends Thread{
 	private $shimClients = [];
 	/** @var string[] */
 	private $shimSendBuf = [];
+	/** @var string[] id => 对端 IP(每 IP 连接计数) */
+	private $shimClientAddr = [];
+	/** @var float[] id => 最后入站字节时间 microtime(空闲超时) */
+	private $shimLastActivity = [];
 	/** @var int */
 	private $shimNextId = 1;
 
@@ -80,6 +95,24 @@ class JavaNetServer extends Thread{
 		}
 	}
 
+	/**
+	 * 新连接是否在总数/每 IP 上限内;$addrs 为 id => IP 的现存连接表(shim 属性或线程局部变量)
+	 *
+	 * @param string[] $addrs
+	 */
+	private function acceptAllowed(array $addrs, string $addr) : bool{
+		if(count($addrs) >= self::MAX_CLIENTS){
+			return false;
+		}
+		$sameIp = 0;
+		foreach($addrs as $existing){
+			if($existing === $addr and ++$sameIp >= self::MAX_CLIENTS_PER_IP){
+				return false;
+			}
+		}
+		return true;
+	}
+
 	private function initShim(){
 		$listen = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
 		if($listen === false){
@@ -109,6 +142,15 @@ class JavaNetServer extends Thread{
 		if(!$this->shimMode or $this->shutdown or $this->shimListen === null){
 			return;
 		}
+		//空闲超时清扫:握手/登录阶段迟迟不发字节、或 PLAY 后失联的连接在此断开
+		$now = microtime(true);
+		foreach($this->shimLastActivity as $id => $last){
+			if($now - $last > self::IDLE_TIMEOUT and isset($this->shimClients[$id])){
+				@socket_close($this->shimClients[$id]);
+				unset($this->shimClients[$id], $this->shimSendBuf[$id], $this->shimClientAddr[$id], $this->shimLastActivity[$id]);
+				$this->pushThreadToMainPacket("D $id");
+			}
+		}
 		$listen = $this->shimListen;
 		$read = [$listen];
 		$write = [];
@@ -126,16 +168,23 @@ class JavaNetServer extends Thread{
 		foreach($read as $sock){
 			if($sock === $listen){
 				while(($conn = @socket_accept($listen)) !== false){
-					socket_set_nonblock($conn);
-					$id = $this->shimNextId++;
-					$this->shimClients[$id] = $conn;
-					$this->shimSendBuf[$id] = "";
 					$addr = "unknown";
 					$cport = 0;
 					if(@socket_getpeername($conn, $addr2, $cport2)){
 						$addr = $addr2;
 						$cport = $cport2;
 					}
+					if(!$this->acceptAllowed($this->shimClientAddr, $addr)){
+						//超总数/每 IP 上限:直接关掉,不建会话、不通知主线程
+						@socket_close($conn);
+						continue;
+					}
+					socket_set_nonblock($conn);
+					$id = $this->shimNextId++;
+					$this->shimClients[$id] = $conn;
+					$this->shimSendBuf[$id] = "";
+					$this->shimClientAddr[$id] = $addr;
+					$this->shimLastActivity[$id] = microtime(true);
 					$this->pushThreadToMainPacket("O $id $addr $cport");
 				}
 			}else{
@@ -149,14 +198,15 @@ class JavaNetServer extends Thread{
 					socket_clear_error($sock);
 					if($err !== SOCKET_EWOULDBLOCK and $err !== SOCKET_EAGAIN){
 						@socket_close($sock);
-						unset($this->shimClients[$id], $this->shimSendBuf[$id]);
+						unset($this->shimClients[$id], $this->shimSendBuf[$id], $this->shimClientAddr[$id], $this->shimLastActivity[$id]);
 						$this->pushThreadToMainPacket("D $id");
 					}
 				}elseif($data === ""){
 					@socket_close($sock);
-					unset($this->shimClients[$id], $this->shimSendBuf[$id]);
+					unset($this->shimClients[$id], $this->shimSendBuf[$id], $this->shimClientAddr[$id], $this->shimLastActivity[$id]);
 					$this->pushThreadToMainPacket("D $id");
 				}else{
+					$this->shimLastActivity[$id] = microtime(true);
 					$this->pushThreadToMainPacket("R $id " . base64_encode($data));
 				}
 			}
@@ -187,9 +237,15 @@ class JavaNetServer extends Thread{
 				if($n !== false and $n > 0){
 					$this->shimSendBuf[$cid] = (string)substr($this->shimSendBuf[$cid], $n);
 				}
+				if(strlen($this->shimSendBuf[$cid]) > self::MAX_SEND_BUFFER){
+					//慢读客户端:写不出去的剩余缓冲超限直接断开,防无界增长吃光内存
+					@socket_close($this->shimClients[$cid]);
+					unset($this->shimClients[$cid], $this->shimSendBuf[$cid], $this->shimClientAddr[$cid], $this->shimLastActivity[$cid]);
+					$this->pushThreadToMainPacket("D $cid");
+				}
 			}elseif($op === "C" and isset($this->shimClients[$cid])){
 				@socket_close($this->shimClients[$cid]);
-				unset($this->shimClients[$cid], $this->shimSendBuf[$cid]);
+				unset($this->shimClients[$cid], $this->shimSendBuf[$cid], $this->shimClientAddr[$cid], $this->shimLastActivity[$cid]);
 			}
 		}
 	}
@@ -235,10 +291,20 @@ class JavaNetServer extends Thread{
 			$clients = [];  // id => socket resource(线程局部)
 			$sendBuf = [];  // id => string 待写出剩余
 			$idBySocket = []; // socket resource => id (O(1) 反查,避免 array_search O(n))
-			$lastActivity = []; // id => microtime 最后活跃时间
+			$clientAddr = []; // id => 对端 IP(每 IP 连接计数)
+			$lastActivity = []; // id => microtime 最后入站字节时间(空闲超时)
 			$closed = false;
 
 		while(!$this->isShutdown()){
+			//空闲超时清扫:握手/登录阶段迟迟不发字节、或 PLAY 后失联的连接在此断开
+			$now = microtime(true);
+			foreach($lastActivity as $id => $last){
+				if($now - $last > self::IDLE_TIMEOUT and isset($clients[$id])){
+					@socket_close($clients[$id]);
+					unset($clients[$id], $sendBuf[$id], $clientAddr[$id], $lastActivity[$id]);
+					$this->pushThreadToMainPacket("D $id");
+				}
+			}
 			$read = [$listen];
 			$write = [];
 			foreach($clients as $id => $sock){
@@ -255,17 +321,24 @@ class JavaNetServer extends Thread{
 			foreach($read as $sock){
 				if($sock === $listen){
 					while(($conn = @socket_accept($listen)) !== false){
-						socket_set_nonblock($conn);
-						//注:PHP socket 扩展未定义 IPPROTO_TCP/TCP_NODELAY 常量,此处跳过 nodelay
-						$id = $nextId++;
-						$clients[$id] = $conn;
-						$sendBuf[$id] = "";
 						$addr = "unknown";
 						$cport = 0;
 						if(@socket_getpeername($conn, $addr2, $cport2)){
 							$addr = $addr2;
 							$cport = $cport2;
 						}
+						if(!$this->acceptAllowed($clientAddr, $addr)){
+							//超总数/每 IP 上限:直接关掉,不建会话、不通知主线程
+							@socket_close($conn);
+							continue;
+						}
+						socket_set_nonblock($conn);
+						//注:PHP socket 扩展未定义 IPPROTO_TCP/TCP_NODELAY 常量,此处跳过 nodelay
+						$id = $nextId++;
+						$clients[$id] = $conn;
+						$sendBuf[$id] = "";
+						$clientAddr[$id] = $addr;
+						$lastActivity[$id] = microtime(true);
 						$this->pushThreadToMainPacket("O $id $addr $cport");
 					}
 				}else{
@@ -279,15 +352,16 @@ class JavaNetServer extends Thread{
 						socket_clear_error($sock);
 						if($err !== SOCKET_EWOULDBLOCK and $err !== SOCKET_EAGAIN){
 							@socket_close($sock);
-							unset($clients[$id], $sendBuf[$id]);
+							unset($clients[$id], $sendBuf[$id], $clientAddr[$id], $lastActivity[$id]);
 							$this->pushThreadToMainPacket("D $id");
 						}
 					}elseif($data === ""){
 						//对端正常关闭
 						@socket_close($sock);
-						unset($clients[$id], $sendBuf[$id]);
+						unset($clients[$id], $sendBuf[$id], $clientAddr[$id], $lastActivity[$id]);
 						$this->pushThreadToMainPacket("D $id");
 					}else{
+						$lastActivity[$id] = microtime(true);
 						$this->pushThreadToMainPacket("R $id " . base64_encode($data));
 					}
 				}
@@ -319,9 +393,15 @@ class JavaNetServer extends Thread{
 					if($n !== false and $n > 0){
 						$sendBuf[$cid] = (string)substr($sendBuf[$cid], $n);
 					}
+					if(strlen($sendBuf[$cid]) > self::MAX_SEND_BUFFER){
+						//慢读客户端:写不出去的剩余缓冲超限直接断开,防无界增长吃光内存
+						@socket_close($clients[$cid]);
+						unset($clients[$cid], $sendBuf[$cid], $clientAddr[$cid], $lastActivity[$cid]);
+						$this->pushThreadToMainPacket("D $cid");
+					}
 				}elseif($op === "C" and isset($clients[$cid])){
 					@socket_close($clients[$cid]);
-					unset($clients[$cid], $sendBuf[$cid]);
+					unset($clients[$cid], $sendBuf[$cid], $clientAddr[$cid], $lastActivity[$cid]);
 				}
 			}
 		}

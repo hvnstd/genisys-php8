@@ -38,16 +38,22 @@ class RCON{
 
 	/** @var Server */
 	private $server;
-	private $socket;
 	private $password;
 	/** @var RCONInstance[] */
 	private $workers = [];
 	private $clientsPerThread;
+	private $threads = 0;
+	private $interface = "0.0.0.0";
+	private $port = 19132;
+	/** @var int[] 各 worker 上次重启时间戳,防 bind 失败时 check() 每 tick 反复重启刷日志 */
+	private $workerRestartAt = [];
 
 	public function __construct(Server $server, $password, $port = 19132, $interface = "0.0.0.0", $threads = 1, $clientsPerThread = 50){
 		$this->server = $server;
 		$this->workers = [];
 		$this->password = (string) $password;
+		$this->interface = (string) $interface;
+		$this->port = (int) $port;
 		$this->server->getLogger()->info("Starting remote control listener");
 		if($this->password === ""){
 			$this->server->getLogger()->critical("RCON can't be started: Empty password");
@@ -56,29 +62,42 @@ class RCON{
 		}
 		$this->threads = (int) max(1, $threads);
 		$this->clientsPerThread = (int) max(1, $clientsPerThread);
-		$this->socket = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
-		if($this->socket === false or !socket_bind($this->socket, $interface, (int) $port) or !socket_listen($this->socket)){
+		//Socket 对象不能存进 ThreadSafe 属性(pmmpthread 抛 NonThreadSafeValueError),
+		//监听 socket 改为由各 RCONInstance 在自己线程内按 interface/port 创建;
+		//这里先在主线程试绑一次,尽早暴露端口占用等问题,试绑后立即关闭。
+		$probe = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+		if($probe === false or !socket_bind($probe, $this->interface, $this->port) or !socket_listen($probe)){
 			$this->server->getLogger()->critical("RCON can't be started: " . socket_strerror(socket_last_error()));
+			if($probe !== false){
+				@socket_close($probe);
+			}
 			$this->threads = 0;
 			return;
 		}
-		socket_set_block($this->socket);
+		socket_getsockname($probe, $addr, $boundPort);
+		@socket_close($probe);
+		if($this->port === 0){
+			//端口 0 时用试绑拿到的实际端口,保证各 worker 绑同一个端口
+			$this->port = (int) $boundPort;
+		}
 
 		for($n = 0; $n < $this->threads; ++$n){
-			$this->workers[$n] = new RCONInstance($this->server->getLogger(), $this->socket, $this->password, $this->clientsPerThread);
+			$this->workers[$n] = new RCONInstance($this->server->getLogger(), $this->interface, $this->port, $this->password, $this->clientsPerThread);
 		}
-		socket_getsockname($this->socket, $addr, $port);
-		$this->server->getLogger()->info("RCON running on $addr:$port");
+		$this->server->getLogger()->info("RCON running on $addr:$boundPort");
 	}
 
 	public function stop(){
 		for($n = 0; $n < $this->threads; ++$n){
+			if(!isset($this->workers[$n])){
+				continue;
+			}
 			$this->workers[$n]->close();
 			Server::microSleep(50000);
 			$this->workers[$n]->close();
 			$this->workers[$n]->quit();
 		}
-		@socket_close($this->socket);
+		$this->workers = [];
 		$this->threads = 0;
 	}
 
@@ -101,7 +120,11 @@ class RCON{
 				$this->workers[$n]->serverStatus = $serverStatus;
 			}
 			if($this->workers[$n]->isTerminated() === true){
-				$this->workers[$n] = new RCONInstance($this->socket, $this->password, $this->clientsPerThread);
+				if(time() - ($this->workerRestartAt[$n] ?? 0) >= 5){
+					$this->workerRestartAt[$n] = time();
+					//旧代码少传 logger,后续参数整体错位(socket 当 logger、password 当 socket...)
+					$this->workers[$n] = new RCONInstance($this->server->getLogger(), $this->interface, $this->port, $this->password, $this->clientsPerThread);
+				}
 			}elseif($this->workers[$n]->isWaiting()){
 				if($this->workers[$n]->response !== ""){
 					$this->server->getLogger()->info($this->workers[$n]->response);

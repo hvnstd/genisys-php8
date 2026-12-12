@@ -1,0 +1,57 @@
+name: CI
+
+# Lint the live source tree and run the offline Java-protocol regression
+# tests. The full server smoke test (tests/ci.sh) needs the bundled
+# bin/php runtime (PHP ZTS + pmmpthread), which is not in the repo, so it
+# is not run here; the offline tests below need only stock PHP + zlib
+# and exit non-zero on failure.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zlib
+          coverage: none
+
+      - name: PHP version
+        run: php -v
+
+      # src/ only: src.bak/, src.bak-shim/ and pm5/ are reference
+      # snapshots, not live code.
+      - name: Lint src/
+        run: |
+          count=0
+          fail=0
+          while IFS= read -r -d '' file; do
+            count=$((count + 1))
+            if ! output="$(php -l "$file" 2>&1)"; then
+              echo "$output"
+              fail=$((fail + 1))
+            fi
+          done < <(find src -name '*.php' -print0 | sort -z)
+          echo "Linted $count files, $fail failures."
+          test "$count" -gt 0
+          test "$fail" -eq 0
+
+      - name: Offline test - Java codec
+        run: php tools-port/test-java-codec.php
+
+      - name: Offline test - Java framing audit
+        run: php tools-port/test-java-framing-audit.php
+
+      - name: Offline test - Java chunk single-value palette
+        run: php tools-port/test-java-chunk-single-value.php

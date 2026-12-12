@@ -195,7 +195,9 @@ class SynapseClient extends Thread{
 	}
 
 	public function isGarbage() : bool{
-		parent::isGarbage();
+		//旧实现调不存在的 parent::isGarbage() 且无 return,调用必炸;
+		//SynapseClient 不是 Collectable 任务,没有垃圾回收语义,恒 false
+		return false;
 	}
 
 	public function getThreadName(){

@@ -109,6 +109,12 @@ class Network {
 	/** @deprecated */
 	const CHANNEL_END = 31;
 
+	//客户端上行 Batch 解压上限:PE 0.14 上行包(移动/交互/登录皮肤等)远小于此,
+	//8MiB 已留足余量;旧值 64MB 让单个小压缩包能在主线程展开出 64MB 并逐个处理子包
+	const MAX_BATCH_DECOMPRESSED_LENGTH = 8388608; //8MiB
+	//单个 Batch 内子包数量上限:正常客户端一个 Batch 至多几十个包,512 已很宽松
+	const MAX_BATCH_SUBPACKETS = 512;
+
 	/** @var \SplFixedArray */
 	private $packetPool;
 
@@ -232,14 +238,27 @@ class Network {
 	}
 
 	public function processBatch(BatchPacket $packet, Player $p) {
-		$str = zlib_decode($packet->payload, 1024 * 1024 * 64); //Max 64MB
+		$str = @zlib_decode($packet->payload, self::MAX_BATCH_DECOMPRESSED_LENGTH);
+		if ($str === false) {
+			return; //损坏或解压超限的 Batch 直接丢弃,不进入子包处理
+		}
 		$len = strlen($str);
 		$offset = 0;
+		$subPackets = 0;
 		try {
 			while ($offset < $len) {
+				if (++$subPackets > self::MAX_BATCH_SUBPACKETS) {
+					throw new \InvalidStateException("Too many subpackets in BatchPacket");
+				}
+				if ($len - $offset < 4) {
+					throw new \InvalidStateException("Truncated BatchPacket subpacket length");
+				}
 				$pkLen = Binary::readInt(substr($str, $offset, 4));
 				$offset += 4;
 
+				if ($pkLen < 2 or $pkLen > $len - $offset) {
+					throw new \InvalidStateException("Invalid BatchPacket subpacket length $pkLen");
+				}
 				$buf = substr($str, $offset, $pkLen);
 				$offset += $pkLen;
 

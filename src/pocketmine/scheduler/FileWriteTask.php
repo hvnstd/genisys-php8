@@ -35,9 +35,64 @@ class FileWriteTask extends AsyncTask{
 
 	public function onRun(){
 		try{
-			file_put_contents($this->path, $this->contents, (int) $this->flags);
+			if(!self::writeAtomically($this->path, $this->contents, (int) $this->flags)){
+				error_log("FileWriteTask: failed to write " . $this->path);
+			}
 		}catch (\Throwable $e){
-
+			error_log("FileWriteTask: failed to write " . $this->path . ": " . $e->getMessage());
 		}
+	}
+
+	/**
+	 * Writes $contents to $path atomically: the data goes to a unique
+	 * temporary file in the same directory first and is then renamed over
+	 * the target, so a crash or a concurrent writer can never leave a
+	 * truncated/interleaved file behind (readers see the old or the new
+	 * contents, never a mixture). Concurrent atomic writes to the same
+	 * path are serialized by the rename; the last rename wins.
+	 *
+	 * FILE_APPEND cannot be done atomically this way and falls back to a
+	 * plain append.
+	 *
+	 * @param string $path
+	 * @param string $contents
+	 * @param int $flags file_put_contents() flags
+	 * @return bool
+	 */
+	public static function writeAtomically($path, $contents, $flags = 0){
+		$flags = (int) $flags;
+		if(($flags & FILE_APPEND) !== 0){
+			return file_put_contents($path, $contents, $flags) !== false;
+		}
+
+		$dir = dirname($path);
+		$tmp = $dir . DIRECTORY_SEPARATOR . "." . basename($path) . "." . getmypid() . "." . str_replace(".", "", uniqid("", true)) . ".tmp";
+		$handle = @fopen($tmp, "wb");
+		if($handle === false){
+			return false;
+		}
+		$written = 0;
+		$length = strlen($contents);
+		while($written < $length){
+			$result = fwrite($handle, substr($contents, $written));
+			if($result === false or $result === 0){
+				fclose($handle);
+				@unlink($tmp);
+				return false;
+			}
+			$written += $result;
+		}
+		fflush($handle);
+		fclose($handle);
+
+		if(@rename($tmp, $path)){
+			return true;
+		}
+		//Windows rename() refuses to overwrite an existing file.
+		if(file_exists($path) and @unlink($path) and @rename($tmp, $path)){
+			return true;
+		}
+		@unlink($tmp);
+		return false;
 	}
 }

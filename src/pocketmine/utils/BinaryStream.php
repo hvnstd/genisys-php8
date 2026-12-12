@@ -50,14 +50,33 @@ class BinaryStream extends \stdClass{
 		return $this->buffer;
 	}
 
+	/**
+	 * Reads $len bytes from the buffer, or the rest of the buffer if $len is true.
+	 *
+	 * @param int|bool $len
+	 *
+	 * @throws \RuntimeException if $len is negative or exceeds the remaining bytes.
+	 *         Network callers (RakLibInterface::handleEncapsulated,
+	 *         Network::processBatch) catch \Throwable around packet decoding,
+	 *         so a malformed/truncated packet is dropped instead of being
+	 *         processed with silently truncated field values.
+	 */
 	public function get($len){
-		if($len < 0){
-			$this->offset = strlen($this->buffer) - 1;
-			return "";
-		}elseif($len === true){
-			return substr($this->buffer, $this->offset);
+		$buffer = (string) $this->buffer;
+		if($len === true){
+			return $this->offset >= strlen($buffer) ? "" : substr($buffer, $this->offset);
 		}
-		return $len === 1 ? $this->buffer[$this->offset++] : substr($this->buffer, ($this->offset += $len) - $len, $len);
+		$len = (int) $len;
+		$remaining = strlen($buffer) - $this->offset;
+		if($len < 0 or $this->offset < 0 or $len > $remaining){
+			throw new \RuntimeException("Not enough bytes left in BinaryStream (need " . $len . ", have " . max(0, $remaining) . " at offset " . $this->offset . ")");
+		}
+		if($len === 0){
+			return "";
+		}
+		$result = substr($buffer, $this->offset, $len);
+		$this->offset += $len;
+		return $result;
 	}
 
 	public function put($str){
@@ -153,7 +172,11 @@ class BinaryStream extends \stdClass{
 	}
 
 	public function getByte(){
-		return ord($this->buffer[$this->offset++]);
+		$buffer = (string) $this->buffer;
+		if($this->offset < 0 or $this->offset >= strlen($buffer)){
+			throw new \RuntimeException("Not enough bytes left in BinaryStream (need 1, have 0 at offset " . $this->offset . ")");
+		}
+		return ord($buffer[$this->offset++]);
 	}
 
 	public function putByte($v){
@@ -224,8 +247,20 @@ class BinaryStream extends \stdClass{
 
 	}
 
-	public function getString(){
-		return $this->get($this->getShort());
+	/**
+	 * Reads a short-prefixed string. The length prefix is an unsigned short,
+	 * so $maxLength defaults to its maximum value; callers expecting short
+	 * fields (names, messages) may pass a tighter limit.
+	 *
+	 * @throws \RuntimeException if the declared length exceeds $maxLength
+	 *         or the remaining bytes (see get()).
+	 */
+	public function getString($maxLength = 65535){
+		$len = $this->getShort();
+		if($len > $maxLength){
+			throw new \RuntimeException("String length " . $len . " exceeds limit " . $maxLength . " in BinaryStream");
+		}
+		return $this->get($len);
 	}
 
 	public function putString($v){

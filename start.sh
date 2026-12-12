@@ -36,13 +36,19 @@ while getopts "p:f:l" OPTION 2> /dev/null; do
 done
 
 if [ "$PHP_BINARY" == "" ]; then
-	if [ -f ./bin/php7/bin/php ]; then
-		export PHPRC=""
-		PHP_BINARY="./bin/php7/bin/php"
+	# Bundled runtime first, same layout as start-mac.command:
+	# ./bin/php/php with its php.ini in ./bin/php (PHPRC points there,
+	# equivalent to start-mac.command's `-c bin/php`).
+	if [ -x ./bin/php/php ]; then
+		export PHPRC="$DIR/bin/php"
+		PHP_BINARY="./bin/php/php"
 	elif type php 2>/dev/null; then
+		# Fall back to system PHP (shim path: no pmmpthread needed).
 		PHP_BINARY=$(type -p php)
 	else
-		echo "[ERROR] Couldn't find a working PHP binary, please use the installer."
+		echo "[ERROR] Couldn't find a working PHP binary."
+		echo "        Expected the bundled runtime at ./bin/php/php (see README),"
+		echo "        or install PHP 8 and re-run, or pass -p <php-binary>."
 		exit 1
 	fi
 fi
@@ -67,9 +73,9 @@ LOOPS=0
 set +e
 while [ "$LOOPS" -eq 0 ] || [ "$DO_LOOP" == "yes" ]; do
 	if [ "$DO_LOOP" == "yes" ]; then
-		"$PHP_BINARY" "$POCKETMINE_FILE" $@
+		"$PHP_BINARY" "$POCKETMINE_FILE" "$@"
 	else
-		exec "$PHP_BINARY" "$POCKETMINE_FILE" $@
+		exec "$PHP_BINARY" "$POCKETMINE_FILE" "$@"
 	fi
 	((LOOPS++))
 done

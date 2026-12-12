@@ -69,8 +69,9 @@ class JavaEntityMap{
 		84 => "minecart",
 		86 => "potion",
 		90 => "boat",
-		96 => "minecart_hopper",
-		97 => "minecart_tnt",
+		93 => "lightning_bolt",
+		96 => "hopper_minecart",
+		97 => "tnt_minecart",
 		98 => "chest_minecart",
 	];
 

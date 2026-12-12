@@ -14,14 +14,15 @@ if(!socket_connect($sock, "127.0.0.1", 25565)){
 	fwrite(STDERR, "connect failed\n");
 	exit(1);
 }
-//handshake(0x00): 763, addr, port, next=1
-$body = varInt(763) . varInt(strlen("127.0.0.1")) . "127.0.0.1" . pack("n", 25565) . varInt(1);
+//handshake(0x00): protocol 760 (1.19.2), addr, port, next=1
+$body = varInt(760) . varInt(strlen("127.0.0.1")) . "127.0.0.1" . pack("n", 25565) . varInt(1);
 socket_write($sock, varInt(strlen($body)) . varInt(0) . $body);
 //status request(0x00)
 socket_write($sock, varInt(1) . varInt(0));
 
 socket_set_option($sock, SOL_SOCKET, SO_RCVTIMEO, ["sec" => 3, "usec" => 0]);
 $buf = "";
+$ok = false;
 while(true){
 	$d = @socket_read($sock, 65536);
 	if($d === false || $d === "") break;
@@ -34,7 +35,7 @@ while(true){
 	}
 	if(strlen($buf) < $off + $len) continue;
 	$id = ord($buf[$off]);
-	if($id !== 0x00){ echo "unexpected id 0x" . dechex($id) . "\n"; break; }
+	if($id !== 0x00){ fwrite(STDERR, "unexpected id 0x" . dechex($id) . "\n"); break; }
 	$slen = 0; $sshift = 0; $p = $off + 1;
 	while(true){
 		$b = ord($buf[$p]); $slen |= ($b & 0x7f) << $sshift; $p++; $sshift += 7;
@@ -42,6 +43,12 @@ while(true){
 	}
 	$json = substr($buf, $p, $slen);
 	echo "STATUS JSON:\n" . $json . "\n";
+	$ok = json_decode($json) !== null;
 	break;
 }
 socket_close($sock);
+if(!$ok){
+	fwrite(STDERR, "no valid status response\n");
+	exit(1);
+}
+exit(0);

@@ -104,6 +104,11 @@ function readChunkSections(string $packet, int $expectedSections) : array{
 		if($blockBits === 0){
 			$blockPalette = [$data->readVarInt()];
 			$blockLongCount = $data->readVarInt();
+		}elseif($blockBits === 15){
+			//direct palette: no palette array, storage holds global state ids
+			$blockPalette = [];
+			$blockLongCount = $data->readVarInt();
+			$data->get($blockLongCount * 8);
 		}else{
 			$paletteCount = $data->readVarInt();
 			$blockPalette = [];
@@ -152,7 +157,7 @@ function testEmptySection() : void{
 	$biomeBits = $data->readUByte();
 	$biome = $data->readVarInt();
 	$biomeLongCount = $data->readVarInt();
-	TestHarness::check("empty section has zero-long block and biome storage", $blockBits === 0 && $blockState === 0 && $blockLongCount === 0 && $biomeBits === 0 && $biome === 0 && $biomeLongCount === 0);
+	TestHarness::check("empty section has zero-long block and biome storage", $blockBits === 0 && $blockState === 0 && $blockLongCount === 0 && $biomeBits === 0 && $biome === 1 && $biomeLongCount === 0); //biome palette 1 = plains in codec registry order (0 is ocean)
 	TestHarness::check("empty section is 8 bytes and eight sections have exact boundary", $dataLength === 64 && $data->getOffset() === 8);
 }
 

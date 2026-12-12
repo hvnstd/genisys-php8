@@ -1,15 +1,137 @@
 #!/bin/bash
-echo Running lint...
-shopt -s globstar
-for file in **/*.php; do
-    OUTPUT=`php -l "$file"`
-    [ $? -ne 0 ] && echo -n "$OUTPUT" && exit 1
-done
-echo Lint done successfully.
-echo -e "version\nms\nstop\n" | php src/pocketmine/PocketMine.php --no-wizard | grep -v "\[Genisys\] Adding "
-if ls plugins/Genisys/Genisys*.phar >/dev/null 2>&1; then
-    echo Server packaged successfully.
-else
-    echo No phar created!
+#
+# CI entry point: lint the live source tree (src/ only) and smoke-test a
+# server boot in an isolated data/plugins directory.
+#
+# Environment:
+#   PHP_BIN            PHP binary to use (default: php from PATH).
+#                      Point this at bin/php/php for the bundled runtime.
+#   CI_SMOKE_TIMEOUT   Seconds to wait for the smoke server (default: 120).
+#   CI_SKIP_SMOKE      Set to 1 to run lint only (no server boot).
+#
+# Notes:
+#   - src.bak/, src.bak-shim/ and pm5/ are reference snapshots, not live
+#     code, and are intentionally NOT linted here.
+#   - The smoke server runs with --data/--plugins pointing at a fresh
+#     temporary directory (both options are supported by
+#     src/pocketmine/PocketMine.php), so it never touches the repo's
+#     worlds/, plugins/ or server.properties, and a phar left over from a
+#     previous run can never produce a false pass.
+
+set -u
+
+cd "$(dirname "$0")/.." || exit 1
+
+PHP_BIN="${PHP_BIN:-php}"
+SMOKE_TIMEOUT="${CI_SMOKE_TIMEOUT:-120}"
+
+if ! command -v "$PHP_BIN" >/dev/null 2>&1; then
+    echo "[ci] ERROR: PHP binary not found: $PHP_BIN" >&2
+    echo "[ci] Set PHP_BIN to a PHP 8 binary, e.g. PHP_BIN=bin/php/php bash tests/ci.sh" >&2
     exit 1
 fi
+
+echo "[ci] Using PHP: $PHP_BIN"
+"$PHP_BIN" -v | head -n 1
+
+# ---------------------------------------------------------------- lint ----
+echo "[ci] Linting src/ ..."
+lint_count=0
+lint_fail=0
+while IFS= read -r -d '' file; do
+    lint_count=$((lint_count + 1))
+    if ! output="$("$PHP_BIN" -l "$file" 2>&1)"; then
+        echo "$output"
+        lint_fail=$((lint_fail + 1))
+    fi
+done < <(find src -name '*.php' -print0 | sort -z)
+
+if [ "$lint_count" -eq 0 ]; then
+    echo "[ci] ERROR: no PHP files found under src/ (wrong working directory?)" >&2
+    exit 1
+fi
+if [ "$lint_fail" -ne 0 ]; then
+    echo "[ci] Lint FAILED: $lint_fail of $lint_count files have syntax errors." >&2
+    exit 1
+fi
+echo "[ci] Lint OK: $lint_count files."
+
+if [ "${CI_SKIP_SMOKE:-0}" = "1" ]; then
+    echo "[ci] CI_SKIP_SMOKE=1, skipping server smoke test."
+    exit 0
+fi
+
+# --------------------------------------------------------------- smoke ----
+echo "[ci] Smoke-testing server boot (timeout ${SMOKE_TIMEOUT}s) ..."
+
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/genisys-ci.XXXXXX")" || exit 1
+cleanup() {
+    rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+
+mkdir -p "$TMP_DIR/data" "$TMP_DIR/plugins"
+printf 'version\nms\nstop\n' > "$TMP_DIR/input.txt"
+
+# Run in the background with a portable watchdog (no GNU timeout(1)
+# dependency, so this also works on macOS). PocketMine.php resolves its
+# code path from the current working directory, so stay in the repo root
+# and isolate all writable state via --data/--plugins.
+"$PHP_BIN" src/pocketmine/PocketMine.php --no-wizard \
+    --data="$TMP_DIR/data" --plugins="$TMP_DIR/plugins" \
+    < "$TMP_DIR/input.txt" > "$TMP_DIR/server.log" 2>&1 &
+server_pid=$!
+
+timed_out=0
+elapsed=0
+while kill -0 "$server_pid" 2>/dev/null; do
+    if [ "$elapsed" -ge "$SMOKE_TIMEOUT" ]; then
+        timed_out=1
+        echo "[ci] Server did not exit within ${SMOKE_TIMEOUT}s, terminating..." >&2
+        kill -TERM "$server_pid" 2>/dev/null
+        # Short grace period, then force-kill.
+        grace=0
+        while kill -0 "$server_pid" 2>/dev/null && [ "$grace" -lt 5 ]; do
+            sleep 1
+            grace=$((grace + 1))
+        done
+        kill -KILL "$server_pid" 2>/dev/null
+        break
+    fi
+    sleep 1
+    elapsed=$((elapsed + 1))
+done
+
+wait "$server_pid"
+server_status=$?
+
+# Show the server output, minus the noisy per-command registration lines.
+grep -v "\[Genisys\] Adding " "$TMP_DIR/server.log" || true
+
+if [ "$timed_out" -ne 0 ]; then
+    echo "[ci] Smoke FAILED: server timed out after ${SMOKE_TIMEOUT}s." >&2
+    exit 1
+fi
+if [ "$server_status" -ne 0 ]; then
+    echo "[ci] Smoke FAILED: server exited with status $server_status." >&2
+    exit 1
+fi
+
+# The `ms` command packages the server phar into
+# <plugins>/Genisys/<name>_<version>.phar. The plugins dir is a fresh
+# temp dir, so any phar found here was produced by this run.
+phar_found=0
+for phar in "$TMP_DIR"/plugins/Genisys/*.phar; do
+    if [ -f "$phar" ]; then
+        phar_found=1
+        echo "[ci] Phar produced: $(basename "$phar")"
+    fi
+done
+if [ "$phar_found" -ne 1 ]; then
+    echo "[ci] Smoke FAILED: server exited 0 but produced no phar in isolated plugins dir." >&2
+    echo "[ci] (Boot may have succeeded while packaging failed; see log above.)" >&2
+    exit 1
+fi
+
+echo "[ci] Smoke OK: server booted, packaged and stopped cleanly."
+exit 0

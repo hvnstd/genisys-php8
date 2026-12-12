@@ -49,10 +49,12 @@ class EnchantTable extends Spawnable implements InventoryHolder, Nameable{
 	public function setName($str){
 		if($str === ""){
 			unset($this->namedtag->CustomName);
+			$this->markChunkChanged();
 			return;
 		}
 
 		$this->namedtag->CustomName = new StringTag("CustomName", $str);
+		$this->markChunkChanged();
 	}
 
 	/**

@@ -155,7 +155,7 @@ class HandlerList{
 			$listeners = [];
 			foreach($this->getRegisteredListeners(null) as $hash => $listener){
 				if($listener->getPlugin() === $plugin){
-					$listeners[$hash] = $plugin;
+					$listeners[$hash] = $listener;
 				}
 			}
 

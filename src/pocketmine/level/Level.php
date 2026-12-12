@@ -136,6 +136,13 @@ class Level implements ChunkManager, Metadatable{
 	const BLOCK_UPDATE_WEAK = 4;
 	const BLOCK_UPDATE_TOUCH = 5;
 
+	//计划方块更新的每 tick 预算(先到为准):条数上限防止积压时单 tick
+	//无限 drain,时间上限防止少量昂贵更新(爆炸/大面积液体)拖爆 tick。
+	//到期未执行的条目留在队列里,下 tick 按到期顺序继续,不会丢失。
+	//调大可加快红石/液体积压的追赶速度,代价是 tick 尖峰;调小则相反。
+	const SCHEDULED_UPDATE_MAX_PER_TICK = 100;
+	const SCHEDULED_UPDATE_TIME_BUDGET_MS = 2.0;
+
 	const TIME_DAY = 0;
 	const TIME_SUNSET = 12000;
 	const TIME_NIGHT = 14000;
@@ -218,6 +225,11 @@ class Level implements ChunkManager, Metadatable{
 	private $chunkPopulationQueue = [];
 	private $chunkPopulationLock = [];
 	private $chunkGenerationQueue = [];
+	//异步生成/填充排队时记录的区块快照(index => [对象id, hasChanged]),
+	//回调时据此判断区块是否在异步期间被替换/卸载/修改,避免旧结果覆盖新状态
+	private $chunkAsyncSnapshot = [];
+	//异步生成/填充期间经 Level 方块修改入口改过的区块(index => true)
+	private $chunkAsyncModified = [];
 	private $chunkGenerationQueueSize = 8;
 	private $chunkPopulationQueueSize = 2;
 
@@ -780,11 +792,28 @@ class Level implements ChunkManager, Metadatable{
 		$this->unloadChunks();
 
 		//Do block updates
+		//按到期 tick 顺序 drain,受条数/时间双预算限制;超预算的到期条目
+		//留在队列里下 tick 继续(延迟被拉长而非压缩,红石/液体相对时序不乱)。
+		//重调度是按执行 tick + delay 计算的,所以积压只会让节奏变慢,不会同 tick 连锁加速。
 		$this->timings->doTickPending->startTiming();
-		if($this->updateQueue->count() > 0 and $this->updateQueue->current()["priority"] <= $currentTick){
-			$block = $this->getBlock($this->updateQueue->extract()["data"]);
-			unset($this->updateQueueIndex[Level::blockHash($block->x, $block->y, $block->z)]);
-			$block->onUpdate(self::BLOCK_UPDATE_SCHEDULED);
+		$scheduledDeadline = microtime(true) + self::SCHEDULED_UPDATE_TIME_BUDGET_MS / 1000;
+		$scheduledExecuted = 0;
+		while($scheduledExecuted < self::SCHEDULED_UPDATE_MAX_PER_TICK and $this->updateQueue->count() > 0 and $this->updateQueue->current()["priority"] <= $currentTick){
+			$entry = $this->updateQueue->extract();
+			++$scheduledExecuted;
+			$pos = $entry["data"];
+			$index = Level::blockHash($pos->x, $pos->y, $pos->z);
+			if(!isset($this->updateQueueIndex[$index]) or $this->updateQueueIndex[$index] !== $entry["priority"]){
+				//已被更早的一次 scheduleUpdate 取代的过期条目(SplPriorityQueue 无法删除任意条目,
+				//靠索引比对在取出时丢弃),不执行,避免同一位置重复更新
+				continue;
+			}
+			//先摘索引再执行:onUpdate 里对同一位置重新 scheduleUpdate 才能正常入队
+			unset($this->updateQueueIndex[$index]);
+			$this->getBlock($pos)->onUpdate(self::BLOCK_UPDATE_SCHEDULED);
+			if(microtime(true) >= $scheduledDeadline){
+				break;
+			}
 		}
 		$this->timings->doTickPending->stopTiming();
 
@@ -961,15 +990,19 @@ class Level implements ChunkManager, Metadatable{
 
 	public function clearCache($full = false){
 		if($full){
+			//内存压力/GC 命令要求立即释放,保持整表清空
 			$this->chunkCache = [];
 			$this->blockCache = [];
 		}else{
+			//增量淘汰:PHP 数组保持插入顺序,超限时只丢最旧的一半(FIFO,非 LRU,
+			//命中不刷新顺序),避免整表清空后全部缓存冷启动造成的内存/重算锯齿。
+			//被淘汰的条目只是下次访问时重新生成,不影响正确性。
 			if(count($this->chunkCache) > 768){
-				$this->chunkCache = [];
+				$this->chunkCache = array_slice($this->chunkCache, -384, null, true);
 			}
 
 			if(count($this->blockCache) > 2048){
-				$this->blockCache = [];
+				$this->blockCache = array_slice($this->blockCache, -1024, null, true);
 			}
 
 		}
@@ -1155,11 +1188,19 @@ class Level implements ChunkManager, Metadatable{
 	 * @param int     $delay
 	 */
 	public function scheduleUpdate(Vector3 $pos, $delay){
-		if(isset($this->updateQueueIndex[$index = Level::blockHash($pos->x, $pos->y, $pos->z)]) and $this->updateQueueIndex[$index] <= $delay){
+		//索引存绝对到期 tick(旧实现存相对 delay,跨 tick 比较会误判并插入重复条目)
+		//delay 小于 1 时按 1 处理:计划更新不在调度它的同一个 tick 内执行,
+		//避免 drain 期间 delay=0 自重调度造成同 tick 连锁
+		$targetTick = $this->server->getTick() + max(1, (int) $delay);
+		$index = Level::blockHash($pos->x, $pos->y, $pos->z);
+		if(isset($this->updateQueueIndex[$index]) and $this->updateQueueIndex[$index] <= $targetTick){
+			//已有更早或同时到期的更新,不重复入队
 			return;
 		}
-		$this->updateQueueIndex[$index] = $delay;
-		$this->updateQueue->insert(new Vector3((int) $pos->x, (int) $pos->y, (int) $pos->z), (int) $delay + $this->server->getTick());
+		//已有条目到期更晚:插入更早的条目,旧条目变为过期条目,
+		//doTick 取出时靠索引比对丢弃(SplPriorityQueue 无法删除任意条目)
+		$this->updateQueueIndex[$index] = $targetTick;
+		$this->updateQueue->insert(new Vector3((int) $pos->x, (int) $pos->y, (int) $pos->z), $targetTick);
 	}
 
 	/**
@@ -1508,6 +1549,7 @@ class Level implements ChunkManager, Metadatable{
 		}
 
 		if($this->getChunk(((int) $pos->x >> 4), ((int) $pos->z >> 4), true)->setBlock($pos->x & 0x0f, $pos->y & 0x7f, $pos->z & 0x0f, $block->getId(), $block->getDamage())){
+			$this->markChunkAsyncModified((int) $pos->x >> 4, (int) $pos->z >> 4);
 			if(!($pos instanceof Position)){
 				$pos = $this->temporalPosition->setComponents($pos->x, $pos->y, $pos->z);
 			}
@@ -2142,6 +2184,7 @@ class Level implements ChunkManager, Metadatable{
 	 */
 	public function setBlockIdAt(int $x, int $y, int $z, int $id){
 		unset($this->blockCache[Level::blockHash($x, $y, $z)]);
+		$this->markChunkAsyncModified((int) $x >> 4, (int) $z >> 4);
 		$this->getChunk(((int) $x >> 4), ((int) $z >> 4), true)->setBlockId($x & 0x0f, $y & 0x7f, $z & 0x0f, $id & 0xff);
 
 		if(!isset($this->changedBlocks[$index = Level::chunkHash(((int) $x >> 4), ((int) $z >> 4))])){
@@ -2176,6 +2219,7 @@ class Level implements ChunkManager, Metadatable{
 	 * @param int $data
 	 */
 	public function setBlockExtraDataAt($x, $y, $z, $id, $data){
+		$this->markChunkAsyncModified((int) $x >> 4, (int) $z >> 4);
 		$this->getChunk(((int) $x >> 4), ((int) $z >> 4), true)->setBlockExtraData($x & 0x0f, $y & 0x7f, $z & 0x0f, ($data << 8) | $id);
 
 		$this->sendBlockExtraData($x, $y, $z, $id, $data);
@@ -2204,6 +2248,7 @@ class Level implements ChunkManager, Metadatable{
 	 */
 	public function setBlockDataAt(int $x, int $y, int $z, int $data){
 		unset($this->blockCache[Level::blockHash($x, $y, $z)]);
+		$this->markChunkAsyncModified((int) $x >> 4, (int) $z >> 4);
 		$this->getChunk(((int) $x >> 4), ((int) $z >> 4), true)->setBlockData($x & 0x0f, $y & 0x7f, $z & 0x0f, $data & 0x0f);
 
 		if(!isset($this->changedBlocks[$index = Level::chunkHash(((int) $x >> 4), ((int) $z >> 4))])){
@@ -2363,18 +2408,91 @@ class Level implements ChunkManager, Metadatable{
 		return $this->getChunk($x, $z, $create);
 	}
 
+	/**
+	 * 记录异步生成/填充/光照排队时的区块状态,供 generateChunkCallback
+	 * 判断结果是否已过期。已有快照时不覆盖(同一区块多个异步任务时以先排队的为准)。
+	 * $chunk 为 null 表示排队时该区块未加载(填充任务的邻居区块)。
+	 */
+	private function recordChunkAsyncSnapshot($x, $z, $chunk){
+		$index = Level::chunkHash($x, $z);
+		if(!isset($this->chunkAsyncSnapshot[$index])){
+			$this->chunkAsyncSnapshot[$index] = $chunk === null ? [null, false] : [spl_object_id($chunk), $chunk->hasChanged()];
+			unset($this->chunkAsyncModified[$index]);
+		}
+	}
+
+	/**
+	 * 方块修改入口调用:若该区块正有异步生成/填充/光照任务在飞,打上已修改标记,
+	 * 回调时丢弃过期结果而不是覆盖玩家/插件的修改。
+	 */
+	private function markChunkAsyncModified($chunkX, $chunkZ){
+		$index = Level::chunkHash($chunkX, $chunkZ);
+		if(isset($this->chunkAsyncSnapshot[$index])){
+			$this->chunkAsyncModified[$index] = true;
+		}
+	}
+
 	public function generateChunkCallback($x, $z, FullChunk $chunk){
 		Timings::$generationCallbackTimer->startTiming();
-		if(isset($this->chunkPopulationQueue[$index = Level::chunkHash($x, $z)])){
-			$oldChunk = $this->getChunk($x, $z, false);
+		$index = Level::chunkHash($x, $z);
+		$inPopulationQueue = isset($this->chunkPopulationQueue[$index]);
+		if($inPopulationQueue){
 			for($xx = -1; $xx <= 1; ++$xx){
 				for($zz = -1; $zz <= 1; ++$zz){
 					unset($this->chunkPopulationLock[Level::chunkHash($x + $xx, $z + $zz)]);
 				}
 			}
 			unset($this->chunkPopulationQueue[$index]);
-			$chunk->setProvider($this->provider);
-			$this->setChunk($x, $z, $chunk, false);
+		}elseif(isset($this->chunkGenerationQueue[$index]) or isset($this->chunkPopulationLock[$index])){
+			unset($this->chunkGenerationQueue[$index]);
+			unset($this->chunkPopulationLock[$index]);
+		}
+
+		$snapshot = isset($this->chunkAsyncSnapshot[$index]) ? $this->chunkAsyncSnapshot[$index] : null;
+		$modifiedDuringAsync = isset($this->chunkAsyncModified[$index]);
+		unset($this->chunkAsyncSnapshot[$index]);
+		unset($this->chunkAsyncModified[$index]);
+
+		//不用 getChunk(false):它会在未加载时同步读盘,这里只看内存中的当前区块
+		$oldChunk = isset($this->chunks[$index]) ? $this->chunks[$index] : null;
+
+		$stale = false;
+		if($snapshot !== null){
+			if($snapshot[0] === null){
+				//排队时未加载,期间被加载(可能已被修改/保存):过期结果不能覆盖
+				$stale = $oldChunk !== null;
+			}elseif($oldChunk === null or spl_object_id($oldChunk) !== $snapshot[0]){
+				//期间被卸载/替换/重新加载,当前区块已不是排队时的那一个
+				$stale = true;
+			}elseif($modifiedDuringAsync or ($snapshot[1] === false and $oldChunk->hasChanged())){
+				//期间经 Level 修改入口改过,或 hasChanged 由 false 变 true(其它路径的修改)
+				$stale = true;
+			}
+		}
+		if(!$stale and $oldChunk !== null and $oldChunk !== $chunk){
+			//当前区块比异步结果更完整(例如期间已从存档加载到已填充版本),不回退
+			if(($oldChunk->isPopulated() and !$chunk->isPopulated()) or ($oldChunk->isGenerated() and !$chunk->isGenerated())){
+				$stale = true;
+			}
+		}
+
+		if($stale){
+			//保留当前区块,丢弃过期结果。区块仍未生成/未填充时,
+			//后续 populateChunk/generateChunk 调用会重新排队(玩家发区块路径会重试)。
+			Timings::$generationCallbackTimer->stopTiming();
+			return;
+		}
+
+		$chunk->setProvider($this->provider);
+		$this->setChunk($x, $z, $chunk, false);
+
+		if(isset($this->chunkPopulationQueue[$index]) or isset($this->chunkGenerationQueue[$index])){
+			//还有后续异步任务在飞(如生成回调先于填充回调到达):
+			//以刚应用的区块对象为基准重新记快照,继续防覆盖
+			$this->recordChunkAsyncSnapshot($x, $z, $chunk);
+		}
+
+		if($inPopulationQueue){
 			$chunk = $this->getChunk($x, $z, false);
 			if($chunk !== null and ($oldChunk === null or $oldChunk->isPopulated() === false) and $chunk->isPopulated() and $chunk->getProvider() !== null){
 				$this->server->getPluginManager()->callEvent(new ChunkPopulateEvent($chunk));
@@ -2383,14 +2501,6 @@ class Level implements ChunkManager, Metadatable{
 					$loader->onChunkPopulated($chunk);
 				}
 			}
-		}elseif(isset($this->chunkGenerationQueue[$index]) or isset($this->chunkPopulationLock[$index])){
-			unset($this->chunkGenerationQueue[$index]);
-			unset($this->chunkPopulationLock[$index]);
-			$chunk->setProvider($this->provider);
-			$this->setChunk($x, $z, $chunk, false);
-		}else{
-			$chunk->setProvider($this->provider);
-			$this->setChunk($x, $z, $chunk, false);
 		}
 		Timings::$generationCallbackTimer->stopTiming();
 	}
@@ -2802,6 +2912,8 @@ class Level implements ChunkManager, Metadatable{
 		}
 
 		if(!$chunk->isLightPopulated() and $chunk->isPopulated() and $this->getServer()->getProperty("chunk-ticking.light-updates", false)){
+			//光照任务回调同样走 generateChunkCallback 覆盖区块,记快照防覆盖期间的修改
+			$this->recordChunkAsyncSnapshot($x, $z, $chunk);
 			$this->getServer()->getScheduler()->scheduleAsyncTask(new LightPopulationTask($this, $chunk));
 		}
 
@@ -3083,6 +3195,10 @@ class Level implements ChunkManager, Metadatable{
 					for($xx = -1; $xx <= 1; ++$xx){
 						for($zz = -1; $zz <= 1; ++$zz){
 							$this->chunkPopulationLock[Level::chunkHash($x + $xx, $z + $zz)] = true;
+							//填充结果会连同 8 个邻居区块一起回调覆盖,邻居也要记快照;
+							//只看内存中已加载的,不为记快照而同步加载邻居
+							$neighborIndex = Level::chunkHash($x + $xx, $z + $zz);
+							$this->recordChunkAsyncSnapshot($x + $xx, $z + $zz, isset($this->chunks[$neighborIndex]) ? $this->chunks[$neighborIndex] : null);
 						}
 					}
 					$task = new PopulationTask($this, $chunk);
@@ -3105,7 +3221,9 @@ class Level implements ChunkManager, Metadatable{
 		if(!isset($this->chunkGenerationQueue[$index = Level::chunkHash($x, $z)])){
 			Timings::$generationTimer->startTiming();
 			$this->chunkGenerationQueue[$index] = true;
-			$task = new GenerationTask($this, $this->getChunk($x, $z, true));
+			$chunk = $this->getChunk($x, $z, true);
+			$this->recordChunkAsyncSnapshot($x, $z, $chunk);
+			$task = new GenerationTask($this, $chunk);
 			$this->server->getScheduler()->scheduleAsyncTask($task);
 			Timings::$generationTimer->stopTiming();
 		}

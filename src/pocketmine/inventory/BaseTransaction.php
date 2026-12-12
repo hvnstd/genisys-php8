@@ -30,6 +30,8 @@ class BaseTransaction implements Transaction{
 	/** @var int */
 	protected $slot;
 	/** @var Item */
+	protected $sourceItem;
+	/** @var Item */
 	protected $targetItem;
 	/** @var float */
 	protected $creationTime;
@@ -45,13 +47,15 @@ class BaseTransaction implements Transaction{
 	/**
 	 * @param Inventory $inventory
 	 * @param int       $slot
-	 * @param Item      $targetItem
+	 * @param Item      $sourceItem Item currently in the slot on the server side
+	 * @param Item      $targetItem Item the client wants the slot to contain
 	 * @param string[]  $achievements
 	 * @param int       $transactionType
 	 */
-	public function __construct($inventory, $slot, Item $targetItem, $achievements = [], $transactionType = Transaction::TYPE_NORMAL){
+	public function __construct($inventory, $slot, Item $sourceItem, Item $targetItem, $achievements = [], $transactionType = Transaction::TYPE_NORMAL){
 		$this->inventory = $inventory;
 		$this->slot = (int) $slot;
+		$this->sourceItem = clone $sourceItem;
 		$this->targetItem = clone $targetItem;
 		$this->creationTime = microtime(true);
 		$this->transactionType = $transactionType;
@@ -68,6 +72,14 @@ class BaseTransaction implements Transaction{
 
 	public function getSlot(){
 		return $this->slot;
+	}
+
+	public function getSourceItem(){
+		return clone $this->sourceItem;
+	}
+
+	public function setSourceItem(Item $item){
+		$this->sourceItem = clone $item;
 	}
 
 	public function getTargetItem(){
@@ -118,10 +130,6 @@ class BaseTransaction implements Transaction{
 	 * For failed transactions, update the source (non-source viewers will see nothing anyway)
 	 */
 	public function sendSlotUpdate(Player $source){
-		if($this->getInventory() instanceof TemporaryInventory){
-			return;
-		}
-
 		$targets = [];
 		if($this->wasSuccessful){
 			$targets = $this->getInventory()->getViewers();
@@ -140,7 +148,7 @@ class BaseTransaction implements Transaction{
 	 * ]
 	 */
 	public function getSource(){
-		$sourceItem = $this->getInventory()->getItem($this->slot);
+		$sourceItem = clone $this->sourceItem;
 
 		if($sourceItem->deepEquals($this->targetItem, true, true, true)){
 			//This should never happen, somehow a change happened where nothing changed
@@ -184,47 +192,34 @@ class BaseTransaction implements Transaction{
 	 * @param Player $source
 	 * @return bool
 	 *
-	 * Handles transaction execution. Returns whether transaction was successful or not.
+	 * Handles a single-slot transaction. A lone slot change cannot be
+	 * balanced on its own (there is no floating/cursor inventory in this
+	 * codebase), so anything other than a no-change is refused here;
+	 * multi-slot moves must go through SimpleTransactionGroup, which
+	 * verifies that items taken out exactly match items put in.
+	 * Refusing is deliberate: executing an unbalanced change would let
+	 * a client create or destroy items at will.
 	 */
-
 	public function execute(Player $source): bool{
-		if($this->getInventory()->processSlotChange($this)){ //This means that the transaction should be handled the normal way
-			if(!$source->getServer()->allowInventoryCheats and !$source->isCreative()){
-				$change = $this->getSource();
+		if(!$this->getInventory()->processSlotChange($this)){
+			//The inventory handled this slot change itself
+			return true;
+		}
 
-				if($change === null){ //No changes to make, ignore this transaction
-					return true;
-				}
+		//The claimed source must still be what the server has in the slot
+		$currentItem = $this->getInventory()->getItem($this->slot);
+		if($currentItem->getId() !== $this->sourceItem->getId() or $currentItem->getDamage() !== $this->sourceItem->getDamage() or $currentItem->getCount() !== $this->sourceItem->getCount() or !$currentItem->deepEquals($this->sourceItem)){
+			return false;
+		}
 
-				/* Verify that we have the required items */
-				if($change["out"] instanceof Item){
-					if(!$this->getInventory()->slotContains($this->getSlot(), $change["out"])){
-						return false;
-					}
-				}
-				if($change["in"] instanceof Item){
-					if(!$source->getFloatingInventory()->contains($change["in"])){
-						return false;
-					}
-				}
-
-				/* All checks passed, make changes to floating inventory
-				 * This will not be reached unless all requirements are met */
-				if($change["out"] instanceof Item){
-					$source->getFloatingInventory()->addItem($change["out"]);
-				}
-				if($change["in"] instanceof Item){
-					$source->getFloatingInventory()->removeItem($change["in"]);
-				}
+		if($this->targetItem->getId() === $this->sourceItem->getId() and $this->targetItem->getDamage() === $this->sourceItem->getDamage() and $this->targetItem->getCount() === $this->sourceItem->getCount() and $this->targetItem->deepEquals($this->sourceItem)){
+			foreach($this->achievements as $achievement){
+				$source->awardAchievement($achievement);
 			}
-			$this->getInventory()->setItem($this->getSlot(), $this->getTargetItem(), false);
+			$this->wasSuccessful = true;
+			return true;
 		}
-		
-		/* Process transaction achievements, like getting iron from a furnace */
-		foreach($this->achievements as $achievement){
-			$source->awardAchievement($achievement);
-		}
-		
-		return true;
+
+		return false;
 	}
 }

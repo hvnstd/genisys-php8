@@ -112,6 +112,7 @@ use pocketmine\scheduler\ServerScheduler;
 use pocketmine\tile\BrewingStand;
 use pocketmine\tile\Cauldron;
 use pocketmine\tile\Chest;
+use pocketmine\tile\Container;
 use pocketmine\tile\Dispenser;
 use pocketmine\tile\DLDetector;
 use pocketmine\tile\Dropper;
@@ -1089,10 +1090,15 @@ class Server{
 		try{
 			$nbt->setData($nbtTag);
 
-			if($async){
-				$this->getScheduler()->scheduleAsyncTask(new FileWriteTask($this->getDataPath() . "players/" . strtolower($name) . ".dat", $nbt->writeCompressed()));
-			}else{
-				file_put_contents($this->getDataPath() . "players/" . strtolower($name) . ".dat", $nbt->writeCompressed());
+			//Always write synchronously and atomically, ignoring $async:
+			//mixing async FileWriteTask writes (autosave) with synchronous
+			//writes (logout/shutdown) to the same .dat file raced and could
+			//leave truncated/interleaved NBT, and queued async writes were
+			//dropped by cancelAllTasks() during shutdown. Player data is
+			//small, so the synchronous tmp-file+rename write is cheap and
+			//removes both failure modes.
+			if(!FileWriteTask::writeAtomically($this->getDataPath() . "players/" . strtolower($name) . ".dat", $nbt->writeCompressed())){
+				throw new \RuntimeException("Failed to write player data file");
 			}
 		}catch(\Throwable $e){
 			$this->logger->critical($this->getLanguage()->translateString("pocketmine.data.saveError", [$name, $e->getMessage()]));
@@ -1442,7 +1448,7 @@ class Server{
 			return (string) $v[$variable];
 		}
 
-		return $this->properties->exists($variable) ? $this->properties->get($variable) : $defaultValue;
+		return $this->properties !== null && $this->properties->exists($variable) ? $this->properties->get($variable) : $defaultValue;
 	}
 
 	/**
@@ -1484,7 +1490,7 @@ class Server{
 			return (int) $v[$variable];
 		}
 
-		return $this->properties->exists($variable) ? (int) $this->properties->get($variable) : (int) $defaultValue;
+		return $this->properties !== null && $this->properties->exists($variable) ? (int) $this->properties->get($variable) : (int) $defaultValue;
 	}
 
 	/**
@@ -1506,7 +1512,7 @@ class Server{
 		if(isset($v[$variable])){
 			$value = $v[$variable];
 		}else{
-			$value = $this->properties->exists($variable) ? $this->properties->get($variable) : $defaultValue;
+			$value = $this->properties !== null && $this->properties->exists($variable) ? $this->properties->get($variable) : $defaultValue;
 		}
 
 		if(is_bool($value)){
@@ -2589,6 +2595,19 @@ private function lookupAddress($address) {
 			$this->getLogger()->debug("Removing event handlers");
 			HandlerList::unregisterAll();
 
+			//Persist these synchronously before cancelling tasks: earlier
+			//save(true) calls queue async FileWriteTasks, and any still
+			//queued would be dropped by cancelAllTasks() below.
+			if(isset($this->operators)){
+				$this->operators->save();
+			}
+			if(isset($this->whitelist)){
+				$this->whitelist->save();
+			}
+			if(isset($this->properties)){
+				$this->properties->save();
+			}
+
 			$this->getLogger()->debug("Stopping all tasks");
 			$this->scheduler->cancelAllTasks();
 			$this->scheduler->mainThreadHeartbeat(PHP_INT_MAX);
@@ -2941,6 +2960,15 @@ private function lookupAddress($address) {
 			}
 
 			foreach($this->getLevels() as $level){
+				//Container contents live in the tile's inventory object and
+				//are mutated through it, bypassing tile setItem(), so the
+				//chunk may not be marked changed. Mark every chunk holding
+				//a container tile dirty so autosave persists its contents.
+				foreach($level->getTiles() as $tile){
+					if($tile instanceof Container){
+						$tile->markChunkChanged();
+					}
+				}
 				$level->save(false);
 			}
 			Timings::$worldSaveTimer->stopTiming();

@@ -143,6 +143,7 @@ class Chest extends Spawnable implements InventoryHolder, Container, Nameable{
 			$this->namedtag->Items[$i] = $d;
 		}
 
+		$this->markChunkChanged();
 		return true;
 	}
 
@@ -193,10 +194,12 @@ class Chest extends Spawnable implements InventoryHolder, Container, Nameable{
 	public function setName($str){
 		if($str === ""){
 			unset($this->namedtag->CustomName);
+			$this->markChunkChanged();
 			return;
 		}
 
 		$this->namedtag->CustomName = new StringTag("CustomName", $str);
+		$this->markChunkChanged();
 	}
 
 	public function isPaired(){
@@ -238,9 +241,11 @@ class Chest extends Spawnable implements InventoryHolder, Container, Nameable{
 	private function createPair(Chest $tile){
 		$this->namedtag->pairx = new IntTag("pairx", $tile->x);
 		$this->namedtag->pairz = new IntTag("pairz", $tile->z);
+		$this->markChunkChanged();
 
 		$tile->namedtag->pairx = new IntTag("pairx", $this->x);
 		$tile->namedtag->pairz = new IntTag("pairz", $this->z);
+		$tile->markChunkChanged();
 	}
 
 	public function unpair(){
@@ -250,11 +255,13 @@ class Chest extends Spawnable implements InventoryHolder, Container, Nameable{
 
 		$tile = $this->getPair();
 		unset($this->namedtag->pairx, $this->namedtag->pairz);
+		$this->markChunkChanged();
 
 		$this->spawnToAll();
 
 		if($tile instanceof Chest){
 			unset($tile->namedtag->pairx, $tile->namedtag->pairz);
+			$tile->markChunkChanged();
 			$tile->checkPairing();
 			$tile->spawnToAll();
 		}

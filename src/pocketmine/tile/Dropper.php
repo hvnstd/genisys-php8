@@ -150,6 +150,7 @@ class Dropper extends Spawnable implements InventoryHolder, Container, Nameable{
 			$this->namedtag->Items[$i] = $d;
 		}
 
+		$this->markChunkChanged();
 		return true;
 	}
 
@@ -171,10 +172,12 @@ class Dropper extends Spawnable implements InventoryHolder, Container, Nameable{
 	public function setName($str){
 		if($str === ""){
 			unset($this->namedtag->CustomName);
+			$this->markChunkChanged();
 			return;
 		}
 
 		$this->namedtag->CustomName = new StringTag("CustomName", $str);
+		$this->markChunkChanged();
 	}
 
 	public function getMotion(){
@@ -215,6 +218,7 @@ class Dropper extends Spawnable implements InventoryHolder, Container, Nameable{
 			$item = $itemArr[1];
 			$item->setCount($item->getCount() - 1);
 			$this->getInventory()->setItem($itemArr[0], $item->getCount() > 0 ? $item : Item::get(Item::AIR));
+			$this->markChunkChanged();
 			$motion = $this->getMotion();
 			$needItem = Item::get($item->getId(), $item->getDamage());
 			$block = $this->getLevel()->getBlock($this->add($motion[0], $motion[1], $motion[2]));

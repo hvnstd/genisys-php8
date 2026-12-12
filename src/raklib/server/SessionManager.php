@@ -70,6 +70,7 @@ class SessionManager{
 	protected $lastMeasure;
 
 	protected $block = [];
+	//每 IP 固定 1 秒窗口计数:address => [窗口起始 microtime, 窗口内包数]
 	protected $ipSec = [];
 
 	//内网穿透(frps/frpc)下客户端上报的公网端口与服务端本地端口不同,
@@ -131,12 +132,15 @@ class SessionManager{
 			$session->update($time);
 		}
 
-		foreach($this->ipSec as $address => $count){
-			if($count >= $this->packetLimit){
-				$this->blockAddress($address);
+		//限流判定在 receivePacket() 的 1 秒窗口内即时完成,这里只定期清掉过期窗口,
+		//避免伪造源地址把 ipSec 撑成无界表(旧实现每 tick 清零,等于放行约 20000 包/秒)
+		if(($this->ticks & 0b1111) === 0){
+			foreach($this->ipSec as $address => $window){
+				if($time - $window[0] >= 1.0){
+					unset($this->ipSec[$address]);
+				}
 			}
 		}
-		$this->ipSec = [];
 
 
 		if(($this->ticks & 0b1111) === 0){
@@ -173,10 +177,16 @@ class SessionManager{
 				return true;
 			}
 
-			if(isset($this->ipSec[$source])){
-				$this->ipSec[$source]++;
-			}else{
-				$this->ipSec[$source] = 1;
+			//真正的每秒窗口:窗口从该 IP 本秒第一个包起算,超限立即封禁并丢弃本包,
+			//不再等 tick 结算(旧实现计数每 tick 清零,packetLimit=1000 实际约等于 20000/秒)
+			if($this->packetLimit > 0){
+				$now = microtime(true);
+				if(!isset($this->ipSec[$source]) or $now - $this->ipSec[$source][0] >= 1.0){
+					$this->ipSec[$source] = [$now, 1];
+				}elseif(++$this->ipSec[$source][1] > $this->packetLimit){
+					$this->blockAddress($source);
+					return true;
+				}
 			}
 
 			$pid = ord($buffer[0]);

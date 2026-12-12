@@ -34,13 +34,99 @@ class JavaChunkSerializer{
 	/** 10 位全 1 的 light mask */
 	const LIGHT_MASK_ALL = 0x3FF;
 
+	/** 快照格式版本:字段增删时递增,指纹随之变化,旧缓存自然失效 */
+	const SNAPSHOT_VERSION = 1;
+
 	/**
-	 * 序列化完整 map_chunk(0x21) 包体
+	 * 序列化完整 map_chunk(0x21) 包体(同步路径,API 不变)
 	 * 注意:坐标必须用调用方循环里的真实区块坐标(chunk 对象的 getX/getZ 可能未初始化)
 	 */
 	public static function serialize(FullChunk $chunk, int $chunkX, int $chunkZ) : string{
-		$blocks = $chunk->getBlockIdArray();
-		$meta = $chunk->getBlockDataArray();
+		return self::serializeSnapshot(self::extractSnapshot($chunk, $chunkX, $chunkZ));
+	}
+
+	/**
+	 * 同步缓存路径:快照 → 指纹 → 查 JavaChunkCache,未命中现算并回填。
+	 * $worldId 用 Level::getId() 转字符串即可(缓存仅运行时存在,不落盘)。
+	 * 返回的是帧前包体(sendPacket(0x21, $bytes) 的 $bytes),与 serialize() 相同。
+	 */
+	public static function serializeCached(FullChunk $chunk, string $worldId, int $chunkX, int $chunkZ) : string{
+		$snapshot = self::extractSnapshot($chunk, $chunkX, $chunkZ);
+		$key = JavaChunkCache::keyFor($worldId, $chunkX, $chunkZ);
+		$fingerprint = self::fingerprint($snapshot);
+		$hit = JavaChunkCache::get($key, $fingerprint);
+		if($hit !== null){
+			return $hit;
+		}
+		$bytes = self::serializeSnapshot($snapshot);
+		JavaChunkCache::put($key, $fingerprint, $bytes);
+		return $bytes;
+	}
+
+	/**
+	 * 主线程廉价快照:只做字符串拷贝级提取(blocks/meta 原始串、biome 64 字节、
+	 * tile 纯数据、邻居区块边缘条带),重活(状态翻译/palette/光照/NBT)留给
+	 * serializeSnapshot(),可在 worker 线程执行。快照全是标量/字符串/纯数组,
+	 * serialize() 后可安全塞进 AsyncTask 的 ThreadSafe 属性。
+	 *
+	 * 邻居条带:连接类方块在区块边缘要看邻居格子,旧实现跨区块走 Level 查询;
+	 * 快照把 4 条边平面 + 4 条角柱预先切出来(未加载邻居为 null,与旧语义一致:
+	 * 未加载不触发生成、邻居视为不存在)。
+	 *
+	 * @return array 快照(字段见 serializeSnapshot 的读取处)
+	 */
+	public static function extractSnapshot(FullChunk $chunk, int $chunkX, int $chunkZ) : array{
+		//排查开关:GENISYS_NO_BIOME=1 关闭 biome 翻译(全 plains);开关状态进快照,
+		//保证指纹与实际输出一致,切换开关后旧缓存自动失效
+		$biome64 = getenv("GENISYS_NO_BIOME") === "1"
+			? array_fill(0, 64, JavaCodec::biomeIndexOfPe(1))
+			: self::computeBiomePalette($chunk);
+		$biomePacked = "";
+		foreach($biome64 as $idx){
+			$biomePacked .= chr($idx & 0xFF); //codec 索引远小于 256
+		}
+		return [
+			"v" => self::SNAPSHOT_VERSION,
+			"x" => $chunkX,
+			"z" => $chunkZ,
+			"blocks" => $chunk->getBlockIdArray(),
+			"meta" => $chunk->getBlockDataArray(),
+			"biome" => $biomePacked,
+			//排查开关:GENISYS_NO_LIGHT=1 关闭光照计算(全亮 fallback)
+			"noLight" => getenv("GENISYS_NO_LIGHT") === "1",
+			"tiles" => self::extractTiles($chunk),
+			"borders" => self::extractBorders($chunk, $chunkX, $chunkZ),
+		];
+	}
+
+	/**
+	 * 快照内容指纹:xxh128(PHP 8.1+ 的 hash 扩展 C 实现) over 全部影响输出的字段。
+	 * 内容变 → 指纹变 → 缓存自动失效,不依赖任何事件钩子。
+	 * 128 位足够把碰撞压到可忽略(碰撞后果也只是发一份旧区块,下次内容再变即自愈)。
+	 */
+	public static function fingerprint(array $snapshot) : string{
+		$tiles = serialize($snapshot["tiles"] ?? []);
+		$borders = serialize($snapshot["borders"] ?? []);
+		return hash("xxh128",
+			($snapshot["v"] ?? 0) . "\x00" . ($snapshot["x"] ?? 0) . "\x00" . ($snapshot["z"] ?? 0) . "\x00"
+			. (!empty($snapshot["noLight"]) ? "1" : "0") . "\x00"
+			. strlen($snapshot["blocks"]) . "\x00" . $snapshot["blocks"]
+			. strlen($snapshot["meta"]) . "\x00" . $snapshot["meta"]
+			. ($snapshot["biome"] ?? "") . "\x00"
+			. strlen($tiles) . "\x00" . $tiles
+			. strlen($borders) . "\x00" . $borders);
+	}
+
+	/**
+	 * 纯快照序列化:不碰 FullChunk/Level/Server,可在 AsyncTask worker 里跑
+	 * (前提:JavaBlockMap 已 init,见 JavaChunkSerializeTask 的处理)。
+	 * 输出与旧 serialize() 逐字节一致(同一套 section/light/block-entity 逻辑)。
+	 */
+	public static function serializeSnapshot(array $snapshot) : string{
+		$chunkX = (int)$snapshot["x"];
+		$chunkZ = (int)$snapshot["z"];
+		$blocks = $snapshot["blocks"];
+		$meta = $snapshot["meta"];
 
 		$stream = new JavaBinaryStream();
 		$stream->writeInt($chunkX);
@@ -52,20 +138,20 @@ class JavaChunkSerializer{
 			"WORLD_SURFACE" => JavaNbt::longArray($heightmap),
 		]));
 
-		$neighborAt = self::makeNeighborLookup($chunk, $chunkX, $chunkZ);
-		//排查开关:GENISYS_NO_BIOME=1 关闭 biome 翻译(全 plains)
-		$biome64 = getenv("GENISYS_NO_BIOME") === "1"
-			? array_fill(0, 64, JavaCodec::biomeIndexOfPe(1))
-			: self::computeBiomePalette($chunk);
-		$data = self::serializeSections($blocks, $meta, $neighborAt, $biome64);
+		//邻居闭包以相对偏移(-1..1)被 JavaBlockMap 调用,基准坐标由 serializeSections
+		//逐方块写入 $neighborOrigin(引用共享),闭包据此换算区块内绝对坐标
+		$neighborOrigin = [0, 0, 0];
+		$neighborAt = self::makeNeighborLookup($snapshot, $neighborOrigin);
+		$biome64 = array_values(unpack("C*", $snapshot["biome"]));
+		$data = self::serializeSections($blocks, $meta, $neighborAt, $neighborOrigin, $biome64);
 		$stream->writeVarInt(strlen($data));
 		$stream->put($data);
 
-		//block entities(箱子/熔炉/刷怪笼/牌子/酿造台/头颅)
-		$ents = self::serializeBlockEntities($chunk);
+		//block entities(箱子/熔炉/刷怪笼/牌子/酿造台/头颅),1.19.2 chunkBlockEntity 格式
+		$ents = self::serializeBlockEntities($snapshot["tiles"], $chunkX, $chunkZ);
 		$stream->writeVarInt(count($ents));
-		foreach($ents as $nbt){
-			$stream->put($nbt);
+		foreach($ents as $ent){
+			$stream->put($ent);
 		}
 
 		//light:1.19.2 的 light 段数是 sections + 2(下方预留段 + 各 section + 顶部预留段),
@@ -73,8 +159,8 @@ class JavaChunkSerializer{
 		//区块被丢弃,表现为永远卡在"加载地形"界面。
 		//McRegion 存档不保存光照(运行时重算),PE 数组长度不对时 fallback:sky 全亮 / block 空。
 		//McRegion 存档不保存光照 → 近似计算:skyLight 列遮挡扫描,blockLight 发光方块 BFS 泛光
-		//排查开关:GENISYS_NO_LIGHT=1 关闭(全亮 fallback)
-		if(getenv("GENISYS_NO_LIGHT") === "1"){
+		//排查开关 GENISYS_NO_LIGHT 在 extractSnapshot 时已捕获进快照
+		if(!empty($snapshot["noLight"])){
 			$skyLight = null;
 			$blockLight = null;
 		}else{
@@ -144,7 +230,8 @@ class JavaChunkSerializer{
 		$entry->writeVarInt(0); //single block state palette value:air
 		$entry->writeVarInt(0); //single-value storage still has a zero-long array length
 		$entry->writeUByte(0); //biome bits=0
-		$entry->writeVarInt(0); //single biome palette value:plains
+		//codec 注册顺序中 0 是 ocean、plains 是 1,必须查表不能写死 0
+		$entry->writeVarInt(JavaCodec::biomeIndexOfPe(1)); //single biome palette value:plains
 		$entry->writeVarInt(0); //single-value biome storage:zero longs
 		$section = $entry->getBuffer();
 
@@ -174,11 +261,11 @@ class JavaChunkSerializer{
 	/**
 	 * 8 个 section 的 chunk data 部分
 	 */
-	private static function serializeSections(string $blocks, string $meta, ?callable $neighborAt, array $biome64) : string{
+	private static function serializeSections(string $blocks, string $meta, ?callable $neighborAt, array &$neighborOrigin, array $biome64) : string{
 		$out = "";
 		for($s = 0; $s < self::SECTIONS; ++$s){
 			$palette = [];
-			$indices = "";
+			$indices = []; //int 数组:palette 索引可达 255+,单字节 chr() 会回绕
 			$blockCount = 0;
 
 			//遍历顺序必须按 Java 约定 y,z,x(与 PE 的 x,z,y 存储序不同,读用 PE 索引)
@@ -191,13 +278,15 @@ class JavaChunkSerializer{
 							$state = JavaBlockMap::toJava(0, 0);
 						}else{
 							$m = (ord($meta[$gi >> 1]) >> (($gi & 1) << 2)) & 0xf;
+							//绑定本方块的区块内坐标,邻居闭包的相对偏移以此为基准
+							$neighborOrigin = [$x, ($s << 4) | $y, $z];
 							$state = JavaBlockMap::toJava($id, $m, $neighborAt);
 							++$blockCount;
 						}
 						if(!isset($palette[$state])){
 							$palette[$state] = count($palette);
 						}
-						$indices .= chr($palette[$state]);
+						$indices[] = $palette[$state];
 					}
 				}
 			}
@@ -210,10 +299,20 @@ class JavaChunkSerializer{
 				$entry->writeUByte(0);
 				$entry->writeVarInt(array_keys($palette)[0]);
 				$entry->writeVarInt(0);
+			}elseif($paletteCount > 256){
+				//indirect palette 上限 8bit/256 项;超出切 direct palette:
+				//bits=15、无 palette 数组,storage 里直接存全局 state id
+				$states = array_keys($palette);
+				$direct = [];
+				foreach($indices as $paletteIndex){
+					$direct[] = $states[$paletteIndex];
+				}
+				$entry->writeUByte(15);
+				$entry->put(self::packIndices($direct, 15));
 			}else{
 				$bits = 4;
 				while((1 << $bits) < $paletteCount){
-					$bits += 1; //4..8 足够(段内唯一状态 < 256)
+					$bits += 1; //4..8(paletteCount <= 256)
 				}
 				$entry->writeUByte($bits);
 				$entry->writeVarInt($paletteCount);
@@ -253,6 +352,7 @@ class JavaChunkSerializer{
 	 */
 	private static function packBiomeSection(array $biome64) : string{
 		//单值 biome(取本段最高频的 codec 索引):bits=0 最简形态,杜绝多值 palette 的解析风险。
+		//codec 索引总数远小于 256 且此处只写单值,无 palette 回绕问题。
 		//(PE 0.14 每列单 biome,精度损失仅限 4x4 组交界处;一旦稳定可再恢复精细多值)
 		$counts = array_count_values($biome64);
 		arsort($counts);
@@ -382,48 +482,114 @@ class JavaChunkSerializer{
 	}
 
 	/**
-	 * chunk 内 tile → Java block entity NBT(root compound)数组
-	 * @return string[]
+	 * PE tile 名 => [1.19.2 block_entity_type 注册表 id, NBT id 字符串]
+	 * 注册表 id 是原版静态注册顺序(protocol.json 无此表;按 yarn 1.19.2
+	 * BlockEntityType 字段序核对:furnace=0, chest=1, sign=7, mob_spawner=8,
+	 * brewing_stand=10, skull=14)。不在表内的 tile 一律跳过,绝不写猜测的 id。
 	 */
-	private static function serializeBlockEntities(FullChunk $chunk) : array{
+	const TILE_TYPES = [
+		"Chest" => [1, "minecraft:chest"],
+		"Furnace" => [0, "minecraft:furnace"],
+		"BrewingStand" => [10, "minecraft:brewing_stand"],
+		"MobSpawner" => [8, "minecraft:mob_spawner"],
+		"Sign" => [7, "minecraft:sign"],
+		"Skull" => [14, "minecraft:skull"],
+	];
+
+	/**
+	 * 主线程把 tile 对象提取成纯数据(快照用):容器只记 [slot,id,damage,count],
+	 * 牌子只记原始文本行;Java 名字翻译与 NBT 组装留给 worker。
+	 * getRealInventory 抛错/为 null 的容器 tile 记 items=null,序列化时整条跳过
+	 * (与旧 inventoryNbt 返回 null 时 continue 的语义一致)。
+	 * @return array[] 每项 [name,x,y,z,items,text]
+	 */
+	private static function extractTiles(FullChunk $chunk) : array{
 		$out = [];
 		foreach($chunk->getTiles() as $tile){
 			$name = $tile->getName();
-			$x = (int)$tile->x;
-			$y = (int)$tile->y;
-			$z = (int)$tile->z;
-			$base = ["id" => null, "x" => JavaNbt::i($x), "y" => JavaNbt::i($y), "z" => JavaNbt::i($z)];
+			if(!isset(self::TILE_TYPES[$name])){
+				continue; //未知/未支持 tile 不进快照
+			}
+			$entry = [
+				"name" => $name,
+				"x" => (int)$tile->x,
+				"y" => (int)$tile->y,
+				"z" => (int)$tile->z,
+				"items" => null,
+				"text" => null,
+			];
+			if($name === "Chest" or $name === "Furnace" or $name === "BrewingStand"){
+				try{
+					$inv = $tile->getRealInventory();
+				}catch(\Throwable $e){
+					$inv = null;
+				}
+				if($inv !== null){
+					$items = [];
+					foreach($inv->getContents() as $slot => $item){
+						if($item === null or $item->getCount() <= 0){
+							continue;
+						}
+						$items[] = [(int)$slot, $item->getId(), $item->getDamage(), $item->getCount()];
+					}
+					$entry["items"] = $items;
+				}
+			}elseif($name === "Sign"){
+				$text = $tile->getText();
+				$entry["text"] = is_array($text) ? array_values($text) : [];
+			}
+			$out[] = $entry;
+		}
+		return $out;
+	}
+
+	/**
+	 * 快照 tile 纯数据 → 1.19.2 chunkBlockEntity 元素数组(protocol.json 定义):
+	 * packedXZ(byte,高半字节=区块内 x,低半字节=z) + y(i16)
+	 * + type(VarInt 注册表 id) + optionalNbt(bool + root compound)
+	 * @return string[]
+	 */
+	private static function serializeBlockEntities(array $tiles, int $chunkX, int $chunkZ) : array{
+		$out = [];
+		foreach($tiles as $tile){
+			$name = $tile["name"];
+			if(!isset(self::TILE_TYPES[$name])){
+				continue; //未知/未支持 tile 安全跳过,不写坏格式
+			}
+			list($typeId, $nbtId) = self::TILE_TYPES[$name];
+			$x = (int)$tile["x"];
+			$y = (int)$tile["y"];
+			$z = (int)$tile["z"];
+			$localX = $x - ($chunkX << 4);
+			$localZ = $z - ($chunkZ << 4);
+			if($localX < 0 or $localX > 15 or $localZ < 0 or $localZ > 15 or $y < 0 or $y > 127){
+				continue; //坐标不属于本区块(残留 tile),packedXZ 无法表达
+			}
+			$base = ["id" => JavaNbt::str($nbtId), "x" => JavaNbt::i($x), "y" => JavaNbt::i($y), "z" => JavaNbt::i($z)];
 			switch($name){
 				case "Chest":
-					$items = self::inventoryNbt($tile, 27);
+					$items = self::inventoryNbt($tile["items"], 27);
 					if($items === null){
 						continue 2;
 					}
-					$base["id"] = JavaNbt::str("minecraft:chest");
 					$base["Items"] = $items;
 					break;
 				case "Furnace":
-					$items = self::inventoryNbt($tile, 3);
+					$items = self::inventoryNbt($tile["items"], 3);
 					if($items === null){
 						continue 2;
 					}
-					$base["id"] = JavaNbt::str("minecraft:furnace");
 					$base["Items"] = $items;
 					break;
 				case "BrewingStand":
-					$items = self::inventoryNbt($tile, 5);
+					$items = self::inventoryNbt($tile["items"], 5);
 					if($items === null){
 						continue 2;
 					}
-					$base["id"] = JavaNbt::str("minecraft:brewing_stand");
 					$base["Items"] = $items;
 					break;
-				case "MobSpawner":
-					$base["id"] = JavaNbt::str("minecraft:mob_spawner");
-					break;
 				case "Sign":
-					$base["id"] = JavaNbt::str("minecraft:sign");
-					$text = $tile->getText();
+					$text = $tile["text"];
 					for($i = 1; $i <= 4; ++$i){
 						$line = is_array($text) ? (string)($text[$i - 1] ?? "") : "";
 						//0.14 牌子 Text 存的可能是 JSON 文本组件,已带 { 则直接透传
@@ -435,53 +601,56 @@ class JavaChunkSerializer{
 						}
 					}
 					break;
-				case "Skull":
-					$base["id"] = JavaNbt::str("minecraft:skull");
-					break;
 				default:
-					continue 2;
+					//MobSpawner/Skull:只有 id+坐标,无附加数据
+					break;
 			}
-			$out[] = JavaNbt::writeRoot($base);
+			$entry = new JavaBinaryStream();
+			$entry->writeUByte(($localX << 4) | $localZ); //packedXZ
+			$entry->writeShort($y);
+			$entry->writeVarInt($typeId);
+			$entry->writeBool(true); //optionalNbt present
+			$entry->put(JavaNbt::writeRoot($base));
+			$out[] = $entry->getBuffer();
 		}
 		return $out;
 	}
 
 	/**
-	 * PE 容器 tile → Java Items NBT(list of compound);超容量/空物品跳过
+	 * 快照容器物品([slot,id,damage,count] 列表)→ Java Items NBT(list of compound);
+	 * 超容量/空物品/无 Java 对应名跳过。$rawItems 为 null(提取时容器不可用)返回 null,
+	 * 调用方整条 tile 跳过,与旧行为一致。
 	 * @return array|null JavaNbt list 值
 	 */
-	private static function inventoryNbt($tile, int $maxSlots) : ?array{
-		try{
-			$inv = $tile->getRealInventory();
-		}catch(\Throwable $e){
-			return null;
-		}
-		if($inv === null){
+	private static function inventoryNbt(?array $rawItems, int $maxSlots) : ?array{
+		if($rawItems === null){
 			return null;
 		}
 		$items = [];
-		foreach($inv->getContents() as $slot => $item){
+		foreach($rawItems as $raw){
+			list($slot, $id, $damage, $count) = $raw;
 			$slot = (int)$slot;
-			if($slot >= $maxSlots or $item === null or $item->getCount() <= 0){
+			if($slot >= $maxSlots or $count <= 0){
 				continue;
 			}
-			$javaName = JavaBlockMap::peItemName($item->getId(), $item->getDamage());
+			$javaName = JavaBlockMap::peItemName((int)$id, (int)$damage);
 			if($javaName === null or JavaBlockMap::blockItemId($javaName) === null){
 				continue;
 			}
 			$items[] = [
 				"Slot" => JavaNbt::b($slot),
 				"id" => JavaNbt::str("minecraft:" . $javaName),
-				"Count" => JavaNbt::b(min(64, $item->getCount())),
+				"Count" => JavaNbt::b(min(64, (int)$count)),
 			];
 		}
 		return JavaNbt::lst(JavaNbt::T_COMPOUND, $items);
 	}
 
 	/**
-	 * N 个 4..8bit 索引 → 小端 long 数组(entry 不跨 long);count 必须与 $indices 实际长度一致
+	 * N 个 $bits 位索引 → 小端 long 数组(entry 不跨 long);count 必须与 $indices 实际长度一致
+	 * @param int[] $indices palette 索引(4..8bit)或 direct palette 的全局 state id(15bit)
 	 */
-	private static function packIndices(string $indices, int $bits, int $count = 4096) : string{
+	private static function packIndices(array $indices, int $bits, int $count = 4096) : string{
 		$per = intdiv(64, $bits);
 		$longCount = (int)ceil($count / $per);
 		$out = (new JavaBinaryStream());
@@ -493,7 +662,7 @@ class JavaChunkSerializer{
 				if($idx >= $count){
 					break;
 				}
-				$v |= ord($indices[$idx]) << ($bits * $j);
+				$v |= $indices[$idx] << ($bits * $j);
 			}
 			//Java DataOutputStream 写 64 位大端;客户端按 high word -> low word 读
 			$out->put(pack("NN", ($v >> 32) & 0xFFFFFFFF, $v & 0xFFFFFFFF));
@@ -551,46 +720,137 @@ class JavaChunkSerializer{
 	}
 
 	/**
-	 * 邻居查询闭包:连接类方块(栅栏/玻璃板/轨道/红石线…)计算 Java 状态时用。
-	 * 本区块内直接查数组;跨区块走 Level(仅已加载区块,未加载视为 null)。
-	 *
-	 * @return callable function(int dx, int dy, int dz) : ?array{int,int} PE (id,meta)
+	 * 主线程提取邻居区块边缘条带(快照用):4 条边平面 + 4 条角柱。
+	 * 只读已加载邻居(isChunkLoaded 守卫在前,getChunk 不会触发磁盘读/生成);
+	 * 未加载记 null,邻居查询返回 null,与旧跨区块语义一致。
+	 * 条带布局(blocks 串 / meta 串):
+	 * - w/e:邻居 x=15 / x=0 平面,索引 (z<<7)|y,长 2048/1024
+	 * - n/s:邻居 z=15 / z=0 平面按 x 拼接,索引 (x<<7)|y,长 2048/1024
+	 * - nw/ne/sw/se:对角邻居的单列,索引 y,长 128/64
+	 * @return array dir => [blocksStrip, metaStrip]|null
 	 */
-	private static function makeNeighborLookup(FullChunk $chunk, int $chunkX, int $chunkZ) : ?callable{
-		$blocks = $chunk->getBlockIdArray();
-		$meta = $chunk->getBlockDataArray();
+	private static function extractBorders(FullChunk $chunk, int $chunkX, int $chunkZ) : array{
+		$borders = ["w" => null, "e" => null, "n" => null, "s" => null,
+			"nw" => null, "ne" => null, "sw" => null, "se" => null];
 		$level = null;
 		try{
 			$level = $chunk->getLevel();
 		}catch(\Throwable $e){
 		}
-		return function(int $dx, int $dy, int $dz) use ($blocks, $meta, $chunkX, $chunkZ, $level) : ?array{
-			$nx = $dx;
-			$nz = $dz;
-			$ny = $dy;
+		if($level === null){
+			return $borders;
+		}
+		//dir => [邻居区块偏移 dx,dz, 条带类型]
+		$defs = [
+			"w" => [-1, 0, "planeX15"], "e" => [1, 0, "planeX0"],
+			"n" => [0, -1, "planeZ15"], "s" => [0, 1, "planeZ0"],
+			"nw" => [-1, -1, "col", 15, 15], "ne" => [1, -1, "col", 0, 15],
+			"sw" => [-1, 1, "col", 15, 0], "se" => [1, 1, "col", 0, 0],
+		];
+		foreach($defs as $dir => $def){
+			list($dcx, $dcz, $kind) = $def;
+			$ncx = $chunkX + $dcx;
+			$ncz = $chunkZ + $dcz;
+			if(!$level->isChunkLoaded($ncx, $ncz)){
+				continue; //未加载不触发生成/读盘
+			}
+			$neighbor = $level->getChunk($ncx, $ncz);
+			if($neighbor === null){
+				continue;
+			}
+			$nb = $neighbor->getBlockIdArray();
+			$nm = $neighbor->getBlockDataArray();
+			if(!is_string($nb) or strlen($nb) !== 32768 or !is_string($nm) or strlen($nm) !== 16384){
+				continue; //数据形态异常:宁可当无邻居,不切坏条带
+			}
+			switch($kind){
+				case "planeX15": //x 平面在 PE 存储中连续
+					$borders[$dir] = [substr($nb, 15 << 11, 2048), substr($nm, 15 << 10, 1024)];
+					break;
+				case "planeX0":
+					$borders[$dir] = [substr($nb, 0, 2048), substr($nm, 0, 1024)];
+					break;
+				case "planeZ15":
+				case "planeZ0":
+					$z = ($kind === "planeZ15") ? 15 : 0;
+					$stripB = "";
+					$stripM = "";
+					for($x = 0; $x < 16; ++$x){
+						$base = ($x << 11) | ($z << 7);
+						$stripB .= substr($nb, $base, 128);
+						$stripM .= substr($nm, $base >> 1, 64);
+					}
+					$borders[$dir] = [$stripB, $stripM];
+					break;
+				default: //"col" 单列,列坐标在 def[3]/def[4]
+					$base = ($def[3] << 11) | ($def[4] << 7);
+					$borders[$dir] = [substr($nb, $base, 128), substr($nm, $base >> 1, 64)];
+					break;
+			}
+		}
+		return $borders;
+	}
+
+	/**
+	 * 邻居查询闭包(快照版):连接类方块(栅栏/玻璃板/轨道/红石线…)计算 Java 状态时用。
+	 * JavaBlockMap 传的是相对本方块的偏移(-1..1),$origin(引用)由
+	 * serializeSections 逐方块写入当前方块的区块内坐标 [x,y,z],闭包相加换算。
+	 * 本区块内直接查快照数组;越界查快照里的邻居条带(未加载邻居为 null)。
+	 *
+	 * @param int[] $origin 当前方块区块内坐标,调用方逐方块更新
+	 * @return callable function(int dx, int dy, int dz) : ?array{int,int} PE (id,meta)
+	 */
+	private static function makeNeighborLookup(array $snapshot, array &$origin) : ?callable{
+		$blocks = $snapshot["blocks"];
+		$meta = $snapshot["meta"];
+		$borders = $snapshot["borders"] ?? [];
+		return function(int $dx, int $dy, int $dz) use ($blocks, $meta, $borders, &$origin) : ?array{
+			$nx = $origin[0] + $dx;
+			$ny = $origin[1] + $dy;
+			$nz = $origin[2] + $dz;
+			if($ny < 0 or $ny > 127){
+				return null; //y 越界:无邻居
+			}
 			//本区块内:直接索引
-			if($nx >= 0 and $nx <= 15 and $nz >= 0 and $nz <= 15 and $ny >= 0 and $ny <= 127){
+			if($nx >= 0 and $nx <= 15 and $nz >= 0 and $nz <= 15){
 				$gi = ($nx << 11) | ($nz << 7) | $ny;
 				$id = ord($blocks[$gi]);
 				$m = ($id === 0) ? 0 : ((ord($meta[$gi >> 1]) >> (($gi & 1) << 2)) & 0xf);
 				return [$id, $m];
 			}
-			//y 越界:无邻居
-			if($ny < 0 or $ny > 127){
-				return null;
+			//跨区块:按越界方向选条带与条带内索引(布局见 extractBorders)
+			if($nx < 0 and $nz < 0){
+				$strip = $borders["nw"] ?? null;
+				$idx = $ny;
+			}elseif($nx > 15 and $nz < 0){
+				$strip = $borders["ne"] ?? null;
+				$idx = $ny;
+			}elseif($nx < 0 and $nz > 15){
+				$strip = $borders["sw"] ?? null;
+				$idx = $ny;
+			}elseif($nx > 15 and $nz > 15){
+				$strip = $borders["se"] ?? null;
+				$idx = $ny;
+			}elseif($nx < 0){
+				$strip = $borders["w"] ?? null;
+				$idx = ($nz << 7) | $ny;
+			}elseif($nx > 15){
+				$strip = $borders["e"] ?? null;
+				$idx = ($nz << 7) | $ny;
+			}elseif($nz < 0){
+				$strip = $borders["n"] ?? null;
+				$idx = ($nx << 7) | $ny;
+			}else{ //$nz > 15
+				$strip = $borders["s"] ?? null;
+				$idx = ($nx << 7) | $ny;
 			}
-			//跨区块
-			if($level === null){
-				return null;
+			if($strip === null){
+				return null; //邻居未加载:与旧语义一致,不触发生成
 			}
-			$wx = ($chunkX << 4) + $nx;
-			$wz = ($chunkZ << 4) + $nz;
-			$ncx = $wx >> 4;
-			$ncz = $wz >> 4;
-			if(!$level->isChunkLoaded($ncx, $ncz)){
-				return null; //未加载不触发生成
-			}
-			return [$level->getBlockIdAt($wx, $ny, $wz), $level->getBlockDataAt($wx, $ny, $wz)];
+			$id = ord($strip[0][$idx]);
+			$m = ($id === 0) ? 0 : ((ord($strip[1][$idx >> 1]) >> (($idx & 1) << 2)) & 0xf);
+			return [$id, $m];
 		};
 	}
+
 }

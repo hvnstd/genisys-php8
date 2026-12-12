@@ -155,6 +155,7 @@ class Dispenser extends Spawnable implements InventoryHolder, Container, Nameabl
 			$this->namedtag->Items[$i] = $d;
 		}
 
+		$this->markChunkChanged();
 		return true;
 	}
 
@@ -176,10 +177,12 @@ class Dispenser extends Spawnable implements InventoryHolder, Container, Nameabl
 	public function setName($str){
 		if($str === ""){
 			unset($this->namedtag->CustomName);
+			$this->markChunkChanged();
 			return;
 		}
 
 		$this->namedtag->CustomName = new StringTag("CustomName", $str);
+		$this->markChunkChanged();
 	}
 
 	public function getMotion(){
@@ -220,6 +223,7 @@ class Dispenser extends Spawnable implements InventoryHolder, Container, Nameabl
 			$item = $itemArr[1];
 			$item->setCount($item->getCount() - 1);
 			$this->getInventory()->setItem($itemArr[0], $item->getCount() > 0 ? $item : Item::get(Item::AIR));
+			$this->markChunkChanged();
 			$motion = $this->getMotion();
 			$needItem = Item::get($item->getId(), $item->getDamage());
 			$f = 1.5;

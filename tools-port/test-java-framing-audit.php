@@ -169,11 +169,15 @@ checkThrows("reject compressed frame with declared length larger than output", f
 	decodeOne(compressedFrame($packet, strlen($packet) + 1), $threshold);
 });
 
-// A non-zero data length below the negotiated threshold is accepted by the
-// current decoder. Keep it as an explicit behavioral coverage vector; the
-// audit report records this as a validation gap.
+// A non-zero data length below the negotiated threshold is a protocol
+// violation: packets smaller than the threshold must be sent uncompressed
+// with data length 0. The decoder must reject this (fixed after the
+// 2026-12-12 audit; previously this assertion locked in the buggy
+// acceptance as a PASS).
 $shortPacket = varInt(0x2a) . str_repeat("s", 19); // 20 uncompressed bytes
-checkResult("compressed packet below threshold roundtrip", decodeOne(compressedFrame($shortPacket, strlen($shortPacket)), $threshold) === [0x2a, str_repeat("s", 19)]);
+checkThrows("reject compressed frame with non-zero data length below threshold", function() use($shortPacket, $threshold) : void{
+	decodeOne(compressedFrame($shortPacket, strlen($shortPacket)), $threshold);
+});
 
 // A non-zero data length smaller than the actual output is also invalid.
 $packet = varInt(0x2a) . str_repeat("n", 39); // 40 uncompressed bytes
@@ -195,6 +199,14 @@ checkThrows("reject packet id VarInt with invalid fifth byte", function() use($i
 });
 
 echo "== socket and lifecycle source checks ==\n";
+// TODO(audit 2026-12-12 P2-23): the four checks below are source-string
+// matches, not behavior tests. They false-fail on renames/refactors and
+// false-pass if the logic around the matched line breaks. They cannot be
+// converted to offline behavior tests here because JavaNetServer /
+// JavaInterface / JavaSession need a running server (sockets, threads,
+// Level) to exercise; replace them with integration tests against a
+// booted server when that harness exists. Kept for now as tripwires for
+// the specific lines the audit flagged.
 $netSource = file_get_contents(__DIR__ . "/../src/pocketmine/network/java/JavaNetServer.php");
 $interfaceSource = file_get_contents(__DIR__ . "/../src/pocketmine/network/java/JavaInterface.php");
 $sessionSource = file_get_contents(__DIR__ . "/../src/pocketmine/network/java/JavaSession.php");
@@ -210,8 +222,8 @@ $sessionCloseBody = $sessionCloseStart === false ? "" : substr($sessionSource, $
 checkResult("JavaSession close delegates to interface", strpos($sessionCloseBody, '$this->interface->closeSession(') !== false);
 // JavaSession::close() delegates bookkeeping to JavaInterface::closeSession;
 // the interface's explicit player-close path owns the C command.
-checkResult("player close enqueues socket close", strpos($playerCloseBody, '$this->dropConnection(') !== false);
-checkResult("socket close removes pending send queue", strpos($netSource, 'unset($clients[$cid], $sendBuf[$cid]);') !== false);
+checkResult("player close enqueues socket close", strpos($playerCloseBody, '$this->forceCloseSession(') !== false && strpos($interfaceSource, '$this->dropConnection($sessionId);') !== false);
+checkResult("socket close removes pending send queue", strpos($netSource, 'unset($clients[$cid], $sendBuf[$cid], $clientAddr[$cid], $lastActivity[$cid]);') !== false);
 
 echo "== packet id resources ==\n";
 $resourceDir = __DIR__ . "/../src/pocketmine/resources/java1.19.2";

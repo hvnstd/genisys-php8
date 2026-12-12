@@ -93,10 +93,12 @@ class BrewingStand extends Spawnable implements InventoryHolder, Container, Name
 	public function setName($str){
 		if($str === ""){
 			unset($this->namedtag->CustomName);
+			$this->markChunkChanged();
 			return;
 		}
 
 		$this->namedtag->CustomName = new StringTag("CustomName", $str);
+		$this->markChunkChanged();
 	}
 
 	public function close(){
@@ -182,6 +184,7 @@ class BrewingStand extends Spawnable implements InventoryHolder, Container, Name
 			$this->namedtag->Items[$i] = $d;
 		}
 
+		$this->markChunkChanged();
 		return true;
 	}
 

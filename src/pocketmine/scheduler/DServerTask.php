@@ -9,23 +9,28 @@ use pocketmine\Server;
 
 class DServerTask extends AsyncTask{
 
+	/** @var string serialize() 后的 serverList;ThreadSafe 属性不可存数组(pmmpthread 抛 NonThreadSafeValueError) */
 	public $data;
 	public $autotimes;
+	/** @var string serialize() 后的 [players, maxPlayers] */
 	public $re;
 
 	public function __construct($data, $autotimes = 5){
-		$this->data = $data;
+		$this->data = serialize($data);
 		$this->autotimes = $autotimes;
 	}
 
 	public function onRun(){
 		$re = [0, 0];
-		foreach($this->data as $d){
-			$data = $this->getInfo($d);
-			$re[0] = $re[0] + $data[0];
-			$re[1] = $re[1] + $data[1];
+		$list = unserialize($this->data);
+		if(is_array($list)){
+			foreach($list as $d){
+				$data = $this->getInfo($d);
+				$re[0] = $re[0] + $data[0];
+				$re[1] = $re[1] + $data[1];
+			}
 		}
-		$this->re = (array) $re;
+		$this->re = serialize($re);
 	}
 
 
@@ -59,7 +64,8 @@ class DServerTask extends AsyncTask{
 	}
 
 	public function onCompletion(Server $server){
-		$re = $this->re;
+		$re = is_string($this->re) ? unserialize($this->re) : null;
+		if(!is_array($re)) return;
 		if($re[0] > 0) $server->dserverPlayers = $re[0];
 		if($re[1] > 0) $server->dserverAllPlayers = $re[1];
 		//$server->getNetwork()->updateName();

@@ -20,12 +20,15 @@
  *  - 树叶 18/161:树种=meta&3,持续位=0x4
  *  - 楼梯:meta&3(0=东,1=西,2=南,3=北),0x4=倒置
  *  - 台阶 44/158/182:类型=meta&7,0x8=上半;双台阶 43/157/181
- *  - 门 64/71/193-197:下半 meta&3(S=0,W=1,N=2,E=3),0x4=开;上半 0x8|铰链0x1
+ *  - 门 64/71/193-197:下半 meta=getDirection()(0=东,1=南,2=西,3=北),0x4=开;上半 0x8|铰链0x1(朝向/开闭在下半)
  *  - 活板门 96/167:meta&3(0=东,1=西,2=南,3=北),0x4=上半,0x8=开
  *  - 火把 50:0/5=落地,1=东,2=西,3=南,4=北
  *  - 梯子 65 / 熔炉 61/62 / 箱子 54/146 / 发射器 23 / 投掷器 125:面索引 2=北,3=南,4=西,5=东
  *  - 床 26:meta&3 头朝向(0=南,1=西,2=北,3=东),0x8=头
- *  - 栅栏门 107/183-187:meta&3(0=西,1=北,2=东,3=南),0x4=开
+ *  - 栅栏门 107/183-187:meta&3(0=南,1=西,2=北,3=东),0x4=开
+ *  - 可可豆 127 / 中继器 93/94:meta&3(0=北,1=东,2=南,3=西);中继器延迟=(meta>>2)+1
+ *  - 按钮 77/143:meta&7=点击面索引(0=下/天花板,1=上/地面,2=北,3=南,4=西,5=东),0x8=按下
+ *  - 铁砧 145 / 末地框架 120 / 绊线钩 131:meta&3 水平索引(0=南,1=西,2=北,3=东)
  *  - 藤蔓 106:1=南,2=西,4=北,8=东
  *  - 轨道 66:meta 0-9 与现代 shape 同序;27/28/126:0-5 + 0x8=充能
  *
@@ -61,12 +64,31 @@ class JavaBlockMap{
 	const KEY_BY_FACE = [2 => "north", 3 => "south", 4 => "west", 5 => "east"];
 	/** 楼梯 PE meta&3 → Java facing(0.14/PC 老约定) */
 	const STAIR_FACE = ["east", "west", "south", "north"];
-	/** 门 PE meta&3 → Java facing(水平索引 S=0,W=1,N=2,E=3) */
-	const DOOR_FACE = ["south", "west", "north", "east"];
+	/**
+	 * 门 PE meta&3 → Java facing。
+	 * Door::place() 直接 meta=getDirection();getDirection() 相对玩家朝向偏一位
+	 * (朝南=1,西=2,北=3,东=0,已用楼梯/床 place() 校准),故 meta 0=东,1=南,2=西,3=北。
+	 */
+	const DOOR_FACE = ["east", "south", "west", "north"];
 	/** 活板门 PE meta&3 → Java facing */
 	const TRAPDOOR_FACE = ["east", "west", "south", "north"];
-	/** 栅栏门 PE meta&3 → Java facing */
-	const GATE_FACE = ["west", "north", "east", "south"];
+	/**
+	 * 栅栏门 PE meta&3 → Java facing。
+	 * FenceGate::place() meta=[3,0,1,2][getDirection()],玩家朝南→meta0,故 0=南,1=西,2=北,3=东。
+	 */
+	const GATE_FACE = ["south", "west", "north", "east"];
+	/** 水平索引 meta&3 → Java facing(铁砧/末地框架/绊线钩:0=南,1=西,2=北,3=东) */
+	const HORIZ_INDEX_FACE = ["south", "west", "north", "east"];
+	/**
+	 * 可可豆 PE meta&3 → Java facing(挂附面方向)。
+	 * CocoaBlock::place() 点击面 2北→0,5东→1,3南→2,4西→3。
+	 */
+	const COCOA_FACE = ["north", "east", "south", "west"];
+	/**
+	 * 中继器 PE meta&3 → Java facing(信号流向=放置时玩家朝向)。
+	 * PoweredRepeater::place() meta=(getDirection()+1)%4,玩家朝南→meta2,故 0=北,1=东,2=南,3=西。
+	 */
+	const REPEATER_FACE = ["north", "east", "south", "west"];
 	/** 床 PE meta&3(头朝向) → Java facing */
 	const BED_FACE = ["south", "west", "north", "east"];
 	/** 水平 EnumFacing 索引(meta 2-5) → Java facing */
@@ -373,6 +395,7 @@ class JavaBlockMap{
 	private static function isConnectionBlock(int $peId) : bool{
 		switch($peId){
 			case 85: //fence
+			case 113: //nether brick fence
 			case 101: //iron bars
 			case 102: //glass pane
 			case 106: //vine
@@ -428,7 +451,8 @@ class JavaBlockMap{
 	public static function toJava(int $peId, int $peMeta, ?callable $neighborAt = null) : int{
 		self::init();
 		//邻居敏感且掩码不完备的方块绕过缓存(红石线 up 邻/箱子同朝向判断/轨道斜向),这些方块稀少可接受
-		static $noCacheIds = [55, 66, 54, 146, 132];
+		//门上半的 facing/open 取自下半 meta,缓存键不含下半状态,同样绕过
+		static $noCacheIds = [55, 66, 54, 146, 132, 64, 71, 193, 194, 195, 196, 197];
 		if(in_array($peId, $noCacheIds, true)){
 			return self::translate($peId, $peMeta, $neighborAt);
 		}
@@ -539,11 +563,21 @@ class JavaBlockMap{
 			//--- 门(上半/下半) ---
 			case 64: case 71: case 193: case 194: case 195: case 196: case 197:
 				$name = self::DOORS[$peId];
-				if(($m & 8) !== 0){ //上半
+				if(($m & 8) !== 0){ //上半:facing/open 不在自身 meta 里,取正下方下半
+					$facing = "north";
+					$open = false;
+					if($neighborAt !== null){
+						$below = $neighborAt(0, -1, 0);
+						if($below !== null and $below[0] === $peId and ($below[1] & 8) === 0){
+							$facing = self::DOOR_FACE[$below[1] & 3];
+							$open = ($below[1] & 4) !== 0;
+						}
+					}
 					return (int)self::stateId($name, [
 						"half" => "upper",
 						"hinge" => ($m & 1) !== 0 ? "right" : "left",
-						"facing" => "north", //上半不含朝向,取原版默认;渲染用下半
+						"facing" => $facing,
+						"open" => $open,
 					]);
 				}
 				return (int)self::stateId($name, [
@@ -710,7 +744,7 @@ class JavaBlockMap{
 				$names = ["anvil", "chipped_anvil", "damaged_anvil"];
 				$idx = ($m >> 2) & 3;
 				$name = $names[$idx >= 2 ? 2 : $idx] ?? "anvil";
-				return (int)self::stateId($name, ["facing" => self::DOOR_FACE[$m & 3]]);
+				return (int)self::stateId($name, ["facing" => self::HORIZ_INDEX_FACE[$m & 3]]);
 
 			//--- 作物/生长 ---
 			case 6: //树苗:meta&7 种类,0x8 阶段
@@ -757,7 +791,7 @@ class JavaBlockMap{
 			case 127:
 				return (int)self::stateId("cocoa", [
 					"age" => min((($m >> 2) & 3), 2),
-					"facing" => self::DOOR_FACE[$m & 3],
+					"facing" => self::COCOA_FACE[$m & 3],
 				]);
 			case 175: //双株植物
 				list($name) = self::DOUBLE_PLANTS[$m & 7] ?? ["tall_grass"];
@@ -776,25 +810,25 @@ class JavaBlockMap{
 				return (int)self::stateId("nether_portal", ["axis" => $m === 1 ? "x" : "z"]);
 			case 120:
 				return (int)self::stateId("end_portal_frame", [
-					"facing" => self::DOOR_FACE[$m & 3],
+					"facing" => self::HORIZ_INDEX_FACE[$m & 3],
 					"eye" => ($m & 4) !== 0,
 				]);
 
 			//--- 中继器/拉杆/按钮/绊线钩 ---
 			case 93: case 94:
 				return (int)self::stateId("repeater", [
-					"facing" => self::DOOR_FACE[$m & 3],
-					"delay" => 1,
+					"facing" => self::REPEATER_FACE[$m & 3],
+					"delay" => min((($m >> 2) & 3) + 1, 4),
 					"powered" => $peId === 94,
 					"locked" => false,
 				]);
 			case 69:
 				return self::leverLike("lever", $m);
 			case 77: case 143:
-				return self::leverLike($peId === 77 ? "stone_button" : "oak_button", $m);
+				return self::buttonLike($peId === 77 ? "stone_button" : "oak_button", $m);
 			case 131:
 				return (int)self::stateId("tripwire_hook", [
-					"facing" => self::DOOR_FACE[$m & 3],
+					"facing" => self::HORIZ_INDEX_FACE[$m & 3],
 					"attached" => ($m & 4) !== 0,
 					"powered" => ($m & 8) !== 0,
 				]);
@@ -864,6 +898,24 @@ class JavaBlockMap{
 		}
 		//0/7:天花板
 		return (int)self::stateId($name, ["face" => "ceiling", "facing" => $base === 0 ? "north" : "east", "powered" => $on]);
+	}
+
+	/**
+	 * 按钮:meta&7 是点击面索引(WoodenButton::place() 直接 meta=$face),与拉杆编码完全不同;
+	 * 位 0x8=按下。地面/天花板按钮 PE 不存朝向,facing 取 north 默认。
+	 */
+	private static function buttonLike(string $name, int $m){
+		$on = ($m & 8) !== 0;
+		$base = $m & 7;
+		$wall = [2 => "north", 3 => "south", 4 => "west", 5 => "east"];
+		if(isset($wall[$base])){
+			return (int)self::stateId($name, ["face" => "wall", "facing" => $wall[$base], "powered" => $on]);
+		}
+		if($base === 1){
+			return (int)self::stateId($name, ["face" => "floor", "facing" => "north", "powered" => $on]);
+		}
+		//0(天花板)及非法值
+		return (int)self::stateId($name, ["face" => "ceiling", "facing" => "north", "powered" => $on]);
 	}
 
 	/** 双箱 type:同朝向相邻箱 → left/right */
@@ -1048,6 +1100,10 @@ class JavaBlockMap{
 			"_copper" => [1, 0],
 		] as $suffix => $pe){
 			if($pe === null){
+				//显式拒绝的族(旗帜/蜡烛等 PE 无对应物):返回 null,不许再落到石头兜底
+				if(substr($name, -strlen($suffix)) === $suffix){
+					return null;
+				}
 				continue;
 			}
 			if($suffix === "deepslate" or $suffix === "copper"){
@@ -1060,7 +1116,8 @@ class JavaBlockMap{
 				return $pe;
 			}
 		}
-		return [1, 0]; //最后兜底:石头
+		//未知方块返回 null:调用方应放弃放置,而不是静默在世界里生成一块石头
+		return null;
 	}
 
 	/** Java facing(字符串) → PE 楼梯 meta&3 */
@@ -1079,13 +1136,13 @@ class JavaBlockMap{
 	/**
 	 * Java state id → PE (id, meta) 放置翻译
 	 *
-	 * @return array[] 格子列表 [[dx,dy,dz,peId,peMeta], ...];无法翻译返回 [[0,0,0,1,0]](石头)
+	 * @return array[] 格子列表 [[dx,dy,dz,peId,peMeta], ...];无法翻译返回空数组(调用方放弃放置)
 	 */
 	public static function peFromState(int $stateId, float $yaw) : array{
 		self::init();
 		$info = self::stateProps($stateId);
 		if($info === null){
-			return [[0, 0, 0, 1, 0]];
+			return [];
 		}
 		$name = $info["name"];
 		$p = $info["props"];
@@ -1251,7 +1308,7 @@ class JavaBlockMap{
 				return [[0, 0, 0, 170, ["y" => 0, "x" => 1, "z" => 2][$p["axis"] ?? "y"]]];
 			case $name === "anvil" or $name === "chipped_anvil" or $name === "damaged_anvil":
 				$dmg = $name === "anvil" ? 0 : ($name === "chipped_anvil" ? 1 : 2);
-				$f = array_search($facing, self::DOOR_FACE, true);
+				$f = array_search($facing, self::HORIZ_INDEX_FACE, true);
 				return [[0, 0, 0, 145, $f | ($dmg << 2)]];
 			case $name === "nether_portal":
 				return [[0, 0, 0, 90, ($p["axis"] ?? "z") === "x" ? 1 : 0]];
@@ -1267,8 +1324,9 @@ class JavaBlockMap{
 				$lvl = $name === "cauldron" ? 0 : (int)($p["level"] ?? 1);
 				return [[0, 0, 0, 118, $lvl]];
 			case $name === "repeater":
-				$f = array_search($facing, self::DOOR_FACE, true);
-				return [[0, 0, 0, ($p["powered"] ?? false) ? 94 : 93, $f]];
+				$f = array_search($facing, self::REPEATER_FACE, true);
+				$delay = max(1, min((int)($p["delay"] ?? 1), 4));
+				return [[0, 0, 0, ($p["powered"] ?? false) ? 94 : 93, $f | (($delay - 1) << 2)]];
 			case $name === "daylight_detector":
 				return [[0, 0, 0, 151, 0]];
 			case $name === "daylight_detector_inverted":
@@ -1294,8 +1352,32 @@ class JavaBlockMap{
 			case $name === "brewing_stand":
 				return [[0, 0, 0, 117, 0]];
 			case $name === "tripwire_hook":
-				$f = array_search($facing, self::DOOR_FACE, true);
+				$f = array_search($facing, self::HORIZ_INDEX_FACE, true);
 				return [[0, 0, 0, 131, $f]];
+			case $name === "cocoa":
+				$f = array_search($facing, self::COCOA_FACE, true);
+				$age = max(0, min((int)($p["age"] ?? 0), 2));
+				return [[0, 0, 0, 127, $f | ($age << 2)]];
+			case $name === "lever":
+				$face = $p["face"] ?? "wall";
+				if($face === "wall"){
+					$meta = ["east" => 1, "west" => 2, "south" => 3, "north" => 4][$facing] ?? 3;
+				}elseif($face === "floor"){
+					$meta = ($facing === "east" or $facing === "west") ? 5 : 6;
+				}else{ //ceiling
+					$meta = ($facing === "east" or $facing === "west") ? 7 : 0;
+				}
+				return [[0, 0, 0, 69, $meta | (($p["powered"] ?? false) ? 8 : 0)]];
+			case $name === "stone_button" or $name === "oak_button" or substr($name, -7) === "_button":
+				$face = $p["face"] ?? "wall";
+				if($face === "wall"){
+					$meta = self::FACE_BY_KEY[$facing] ?? 2;
+				}elseif($face === "floor"){
+					$meta = 1;
+				}else{ //ceiling
+					$meta = 0;
+				}
+				return [[0, 0, 0, $name === "stone_button" ? 77 : 143, $meta | (($p["powered"] ?? false) ? 8 : 0)]];
 			case $name === "air":
 				return [[0, 0, 0, 0, 0]];
 		}
@@ -1306,6 +1388,9 @@ class JavaBlockMap{
 			return [[0, 0, 0, $pe[0], $pe[1]]];
 		}
 		$pe = self::fallbackPe($name);
+		if($pe === null){
+			return [];
+		}
 		return [[0, 0, 0, $pe[0], $pe[1]]];
 	}
 
@@ -1641,12 +1726,21 @@ class JavaBlockMap{
 		367 => "rotten_flesh", 368 => "ender_pearl", 369 => "blaze_rod", 370 => "ghast_tear",
 		371 => "gold_nugget", 372 => "nether_wart", 374 => "glass_bottle", 375 => "spider_eye",
 		376 => "fermented_spider_eye", 377 => "blaze_powder", 378 => "magma_cream",
-		379 => "brewing_stand", 391 => "carrot", 392 => "potato", 393 => "baked_potato",
+		373 => "potion", 379 => "brewing_stand", 380 => "cauldron",
+		382 => "glistering_melon_slice", 384 => "experience_bottle",
+		388 => "emerald", 389 => "item_frame", 390 => "flower_pot",
+		391 => "carrot", 392 => "potato", 393 => "baked_potato",
 		394 => "poisonous_potato", 395 => "map", 396 => "golden_carrot", 398 => "carrot_on_a_stick",
-		399 => "nether_star", 400 => "pumpkin_pie", 404 => "comparator", 405 => "nether_brick",
+		397 => "skeleton_skull", 399 => "nether_star", 400 => "pumpkin_pie",
+		403 => "enchanted_book", 404 => "comparator", 405 => "nether_brick",
 		406 => "quartz", 409 => "prismarine_shard", 410 => "prismarine_crystals",
 		411 => "rabbit", 412 => "cooked_rabbit", 413 => "rabbit_stew", 414 => "rabbit_foot",
 		415 => "rabbit_hide", 416 => "armor_stand", 417 => "iron_horse_armor",
+		427 => "spruce_door", 428 => "birch_door", 429 => "jungle_door",
+		430 => "acacia_door", 431 => "dark_oak_door", 438 => "splash_potion",
+		444 => "spruce_boat", 445 => "birch_boat", 446 => "jungle_boat",
+		447 => "acacia_boat", 448 => "dark_oak_boat",
+		457 => "beetroot", 458 => "beetroot_seeds", 459 => "beetroot_soup",
 	];
 
 	/** 染料 351:meta → 1.19.2 拆分后的物品名(rose_red→red_dye,cactus_green→green_dye) */
@@ -1655,6 +1749,12 @@ class JavaBlockMap{
 		4 => "lapis_lazuli", 5 => "purple_dye", 6 => "cyan_dye", 7 => "light_gray_dye",
 		8 => "gray_dye", 9 => "pink_dye", 10 => "lime_dye", 11 => "yellow_dye",
 		12 => "light_blue_dye", 13 => "magenta_dye", 14 => "orange_dye", 15 => "bone_meal",
+	];
+
+	/** 头颅物品 397:meta → Java 名(0骷髅,1凋灵骷髅,2僵尸,3玩家,4苦力怕,5末影龙) */
+	const PE_SKULLS = [
+		0 => "skeleton_skull", 1 => "wither_skeleton_skull", 2 => "zombie_head",
+		3 => "player_head", 4 => "creeper_head", 5 => "dragon_head",
 	];
 
 	/**
@@ -1666,14 +1766,84 @@ class JavaBlockMap{
 			if($peItemId === 0){
 				return null;
 			}
+			//方块 id 以物品形态持有时,物品名与方块名不一致的逐项归一
+			switch($peItemId){
+				case 8: case 9: case 10: case 11: //液体无物品形态
+				case 51: //fire
+				case 90: //nether_portal
+				case 119: //end_portal
+					return null;
+				case 55: //redstone_wire → 红石粉
+					return "redstone";
+				case 68: //oak_wall_sign → 告示牌物品
+					return "oak_sign";
+				case 104: //pumpkin_stem
+					return "pumpkin_seeds";
+				case 105: //melon_stem
+					return "melon_seeds";
+				case 127: //cocoa 方块 → 可可豆
+					return "cocoa_beans";
+				case 132: //tripwire → 线
+					return "string";
+				case 141: //carrots 作物 → 胡萝卜
+					return "carrot";
+				case 142: //potatoes 作物 → 土豆
+					return "potato";
+				case 175: //双株植物 → 其掉落/物品形态
+					$plant = self::DOUBLE_PLANTS[$peMeta & 7] ?? null;
+					return $plant !== null ? $plant[1] : null;
+				case 199: //展示框方块 → 展示框物品
+					return "item_frame";
+				case 244: //beetroots 作物 → 甜菜根
+					return "beetroot";
+				case 43: //双石台阶 → 单台阶物品形态
+					return self::javaName(44, $peMeta & 7);
+				case 157: //双木台阶
+					return self::javaName(158, $peMeta & 7);
+				case 181: //双红砂岩台阶
+					return "red_sandstone_slab";
+			}
 			$name = self::javaName($peItemId, $peMeta);
 			if($name === "air"){
 				return null;
+			}
+			if($name === "stone" and $peItemId !== 1){
+				return null; //未知方块 id 被 translate 兜底成石头,不能偷换成石头物品
+			}
+			//墙挂形态归一到物品名(wall_torch→torch 等)
+			if($name === "wall_torch"){
+				return "torch";
+			}
+			if($name === "redstone_wall_torch"){
+				return "redstone_torch";
+			}
+			if(!isset(self::$itemIds[$name])){
+				return null; //无对应物品的方块名(如 redstone_wire)不可用
 			}
 			return $name;
 		}
 		if($peItemId === 351){
 			return self::PE_DYES[$peMeta & 0xf] ?? null;
+		}
+		//meta 变体:同一 id 不同 meta 是不同 Java 物品
+		switch($peItemId){
+			case 263: //coal:meta1=木炭
+				return $peMeta === 1 ? "charcoal" : "coal";
+			case 322: //golden_apple:meta1=附魔金苹果(GoldenApple.php)
+				return $peMeta === 1 ? "enchanted_golden_apple" : "golden_apple";
+			case 349: //raw fish:0鳕鱼,1鲑鱼,2热带鱼,3河豚(Fish.php)
+				return [0 => "cod", 1 => "salmon", 2 => "tropical_fish", 3 => "pufferfish"][$peMeta] ?? "cod";
+			case 350: //cooked fish:meta1=熟鲑鱼
+				return $peMeta === 1 ? "cooked_salmon" : "cooked_cod";
+			case 383: //spawn egg:meta=实体 NETWORK_ID(SpawnEgg.php),Java 按生物拆物品
+				$entity = JavaEntityMap::PE_NETWORK[$peMeta] ?? null;
+				if($entity === null){
+					return null;
+				}
+				$egg = $entity . "_spawn_egg";
+				return isset(self::$itemIds[$egg]) ? $egg : null; //铁傀儡/雪傀儡等无刷怪蛋
+			case 397: //skull
+				return self::PE_SKULLS[$peMeta] ?? "skeleton_skull";
 		}
 		$name = self::PE_ITEMS[$peItemId] ?? null;
 		if($name === null or !isset(self::$itemIds[$name])){
@@ -1719,41 +1889,48 @@ class JavaBlockMap{
 	 */
 	public static function javaNameToPeItem(string $javaName) : ?array{
 		self::init();
-		if($javaName === "red_bed"){
-			return [355, 0];
+		//染料拆分物品 → 351+meta(含不带 _dye 后缀的四种:墨囊/可可豆/青金石/骨粉)
+		static $dyeMeta = [
+			"ink_sac" => [351, 0], "black_dye" => [351, 0],
+			"red_dye" => [351, 1], "green_dye" => [351, 2],
+			"cocoa_beans" => [351, 3], "brown_dye" => [351, 3],
+			"lapis_lazuli" => [351, 4], "blue_dye" => [351, 4],
+			"purple_dye" => [351, 5], "cyan_dye" => [351, 6], "light_gray_dye" => [351, 7],
+			"gray_dye" => [351, 8], "pink_dye" => [351, 9], "lime_dye" => [351, 10],
+			"yellow_dye" => [351, 11], "light_blue_dye" => [351, 12], "magenta_dye" => [351, 13],
+			"orange_dye" => [351, 14], "bone_meal" => [351, 15], "white_dye" => [351, 15],
+		];
+		if(isset($dyeMeta[$javaName])){
+			return $dyeMeta[$javaName];
 		}
-		if($javaName === "oak_sign" or substr($javaName, -5) === "_sign"){
+		//meta 变体反查(与 peItemName 对称)
+		static $metaVariants = [
+			"charcoal" => [263, 1],
+			"enchanted_golden_apple" => [322, 1],
+			"salmon" => [349, 1], "tropical_fish" => [349, 2], "pufferfish" => [349, 3],
+			"cooked_salmon" => [350, 1],
+			"wither_skeleton_skull" => [397, 1], "zombie_head" => [397, 2],
+			"player_head" => [397, 3], "creeper_head" => [397, 4], "dragon_head" => [397, 5],
+		];
+		if(isset($metaVariants[$javaName])){
+			return $metaVariants[$javaName];
+		}
+		//刷怪蛋:Java 按生物拆名 → 383+实体 NETWORK_ID
+		if(substr($javaName, -10) === "_spawn_egg"){
+			$entity = substr($javaName, 0, -10);
+			$networkId = array_search($entity, JavaEntityMap::PE_NETWORK, true);
+			if($networkId !== false){
+				return [383, (int)$networkId];
+			}
+			return null;
+		}
+		//非橡木告示牌 PE 无分木种物品,统一 323(oak_sign 走 PE_ITEMS 反查亦为 323)
+		if(substr($javaName, -5) === "_sign" or substr($javaName, -10) === "_wall_sign"){
 			return [323, 0];
 		}
-		if($javaName === "oak_door" or (isset(self::DOORS_FLIP[$javaName]) and $javaName !== "iron_door")){
-			return [324, 0]; //木门物品统一 324(PE 0.14 无分木种门物品)
-		}
-		if($javaName === "iron_door"){
-			return [330, 0];
-		}
-		if($javaName === "oak_boat"){
-			return [333, 0];
-		}
-		if($javaName === "oak_boats" or $javaName === "chest_minecart"){
-			return [342, 0];
-		}
-		if($javaName === "cake"){
-			return [354, 0];
-		}
-		if(substr($javaName, -4) === "_dye"){
-			static $dyeMeta = [
-				"black_dye" => [351, 0], "red_dye" => [351, 1], "green_dye" => [351, 2],
-				"brown_dye" => [351, 3], "blue_dye" => [351, 4], "purple_dye" => [351, 5],
-				"cyan_dye" => [351, 6], "light_gray_dye" => [351, 7], "gray_dye" => [351, 8],
-				"pink_dye" => [351, 9], "lime_dye" => [351, 10], "yellow_dye" => [351, 11],
-				"light_blue_dye" => [351, 12], "magenta_dye" => [351, 13], "orange_dye" => [351, 14],
-				"white_dye" => [351, 15],
-			];
-			if(isset($dyeMeta[$javaName])){
-				return $dyeMeta[$javaName];
-			}
-		}
-		//PE_ITEMS 表反查
+		//PE_ITEMS 表反查:含门(324/330/427-431 分木种)、床 355、蛋糕 354、小麦 296、
+		//炼药锅 380、花盆 390、酿造台 379、展示框 389 等与方块同名的物品形态,
+		//调用方写回容器时应优先用本表,不要先走 peFromState 拿到方块形态 id
 		static $flip = null;
 		if($flip === null){
 			$flip = array_flip(self::PE_ITEMS);

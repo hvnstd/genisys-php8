@@ -82,10 +82,12 @@ class Furnace extends Spawnable implements InventoryHolder, Container, Nameable{
 	public function setName($str){
 		if($str === ""){
 			unset($this->namedtag->CustomName);
+			$this->markChunkChanged();
 			return;
 		}
 
 		$this->namedtag->CustomName = new StringTag("CustomName", $str);
+		$this->markChunkChanged();
 	}
 
 	public function close(){
@@ -171,6 +173,7 @@ class Furnace extends Spawnable implements InventoryHolder, Container, Nameable{
 			$this->namedtag->Items[$i] = $d;
 		}
 
+		$this->markChunkChanged();
 		return true;
 	}
 
@@ -212,6 +215,7 @@ class Furnace extends Spawnable implements InventoryHolder, Container, Nameable{
 		$this->timings->startTiming();
 
 		$ret = false;
+		$wasBurning = $this->namedtag["BurnTime"] > 0;
 
 		$fuel = $this->inventory->getFuel();
 		$raw = $this->inventory->getSmelting();
@@ -279,6 +283,11 @@ class Furnace extends Spawnable implements InventoryHolder, Container, Nameable{
 				$player->dataPacket($pk);
 			}
 
+		}
+
+		if($wasBurning){
+			//BurnTime/CookTime (and possibly the smelt result) changed.
+			$this->markChunkChanged();
 		}
 
 		$this->lastUpdate = microtime(true);

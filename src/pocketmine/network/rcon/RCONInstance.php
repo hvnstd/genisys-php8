@@ -29,7 +29,12 @@ class RCONInstance extends Thread{
 	public $stop;
 	public $cmd;
 	public $response;
-	private $socket;
+	//监听地址/端口只存标量:Socket 对象不能存 ThreadSafe 属性
+	//(pmmpthread 抛 NonThreadSafeValueError),socket 在 run() 线程内创建、只作局部变量。
+	//客户端 socket/status/timeout 同理,全部是 run() 内的局部数组,
+	//不再用 clientN/statusN/timeoutN 动态属性(真线程下动态属性同样不可靠)。
+	private $interface;
+	private $port;
 	private $password;
 	private $maxClients;
 	private $waiting;
@@ -44,19 +49,17 @@ class RCONInstance extends Thread{
 	}
 
 
-	public function __construct($logger, $socket, $password, $maxClients = 50){
+	public function __construct($logger, $interface, $port, $password, $maxClients = 50){
 		$this->logger = $logger;
 		$this->stop = false;
 		$this->cmd = "";
 		$this->response = "";
-		$this->socket = $socket;
-		$this->password = $password;
+		$this->interface = (string) $interface;
+		$this->port = (int) $port;
+		$this->password = (string) $password;
 		$this->maxClients = (int) $maxClients;
-		for($n = 0; $n < $this->maxClients; ++$n){
-			$this->{"client" . $n} = null;
-			$this->{"status" . $n} = 0;
-			$this->{"timeout" . $n} = 0;
-		}
+		$this->waiting = false;
+		$this->serverStatus = "";
 
 		$this->start();
 	}
@@ -95,24 +98,47 @@ class RCONInstance extends Thread{
 	}
 
 	public function run() : void{
+		//监听 socket 在本线程内创建、只作局部变量:Socket 对象不能跨线程存属性。
+		//多线程(threads > 1)时各线程绑同一端口,靠 SO_REUSEPORT 分发(平台不支持时
+		//后续线程 bind 失败并退出,主线程 check() 会反复重启它——threads 默认 1,不受影响)。
+		$socket = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+		if($socket === false){
+			$this->logger->critical("RCON thread can't create socket: " . socket_strerror(socket_last_error()));
+			return;
+		}
+		@socket_set_option($socket, SOL_SOCKET, SO_REUSEADDR, 1);
+		if(defined("SO_REUSEPORT")){
+			@socket_set_option($socket, SOL_SOCKET, SO_REUSEPORT, 1);
+		}
+		if(!socket_bind($socket, $this->interface, $this->port) or !socket_listen($socket)){
+			$this->logger->critical("RCON thread can't bind " . $this->interface . ":" . $this->port . ": " . socket_strerror(socket_last_error($socket)));
+			@socket_close($socket);
+			return;
+		}
+		socket_set_block($socket);
+
+		//客户端状态全部局部化,不再用 clientN/statusN/timeoutN 动态属性
+		$clients = array_fill(0, $this->maxClients, null);
+		$status = array_fill(0, $this->maxClients, 0);
+		$timeout = array_fill(0, $this->maxClients, 0);
 
 		while($this->stop !== true){
 			$this->synchronized(function(){
 				$this->wait(2000);
 			});
-			$r = [$socket = $this->socket];
+			$r = [$socket];
 			$w = null;
 			$e = null;
 			if(socket_select($r, $w, $e, 0) === 1){
-				if(($client = socket_accept($this->socket)) !== false){
+				if(($client = socket_accept($socket)) !== false){
 					socket_set_block($client);
 					socket_set_option($client, SOL_SOCKET, SO_KEEPALIVE, 1);
 					$done = false;
 					for($n = 0; $n < $this->maxClients; ++$n){
-						if($this->{"client" . $n} === null){
-							$this->{"client" . $n} = $client;
-							$this->{"status" . $n} = 0;
-							$this->{"timeout" . $n} = microtime(true) + 5;
+						if($clients[$n] === null){
+							$clients[$n] = $client;
+							$status[$n] = 0;
+							$timeout[$n] = microtime(true) + 5;
 							$done = true;
 							break;
 						}
@@ -124,16 +150,16 @@ class RCONInstance extends Thread{
 			}
 
 			for($n = 0; $n < $this->maxClients; ++$n){
-				$client = &$this->{"client" . $n};
+				$client = $clients[$n];
 				if($client !== null){
-					if($this->{"status" . $n} !== -1 and $this->stop !== true){
-						if($this->{"status" . $n} === 0 and $this->{"timeout" . $n} < microtime(true)){ //Timeout
-							$this->{"status" . $n} = -1;
+					if($status[$n] !== -1 and $this->stop !== true){
+						if($status[$n] === 0 and $timeout[$n] < microtime(true)){ //Timeout
+							$status[$n] = -1;
 							continue;
 						}
 						$p = $this->readPacket($client, $size, $requestID, $packetType, $payload);
 						if($p === false){
-							$this->{"status" . $n} = -1;
+							$status[$n] = -1;
 							continue;
 						}elseif($p === null){
 							continue;
@@ -141,9 +167,9 @@ class RCONInstance extends Thread{
 
 						switch($packetType){
 							case 9: //Protocol check
-								if($this->{"status" . $n} !== 1){
-									$this->{"status" . $n} = -1;
-									continue;
+								if($status[$n] !== 1){
+									$status[$n] = -1;
+									continue 2;
 								}
 								$this->writePacket($client, $requestID, 0, RCON::PROTOCOL_VERSION);
 								$this->response = "";
@@ -151,38 +177,38 @@ class RCONInstance extends Thread{
 								if($payload == RCON::PROTOCOL_VERSION) $this->logger->setSendMsg(true); //GeniRCON output
 								break;
 							case 4: //Logger
-								if($this->{"status" . $n} !== 1){
-									$this->{"status" . $n} = -1;
-									continue;
+								if($status[$n] !== 1){
+									$status[$n] = -1;
+									continue 2;
 								}
 								$res = (array) [
-									"serverStatus" => unserialize($this->serverStatus),
+									"serverStatus" => $this->serverStatus !== "" ? unserialize($this->serverStatus) : null,
 									"logger" => str_replace("\n", "\r\n", trim($this->logger->getMessages()))
 								];
 								$this->writePacket($client, $requestID, 0, serialize($res));
 								$this->response = "";
 								break;
 							case 3: //Login
-								if($this->{"status" . $n} !== 0){
-									$this->{"status" . $n} = -1;
-									continue;
+								if($status[$n] !== 0){
+									$status[$n] = -1;
+									continue 2;
 								}
 								if($payload === $this->password){
 									socket_getpeername($client, $addr, $port);
 									$this->response = "[INFO] Successful Rcon connection from: /$addr:$port";
 									$this->response = "";
 									$this->writePacket($client, $requestID, 2, "");
-									$this->{"status" . $n} = 1;
+									$status[$n] = 1;
 								}else{
-									$this->{"status" . $n} = -1;
+									$status[$n] = -1;
 									$this->writePacket($client, -1, 2, "");
-									continue;
+									continue 2;
 								}
 								break;
 							case 2: //Command
-								if($this->{"status" . $n} !== 1){
-									$this->{"status" . $n} = -1;
-									continue;
+								if($status[$n] !== 1){
+									$status[$n] = -1;
+									continue 2;
 								}
 								if(strlen($payload) > 0){
 									$this->cmd = ltrim($payload);
@@ -204,14 +230,21 @@ class RCONInstance extends Thread{
 						@socket_set_block($client);
 						@socket_read($client, 1);
 						@socket_close($client);
-						$this->{"status" . $n} = 0;
-						$this->{"client" . $n} = null;
+						$status[$n] = 0;
+						$clients[$n] = null;
 					}
 				}
 			}
 		}
-		unset($this->socket, $this->cmd, $this->response, $this->stop);
-		exit(0);
+
+		for($n = 0; $n < $this->maxClients; ++$n){
+			if($clients[$n] !== null){
+				@socket_close($clients[$n]);
+				$clients[$n] = null;
+			}
+		}
+		@socket_close($socket);
+		//旧代码在此 exit(0):线程内 exit 语义不可靠,改为正常 return 让线程终止
 	}
 
 	public function getThreadName(){

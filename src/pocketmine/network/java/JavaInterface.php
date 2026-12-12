@@ -59,16 +59,57 @@ class JavaInterface implements SourceInterface{
 	public function process(){
 		$work = false;
 		if(method_exists($this->thread, "step")){
-			$this->thread->step(); //shim:主线程非阻塞轮询
+			try{
+				$this->thread->step(); //shim:主线程非阻塞轮询
+			}catch(\Throwable $e){
+				$this->server->getLogger()->error("[Java] network step failed: " . $e->getMessage());
+				$this->server->getLogger()->logException($e);
+			}
 		}
 		while(($str = $this->thread->readThreadToMainPacket()) !== null){
 			$work = true;
-			$this->handleEvent((string)$str);
+			$str = (string)$str;
+			try{
+				$this->handleEvent($str);
+			}catch(\Throwable $e){
+				//单会话异常只断该会话,不能冒泡到 Network::processInterfaces
+				//触发 emergencyShutdown 注销整个 Java 接口、陪葬全部会话。
+				$this->server->getLogger()->error("[Java] session event failed: " . $e->getMessage());
+				$this->server->getLogger()->logException($e);
+				$parts = explode(" ", $str, 3);
+				if(isset($parts[1]) and is_numeric($parts[1])){
+					$this->forceCloseSession((int)$parts[1], "internal error");
+				}
+			}
 		}
-		foreach($this->sessions as $session){
-			$session->tick();
+		//tick 中会话可能自关闭并从注册表移除,遍历副本避免边改边走
+		foreach(array_values($this->sessions) as $session){
+			try{
+				$session->tick();
+			}catch(\Throwable $e){
+				$this->server->getLogger()->error("[Java] session tick failed for {$session->getUsername()}: " . $e->getMessage());
+				$this->server->getLogger()->logException($e);
+				$this->forceCloseSession($session->getSessionId(), "internal error");
+			}
 		}
 		return $work;
+	}
+
+	/**
+	 * 异常路径强制关闭单个会话:先走 JavaSession::close() 保存窗口/玩家数据/
+	 * 注销 ChunkLoader,再断 TCP;close 本身再抛错也不能拖垮接口。
+	 */
+	private function forceCloseSession(int $sessionId, string $reason){
+		try{
+			$this->closeSession($sessionId, $reason);
+		}catch(\Throwable $e){
+			$this->server->getLogger()->error("[Java] force close session $sessionId failed: " . $e->getMessage());
+			unset($this->sessions[$sessionId], $this->players[$sessionId]);
+		}
+		try{
+			$this->dropConnection($sessionId);
+		}catch(\Throwable $e){
+		}
 	}
 
 	private function handleEvent(string $str){
@@ -99,20 +140,30 @@ class JavaInterface implements SourceInterface{
 	}
 
 	/**
-	 * 会话主动结束(含 Player 摘除)
+	 * 会话结束的唯一入口(含 Player 摘除),幂等:
+	 * 未关闭的会话先委托 JavaSession::close() 做窗口写回/玩家数据保存/
+	 * ChunkLoader 注销;close() 末尾会回调本方法,第二次进入时会话已标记
+	 * closed,才真正从注册表摘除,避免递归与重复广播。
 	 */
 	public function closeSession($sessionId, $reason = "unknown reason"){
 		$sessionId = (int)$sessionId;
-		if(isset($this->sessions[$sessionId])){
-			$this->sessions[$sessionId]->despawnFromPe(); //PE 侧下线广播
-			$this->onJavaLeave($this->sessions[$sessionId]);
-			if(isset($this->players[$sessionId])){
-				$player = $this->players[$sessionId];
-				unset($this->identifiers[spl_object_id($player)]);
-				unset($this->players[$sessionId]);
-				$player->close($player->getLeaveMessage(), $reason);
-			}
-			unset($this->sessions[$sessionId]);
+		if(!isset($this->sessions[$sessionId])){
+			return;
+		}
+		$session = $this->sessions[$sessionId];
+		if(!$session->isClosed()){
+			$session->close();
+			return;
+		}
+		//先摘注册表再广播/关 Player,防回调重入时重复处理
+		unset($this->sessions[$sessionId]);
+		$session->despawnFromPe(); //PE 侧下线广播(内部幂等)
+		$this->onJavaLeave($session);
+		if(isset($this->players[$sessionId])){
+			$player = $this->players[$sessionId];
+			unset($this->identifiers[spl_object_id($player)]);
+			unset($this->players[$sessionId]);
+			$player->close($player->getLeaveMessage(), $reason);
 		}
 	}
 
@@ -366,14 +417,8 @@ class JavaInterface implements SourceInterface{
 	public function close(Player $player, $reason = "unknown reason"){
 		if(isset($this->identifiers[$h = spl_object_id($player)])){
 			$sessionId = $this->identifiers[$h];
-			unset($this->identifiers[$h]);
-			if(isset($this->players[$sessionId])){
-				unset($this->players[$sessionId]);
-			}
-			if(isset($this->sessions[$sessionId])){
-				unset($this->sessions[$sessionId]);
-			}
-			$this->dropConnection($sessionId);
+			//同样走统一关闭路径保存窗口/玩家数据,不能直接摘注册表丢弃会话
+			$this->forceCloseSession($sessionId, $reason);
 		}
 	}
 
@@ -384,6 +429,10 @@ class JavaInterface implements SourceInterface{
 	public function shutdown(){
 		if(!$this->shutdown){
 			$this->shutdown = true;
+			//停服/紧急停服前先逐个保存会话(窗口写回+玩家数据落盘),再关网络线程
+			foreach(array_keys($this->sessions) as $sessionId){
+				$this->forceCloseSession((int)$sessionId, "server shutdown");
+			}
 			$this->thread->pushMainToThreadPacket("Q");
 			$this->thread->quit();
 		}

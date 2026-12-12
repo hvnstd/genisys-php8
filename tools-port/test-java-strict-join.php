@@ -183,7 +183,7 @@ while(microtime(true) < $deadline and $joinPayload === null){
 			$s = new JavaBinaryStream($payload);
 			$dec->setThreshold($s->readVarInt());
 		}
-		if($id === 0x27){
+		if($id === 0x25){ // play.toClient login (join_game), 1.19.2 protocol 760; 0x26 is map
 			$joinPayload = $payload;
 		}
 	}
@@ -197,7 +197,7 @@ if($joinPayload === null){
 fwrite(STDOUT, "captured join_game: " . strlen($joinPayload) . " bytes\n");
 
 //按 protocol.json 严格解析
-$def = $proto["play"]["toClient"]["types"]["packet_login"]; // join_game(0x27)
+$def = $proto["play"]["toClient"]["types"]["packet_login"]; // join_game(0x25)
 $reader = new StrictReader();
 $s = new JavaBinaryStream($joinPayload);
 try{

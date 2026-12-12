@@ -30,6 +30,7 @@ use pocketmine\nbt\tag\CompoundTag;
 use pocketmine\nbt\tag\IntTag;
 use pocketmine\nbt\tag\LongTag;
 use pocketmine\nbt\tag\StringTag;
+use pocketmine\scheduler\FileWriteTask;
 use pocketmine\utils\LevelException;
 
 abstract class BaseLevelProvider implements LevelProvider{
@@ -123,7 +124,9 @@ abstract class BaseLevelProvider implements LevelProvider{
 			"Data" => $this->levelData
 		]));
 		$buffer = $nbt->writeCompressed();
-		file_put_contents($this->getPath() . "level.dat", $buffer);
+		if(!FileWriteTask::writeAtomically($this->getPath() . "level.dat", $buffer)){
+			$this->getServer()->getLogger()->error("Failed to save level.dat for level " . $this->getName());
+		}
 	}
 
 

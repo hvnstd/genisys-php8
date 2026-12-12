@@ -93,22 +93,38 @@ class SimpleTransactionGroup implements TransactionGroup{
 	 */
 	protected function matchItems(array &$needItems, array &$haveItems){
 		foreach($this->transactions as $key => $ts){
-			if($ts->getTargetItem()->getId() !== Item::AIR){
-				$needItems[] = $ts->getTargetItem();
+			if($ts->getSlot() < 0){
+				return false;
+			}
+			$targetItem = $ts->getTargetItem();
+			if($targetItem->getId() !== Item::AIR){
+				if($targetItem->getCount() < 1 or $targetItem->getCount() > $targetItem->getMaxStackSize()){
+					return false;
+				}
+				$needItems[] = $targetItem;
+			}elseif($targetItem->getCount() !== 0){
+				return false;
 			}
 			$checkSourceItem = $ts->getInventory()->getItem($ts->getSlot());
 			$sourceItem = $ts->getSourceItem();
-			if(!$checkSourceItem->deepEquals($sourceItem) or $sourceItem->getCount() !== $checkSourceItem->getCount()){
+			//The claimed source must still be exactly what the server has
+			//in the slot; id/damage are compared explicitly because
+			//deepEquals() falls back to NBT-only matching when both items
+			//carry a compound tag
+			if($checkSourceItem->getId() !== $sourceItem->getId() or $checkSourceItem->getDamage() !== $sourceItem->getDamage() or !$checkSourceItem->deepEquals($sourceItem) or $sourceItem->getCount() !== $checkSourceItem->getCount()){
 				return false;
 			}
 			if($sourceItem->getId() !== Item::AIR){
+				if($sourceItem->getCount() < 1){
+					return false;
+				}
 				$haveItems[] = $sourceItem;
 			}
 		}
 
 		foreach($needItems as $i => $needItem){
 			foreach($haveItems as $j => $haveItem){
-				if($needItem->deepEquals($haveItem)){
+				if($needItem->getId() === $haveItem->getId() and $needItem->getDamage() === $haveItem->getDamage() and $needItem->deepEquals($haveItem)){
 					$amount = min($needItem->getCount(), $haveItem->getCount());
 					$needItem->setCount($needItem->getCount() - $amount);
 					$haveItem->setCount($haveItem->getCount() - $amount);
@@ -130,7 +146,7 @@ class SimpleTransactionGroup implements TransactionGroup{
 		$haveItems = [];
 		$needItems = [];
 
-		return $this->matchItems($haveItems, $needItems) and count($haveItems) === 0 and count($needItems) === 0 and count($this->transactions) > 0;
+		return $this->matchItems($needItems, $haveItems) and count($haveItems) === 0 and count($needItems) === 0 and count($this->transactions) > 0;
 	}
 
 	public function execute(){
@@ -150,8 +166,24 @@ class SimpleTransactionGroup implements TransactionGroup{
 			return false;
 		}
 
+		$applied = [];
 		foreach($this->transactions as $transaction){
-			$transaction->getInventory()->setItem($transaction->getSlot(), $transaction->getTargetItem());
+			if(!$transaction->getInventory()->setItem($transaction->getSlot(), $transaction->getTargetItem())){
+				//A slot change was refused (e.g. by an event listener).
+				//Roll back the slots already changed so the group stays
+				//all-or-nothing instead of duplicating or eating items.
+				foreach($applied as $done){
+					$done->getInventory()->setItem($done->getSlot(), $done->getSourceItem());
+				}
+				foreach($this->inventories as $inventory){
+					if($inventory instanceof PlayerInventory){
+						$inventory->sendArmorContents($this->getSource());
+					}
+					$inventory->sendContents($this->getSource());
+				}
+				return false;
+			}
+			$applied[] = $transaction;
 		}
 
 		$this->hasExecuted = true;

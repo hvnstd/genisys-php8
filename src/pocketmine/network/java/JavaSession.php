@@ -123,6 +123,8 @@ class JavaSession implements ChunkLoader{
 	private $worldReady = false;
 	/** @var array 已发送区块 "x,z" => true(真实)/1(空占位) */
 	private $sentChunks = [];
+	/** @var array 区块异步序列化请求序号 "x,z" => int,防旧结果覆盖新内容 */
+	private $chunkRequestSeq = [];
 	/** @var float[] 出生点(x,y,z) */
 	private $spawnPoint = [128.5, 64.0, 128.5];
 	/** @var int|null ChunkLoader id;构造时由 Level::generateChunkLoaderId 分配(其内部调 getLoaderId 判空,故 getter 不可回调它) */
@@ -265,6 +267,30 @@ class JavaSession implements ChunkLoader{
 	/** @var array|null 箱子窗口:27 格 + PE tile 坐标 key */
 	private $chestGrid = null;
 	private $chestPos = null;
+	/** @var array|null 开箱时快照(Java 槽位),关闭时逐格 diff 合并写回 */
+	private $chestSnapshot = null;
+	/** @var array|null 酿造台开窗快照(Java 槽位),同上 */
+	private $brewSnapshot = null;
+	/** @var int 游戏模式 0=生存 1=创造(持久化) */
+	private $gamemode = 0;
+	/** @var bool 客户端状态(此前为动态属性) */
+	private $sneaking = false;
+	private $sprinting = false;
+	private $sleeping = false;
+	private $allowFlight = false;
+	private $onGround = true;
+	/** @var bool 玩家数据已加载(防 startGame 重入覆盖) */
+	private $playerDataLoaded = false;
+	/** @var array|null 存档位置候选 [x,y,z],startGame 校验区块后采用 */
+	private $savedPosition = null;
+	/** @var int tick 计数(周期性保存玩家数据用) */
+	private $tickCount = 0;
+	/** @var float 上次接受位置包的时间(速度校验) */
+	private $lastPositionTime = 0.0;
+	/** @var float 上次发送位置纠正包的时间(防洪泛) */
+	private $lastPositionCorrection = 0.0;
+	/** @var int[] 容器占用锁:坐标 key => sessionId(Java 会话间互斥,PE 玩家不在此列) */
+	private static $containerLocks = [];
 	/** @var int 熔炉写回 PE tile 的节流计数 */
 	private $furnaceSaveTick = 0;
 	/** @var float */
@@ -680,7 +706,28 @@ class JavaSession implements ChunkLoader{
 	/**
 	 * 客户端位置更新:脚下落伤害
 	 */
-	private function handlePosition(float $x, float $y, float $z, bool $onGround){
+	private function handlePosition(float $x, float $y, float $z, bool $onGround) : bool{
+		//底线校验:非有限值/明显越界直接拒绝,不更新权威位置
+		if(!is_finite($x) or !is_finite($y) or !is_finite($z)
+			or abs($x) > 30000000.0 or abs($z) > 30000000.0 or $y < -64.0 or $y > 512.0){
+			$this->sendPositionCorrection();
+			return false;
+		}
+		$now = microtime(true);
+		if($this->spawned and $this->ridingEid === null and $this->lastPositionTime > 0.0){
+			$dx = $x - $this->position[0];
+			$dy = $y - $this->position[1];
+			$dz = $z - $this->position[2];
+			$dist = sqrt($dx * $dx + $dy * $dy + $dz * $dz);
+			//宽松阈值:16 格瞬时余量 + 80 格/秒(覆盖疾跑/创造飞行/鞘翅/高速下落),
+			//只拦明显传送作弊;elapsed 上限 2 秒防长时间无包后一次跳很远
+			$elapsed = min(2.0, max(0.0, $now - $this->lastPositionTime));
+			if($dist > 16.0 + $elapsed * 80.0){
+				$this->sendPositionCorrection();
+				return false;
+			}
+		}
+		$this->lastPositionTime = $now;
 		$this->position = [$x, $y, $z];
 		//下落途中入水/岩浆/蛛网:重置落点(原版行为,液体缓冲摔伤)
 		if(!$onGround and $this->fallStartY !== null){
@@ -726,6 +773,29 @@ class JavaSession implements ChunkLoader{
 			}
 		}
 		$this->lastOnGround = $onGround;
+		$this->onGround = $onGround;
+		return true;
+	}
+
+	/**
+	 * 位置被拒绝时把客户端拉回服务端权威位置(1 秒至多一次)
+	 */
+	private function sendPositionCorrection(){
+		$now = microtime(true);
+		if($now - $this->lastPositionCorrection < 1.0){
+			return;
+		}
+		$this->lastPositionCorrection = $now;
+		$body = new JavaBinaryStream();
+		$body->writeDouble($this->position[0]);
+		$body->writeDouble($this->position[1]);
+		$body->writeDouble($this->position[2]);
+		$body->writeFloat($this->yaw);
+		$body->writeFloat($this->pitch);
+		$body->writeByte(0);
+		$body->writeVarInt(mt_rand(2, 1000000));
+		$body->writeBool(false);
+		$this->sendPacket(0x39, $body->getBuffer()); //position teleport
 	}
 
 	/**
@@ -779,7 +849,7 @@ class JavaSession implements ChunkLoader{
 		$p->writeVarInt(0); //dimension: overworld=0
 		$p->writeString("minecraft:overworld"); //dimension name
 		$p->writeLong(0); //hashed seed
-		$p->writeUByte(0); //gamemode: survival
+		$p->writeUByte($this->gamemode); //gamemode
 		$p->writeByte(-1); //previous gamemode
 		$p->writeBool(false); //is debug
 		$p->writeBool(false); //is flat
@@ -1077,22 +1147,21 @@ class JavaSession implements ChunkLoader{
 	 * 生成掉落物实体(1.19.2 spawn_entity,type=44 item,metadata 8 为 ItemStack)
 	 */
 	private function spawnDrop(float $x, float $y, float $z, int $itemId, int $count){
-		$eid = ++$this->nextDropEid;
-		//原版拾取延迟:生成后 10 tick(0.5s)内不可被拾取
-		$this->drops[$eid] = [$x, $y, $z, $itemId, $count, microtime(true) + 0.5];
-
-		//PE 侧同步掉落(Java 丢的物品 PE 玩家能捡)
+		//单一权威:只生成 PE 掉落物实体。Java 侧经 tickPeEntities 同步看到它,
+		//走近拾取也走那条链(PE 实体移除后进 Java 背包);PE 玩家同样可拾。
+		//此前同时生成 Java 本地掉落 + PE 掉落,两份可分别拾取=复制。
 		$level = Server::getInstance()->getDefaultLevel();
-		if($level !== null){
-			$peItem = self::javaToPeItem([$itemId, $count]);
-			if($peItem !== null and $peItem->getId() !== 0){
-				try{
-					$level->dropItem(new \pocketmine\math\Vector3($x, $y, $z), $peItem, null, 10);
-				}catch(\Throwable $e){
-				}
+		$peItem = self::javaToPeItem([$itemId, $count]);
+		if($level !== null and $peItem->getId() !== 0){
+			try{
+				$level->dropItem(new \pocketmine\math\Vector3($x, $y, $z), $peItem, null, 10);
+				return;
+			}catch(\Throwable $e){
 			}
 		}
-
+		//PE 无法表示该物品时才退回 Java 本地掉落(单份,无 PE 副本)
+		$eid = ++$this->nextDropEid;
+		$this->drops[$eid] = [$x, $y, $z, $itemId, $count, microtime(true) + 0.5];
 		$p = new JavaBinaryStream();
 		$p->writeVarInt($eid);
 		$p->writeUUID(md5("Drop:$eid:" . microtime(true)));
@@ -1108,18 +1177,15 @@ class JavaSession implements ChunkLoader{
 		$p->writeShort(0); //vel y
 		$p->writeShort(0); //vel z
 		$this->sendPacket(0x00, $p->getBuffer()); //spawn_entity
-
-		//entity_metadata: index 8 = ItemStack(slot)
 		$m = new JavaBinaryStream();
 		$m->writeVarInt($eid);
-		//index 8 = ItemStack(slot);1.19.2 的 index/type 都是 varint
 		$m->writeByte(8);
 		$m->writeVarInt(6); //metadata type: slot
 		$m->writeBool(true); //present
 		$m->writeVarInt($itemId);
 		$m->writeByte($count);
 		$m->writeByte(0); //optionalNbt: TAG_End = 无 NBT
-		$m->writeByte(0xff); //metadata 结束标记(1.19.x 定长 255)
+		$m->writeByte(0xff); //metadata 结束标记
 		$this->sendPacket(0x50, $m->getBuffer()); //entity_metadata
 	}
 
@@ -1342,38 +1408,10 @@ class JavaSession implements ChunkLoader{
 	 */
 	private function pickUp(string $javaName, int $count){
 		$itemId = JavaBlockMap::blockItemId($javaName);
-		if($itemId === null){
+		if($itemId === null or $count <= 0){
 			return;
 		}
-		for($i = 36; $i <= 44; ++$i){
-			if(isset($this->inventory[$i]) and $this->inventory[$i][0] === $itemId and $this->inventory[$i][1] < 64 and !isset($this->inventory[$i][2])){
-				$this->inventory[$i][1] = min(64, $this->inventory[$i][1] + $count);
-				$this->sendInventory($i);
-				return;
-			}
-		}
-		for($i = 36; $i <= 44; ++$i){
-			if(!isset($this->inventory[$i])){
-				$this->inventory[$i] = [$itemId, $count];
-				$this->sendInventory($i);
-				return;
-			}
-		}
-		//满了放主背包 9-35
-		for($i = 9; $i <= 35; ++$i){
-			if(isset($this->inventory[$i]) and $this->inventory[$i][0] === $itemId and $this->inventory[$i][1] < 64 and !isset($this->inventory[$i][2])){
-				$this->inventory[$i][1] = min(64, $this->inventory[$i][1] + $count);
-				$this->sendInventory($i);
-				return;
-			}
-		}
-		for($i = 9; $i <= 35; ++$i){
-			if(!isset($this->inventory[$i])){
-				$this->inventory[$i] = [$itemId, $count];
-				$this->sendInventory($i);
-				return;
-			}
-		}
+		$this->addToInventory([$itemId, $count]);
 	}
 
 	/**
@@ -1538,22 +1576,43 @@ class JavaSession implements ChunkLoader{
 	}
 
 	private function setWindowSlot(int $slot, ?array $item){
+		if($slot < 0){
+			return;
+		}
 		if($this->windowId === 4){
-			if($slot <= 4){
+			if($slot >= 0 and $slot <= 4){
 				if(!isset($this->tempSlots[4])){
 					$this->tempSlots[4] = [];
 				}
 				$this->tempSlots[4][$slot] = $item;
+				return;
+			}
+			//背包区必须与 getWindowSlot 对称写回,否则拿起物品时槽位不清=复制
+			$s2 = $slot - 5;
+			if($s2 >= 0 and $s2 < 27){
+				$this->inventory[9 + $s2] = $item;
+			}elseif($s2 >= 27 and $s2 < 36){
+				$this->inventory[36 + ($s2 - 27)] = $item;
 			}
 			return;
 		}
 		if($this->windowId === 5 or $this->windowId === 6){
 			$cap = 2;
-			if($slot < $cap){
+			if($slot >= 0 and $slot < $cap){
 				if(!isset($this->tempSlots[$this->windowId])){
 					$this->tempSlots[$this->windowId] = [];
 				}
 				$this->tempSlots[$this->windowId][$slot] = $item;
+				return;
+			}
+			if($this->windowId === 6 and $slot === 2){
+				return; //铁砧输出槽只读
+			}
+			$s2 = $slot - ($this->windowId === 6 ? 3 : 2);
+			if($s2 >= 0 and $s2 < 27){
+				$this->inventory[9 + $s2] = $item;
+			}elseif($s2 >= 27 and $s2 < 36){
+				$this->inventory[36 + ($s2 - 27)] = $item;
 			}
 			return;
 		}
@@ -1623,18 +1682,107 @@ class JavaSession implements ChunkLoader{
 	}
 
 	/**
+	 * 容器占用锁(Java 会话间):同一坐标同时只允许一个 Java 会话打开,
+	 * 防双人同开一箱各拿一份快照。PE 玩家不受此锁约束(见 mergeContainerSave)。
+	 */
+	private function acquireContainerLock(string $pos) : bool{
+		if(isset(self::$containerLocks[$pos]) and self::$containerLocks[$pos] !== $this->sessionId){
+			return false;
+		}
+		self::$containerLocks[$pos] = $this->sessionId;
+		return true;
+	}
+
+	private function releaseContainerLock(?string $pos){
+		if($pos !== null and isset(self::$containerLocks[$pos]) and self::$containerLocks[$pos] === $this->sessionId){
+			unset(self::$containerLocks[$pos]);
+		}
+	}
+
+	private function releaseAllContainerLocks(){
+		foreach(self::$containerLocks as $pos => $owner){
+			if($owner === $this->sessionId){
+				unset(self::$containerLocks[$pos]);
+			}
+		}
+	}
+
+	/** 两个 Java 槽位 [itemId,count,tag?] 是否等价 */
+	private static function sameJavaSlot($a, $b) : bool{
+		if($a === null or $b === null){
+			return $a === $b;
+		}
+		if((int)$a[0] !== (int)$b[0] or (int)$a[1] !== (int)$b[1]){
+			return false;
+		}
+		return json_encode($a[2] ?? null) === json_encode($b[2] ?? null);
+	}
+
+	/**
+	 * 容器快照合并写回(箱子/酿造台共用):逐格 diff,只写本会话改过的格子。
+	 * - 未改格子不触碰 tile:不可翻译物品、>64 堆叠、PE 玩家期间放入的物品都不会被抹掉;
+	 * - 本会话改过且 tile 仍是开窗快照:正常写回;
+	 * - 双方都改过同一格:tile 现值优先(不覆盖),本会话放入的物品退回背包;
+	 *   本会话已取走的物品无法可靠追回(可能已消耗/放置),属残留风险。
+	 * $tiles 为 PE tile 数组(双箱两个),每 tile 27 格与 $grid 顺序对应;
+	 * 酿造台传单 tile 且 $slotsPerTile=5。
+	 */
+	private function mergeContainerSave(array $grid, ?array $snapshot, array $tiles, int $slotsPerTile){
+		foreach($tiles as $ti => $t){
+			try{
+				$inv = $t->getRealInventory();
+			}catch(\Throwable $e){
+				continue;
+			}
+			for($i = 0; $i < $slotsPerTile; ++$i){
+				$idx = $ti * $slotsPerTile + $i;
+				$slot = $grid[$idx] ?? null;
+				$snap = $snapshot !== null ? ($snapshot[$idx] ?? null) : null;
+				if($snapshot !== null and self::sameJavaSlot($slot, $snap)){
+					continue; //本会话未改:不触碰,保留 tile 现值
+				}
+				try{
+					$currentPe = $inv->getItem($i);
+					$currentJava = ($currentPe !== null and $currentPe->getId() !== 0 and $currentPe->getCount() > 0)
+						? self::javaItemOf($currentPe) : null;
+					$tileOccupied = $currentPe !== null and $currentPe->getId() !== 0 and $currentPe->getCount() > 0;
+					//tile 现值与快照不一致 = 外部改过(含不可翻译物品占位)
+					$externalChanged = $tileOccupied !== ($snap !== null)
+						or ($tileOccupied and $currentJava === null)
+						or !self::sameJavaSlot($currentJava, $snap);
+					if($externalChanged and !self::sameJavaSlot($slot, $currentJava)){
+						if($slot !== null){
+							$this->addToInventory($slot); //放入的物品退回,不覆盖 tile
+						}
+						continue;
+					}
+					$inv->setItem($i, $slot !== null ? self::javaToPeItem($slot) : \pocketmine\item\Item::get(0, 0, 0));
+				}catch(\Throwable $e){
+				}
+			}
+		}
+	}
+
+	/**
 	 * 打开 PE 世界的箱子(windowId=3);双箱自动合并为 generic_9x6(54 格)
 	 */
 	private function openChest(int $x, int $y, int $z) : bool{
 		$level = Server::getInstance()->getDefaultLevel();
-		if($level === null){
+		if($level === null or !$this->canInteractAt($x, $y, $z)){
 			return false;
 		}
 		$tile = $level->getTile(new \pocketmine\math\Vector3($x, $y, $z));
-		if(!($tile instanceof \pocketmine\tile\Chest)){
+		if(!($tile instanceof \pocketmine\tile\Chest) or $tile->closed){
 			return false;
 		}
+		$pos = "$x,$y,$z";
+		if(isset(self::$containerLocks[$pos]) and self::$containerLocks[$pos] !== $this->sessionId){
+			return false; //已被其他 Java 会话打开
+		}
 		$this->closeWindow();
+		if(!$this->acquireContainerLock($pos)){
+			return false;
+		}
 		$tiles = [$tile];
 		//双箱:副箱内容接到 27-53
 		if($tile->isPaired()){
@@ -1646,9 +1794,17 @@ class JavaSession implements ChunkLoader{
 			}catch(\Throwable $e){
 			}
 		}
+		//双箱副箱坐标一并加锁,防从另一半打开同一双箱
+		if(count($tiles) > 1){
+			$pairPos = ((int)$tiles[1]->x) . "," . ((int)$tiles[1]->y) . "," . ((int)$tiles[1]->z);
+			if(!$this->acquireContainerLock($pairPos)){
+				$this->releaseContainerLock($pos);
+				return false;
+			}
+		}
 		$slots = count($tiles) * 27;
 		$this->chestGrid = array_fill(0, $slots, null);
-		$this->chestPos = "$x,$y,$z";
+		$this->chestPos = $pos;
 		foreach($tiles as $ti => $t){
 			try{
 				foreach($t->getRealInventory()->getContents() as $slot => $item){
@@ -1660,6 +1816,7 @@ class JavaSession implements ChunkLoader{
 			}catch(\Throwable $e){
 			}
 		}
+		$this->chestSnapshot = $this->chestGrid;
 		$this->windowId = 3;
 		$this->carriedItem = null;
 		++$this->windowStateId;
@@ -1679,11 +1836,19 @@ class JavaSession implements ChunkLoader{
 		if($this->chestGrid === null or $this->chestPos === null){
 			return;
 		}
-		list($x, $y, $z) = explode(",", $this->chestPos);
+		$grid = $this->chestGrid;
+		$snapshot = $this->chestSnapshot;
+		$pos = $this->chestPos;
+		//先清状态防重入(closeWindow/close 多路径调用只生效一次)
+		$this->chestGrid = null;
+		$this->chestSnapshot = null;
+		$this->chestPos = null;
+		list($x, $y, $z) = explode(",", $pos);
 		$level = Server::getInstance()->getDefaultLevel();
+		$tiles = [];
 		if($level !== null){
 			$tile = $level->getTile(new \pocketmine\math\Vector3((int)$x, (int)$y, (int)$z));
-			if($tile instanceof \pocketmine\tile\Chest){
+			if($tile instanceof \pocketmine\tile\Chest and !$tile->closed){
 				$tiles = [$tile];
 				if($tile->isPaired()){
 					try{
@@ -1694,23 +1859,30 @@ class JavaSession implements ChunkLoader{
 					}catch(\Throwable $e){
 					}
 				}
-				foreach($tiles as $ti => $t){
-					try{
-						$inv = $t->getRealInventory();
-						$inv->clearAll();
-						for($i = 0; $i < 27; ++$i){
-							$slot = $this->chestGrid[$ti * 27 + $i] ?? null;
-							if($slot !== null){
-								$inv->setItem($i, self::javaToPeItem($slot));
-							}
-						}
-					}catch(\Throwable $e){
-					}
-				}
 			}
 		}
-		$this->chestGrid = null;
-		$this->chestPos = null;
+		if($tiles === []){
+			//箱子已被挖掉/世界不可用:本会话改动过的格子物品退回背包,不蒸发;
+			//未改格子的物品随箱子破坏走 PE 原生掉落,不重复退回
+			foreach($grid as $idx => $slot){
+				if($slot !== null and ($snapshot === null or !self::sameJavaSlot($slot, $snapshot[$idx] ?? null))){
+					$this->addToInventory($slot);
+				}
+			}
+		}else{
+			$this->mergeContainerSave($grid, $snapshot, $tiles, 27);
+			//双箱副箱在打开期间消失:超出 tile 覆盖范围的改动格子退回背包
+			for($idx = count($tiles) * 27; $idx < count($grid); ++$idx){
+				$slot = $grid[$idx] ?? null;
+				if($slot !== null and ($snapshot === null or !self::sameJavaSlot($slot, $snapshot[$idx] ?? null))){
+					$this->addToInventory($slot);
+				}
+			}
+			foreach($tiles as $t){
+				$this->releaseContainerLock(((int)$t->x) . "," . ((int)$t->y) . "," . ((int)$t->z));
+			}
+		}
+		$this->releaseContainerLock($pos);
 	}
 
 	/**
@@ -1721,16 +1893,19 @@ class JavaSession implements ChunkLoader{
 		$count = max(1, (int)$slot[1]);
 		$peItem = null;
 		if($name !== null){
-			$stateId = JavaBlockMap::defaultState($name);
-			if($stateId !== null){
-				$cells = JavaBlockMap::peFromState($stateId, 0.0);
-				$pe = $cells[0] ?? [0, 0, 0, 1, 0];
-				$peItem = \pocketmine\item\Item::get($pe[3], $pe[4], $count);
+			//容器写回优先物品形态反查(wheat/cake/bed/door 等不能偷换成方块形态)
+			$pe = JavaBlockMap::javaNameToPeItem($name);
+			if($pe !== null){
+				$peItem = \pocketmine\item\Item::get($pe[0], $pe[1], $count);
 			}else{
-				//纯物品:PE_ITEMS/PE_DYES 反查
-				$pe = JavaBlockMap::javaNameToPeItem($name);
-				if($pe !== null){
-					$peItem = \pocketmine\item\Item::get($pe[0], $pe[1], $count);
+				$stateId = JavaBlockMap::defaultState($name);
+				if($stateId !== null){
+					$cells = JavaBlockMap::peFromState($stateId, 0.0);
+					if($cells !== []){
+						$pe = $cells[0];
+						$peItem = \pocketmine\item\Item::get($pe[3], $pe[4], $count);
+					}
+					//未知/拒绝的方块:丢弃,不再兜底变石头
 				}
 			}
 		}
@@ -1839,16 +2014,23 @@ class JavaSession implements ChunkLoader{
 	 */
 	private function openBrewingStand(int $x, int $y, int $z) : bool{
 		$level = Server::getInstance()->getDefaultLevel();
-		if($level === null){
+		if($level === null or !$this->canInteractAt($x, $y, $z)){
 			return false;
 		}
 		$tile = $level->getTile(new \pocketmine\math\Vector3($x, $y, $z));
-		if(!($tile instanceof \pocketmine\tile\BrewingStand)){
+		if(!($tile instanceof \pocketmine\tile\BrewingStand) or $tile->closed){
+			return false;
+		}
+		$pos = "$x,$y,$z";
+		if(isset(self::$containerLocks[$pos]) and self::$containerLocks[$pos] !== $this->sessionId){
 			return false;
 		}
 		$this->closeWindow();
-		$this->tempSlots[4] = [];
-		$this->brewPos = "$x,$y,$z";
+		if(!$this->acquireContainerLock($pos)){
+			return false;
+		}
+		$this->tempSlots[4] = array_fill(0, 5, null);
+		$this->brewPos = $pos;
 		try{
 			foreach($tile->getRealInventory()->getContents() as $slot => $item){
 				if((int)$slot > 4){
@@ -1858,6 +2040,7 @@ class JavaSession implements ChunkLoader{
 			}
 		}catch(\Throwable $e){
 		}
+		$this->brewSnapshot = $this->tempSlots[4];
 		$this->windowId = 4;
 		$this->carriedItem = null;
 		++$this->windowStateId;
@@ -1871,33 +2054,33 @@ class JavaSession implements ChunkLoader{
 	}
 
 	/**
-	 * 酿造台关闭:写回 PE tile
+	 * 酿造台关闭:合并写回 PE tile(只写改过的格子),并清空临时槽防重复退回
 	 */
 	private function saveBrewingStand(){
-		if(!isset($this->tempSlots[4])){
+		if(!isset($this->tempSlots[4]) or $this->brewPos === null){
 			return;
 		}
-		//酿造台坐标记在 tempSlots 元信息:复用 chestPos 思路——存 $this->brewPos
-		if($this->brewPos === null){
-			return;
-		}
-		list($x, $y, $z) = explode(",", $this->brewPos);
+		$grid = $this->tempSlots[4];
+		$snapshot = $this->brewSnapshot;
+		$pos = $this->brewPos;
+		//先清状态:close() 的 tempSlots 遍历不会再把酿造台物品退回背包(重复退回根源)
+		unset($this->tempSlots[4]);
+		$this->brewSnapshot = null;
+		$this->brewPos = null;
+		list($x, $y, $z) = explode(",", $pos);
 		$level = Server::getInstance()->getDefaultLevel();
-		if($level !== null){
-			$tile = $level->getTile(new \pocketmine\math\Vector3((int)$x, (int)$y, (int)$z));
-			if($tile instanceof \pocketmine\tile\BrewingStand){
-				try{
-					$inv = $tile->getRealInventory();
-					$inv->clearAll();
-					foreach($this->tempSlots[4] as $slot => $item){
-						if($item !== null and (int)$slot <= 4){
-							$inv->setItem((int)$slot, self::javaToPeItem($item));
-						}
-					}
-				}catch(\Throwable $e){
+		$tile = $level !== null ? $level->getTile(new \pocketmine\math\Vector3((int)$x, (int)$y, (int)$z)) : null;
+		if($tile instanceof \pocketmine\tile\BrewingStand and !$tile->closed){
+			$this->mergeContainerSave($grid, $snapshot, [$tile], 5);
+		}else{
+			//酿造台已被挖掉:改动过的格子退回背包,未改的随破坏走 PE 掉落
+			foreach($grid as $idx => $slot){
+				if($slot !== null and ($snapshot === null or !self::sameJavaSlot($slot, $snapshot[$idx] ?? null))){
+					$this->addToInventory($slot);
 				}
 			}
 		}
+		$this->releaseContainerLock($pos);
 	}
 
 	/**
@@ -2120,6 +2303,9 @@ class JavaSession implements ChunkLoader{
 	 * 关闭当前窗口,网格里的物品退回背包
 	 */
 	private function closeWindow(){
+		if($this->windowId === 2){
+			$this->flushFurnaces(); //熔炉合并写回 + 释放锁(关窗后由 PE tile 继续熔炼)
+		}
 		if($this->windowId === 3){
 			$this->saveChest(); //箱子内容写回 PE tile
 		}
@@ -2158,25 +2344,49 @@ class JavaSession implements ChunkLoader{
 	private function addToInventory(array $item){
 		$id = (int)$item[0];
 		$count = (int)$item[1];
+		if($id <= 0 or $count <= 0){
+			return;
+		}
+		$tag = $item[2] ?? null;
 		$order = array_merge(range(36, 44), range(9, 35));
+		//先叠加到已有同类无 NBT 堆叠
+		if($tag === null){
+			foreach($order as $i){
+				if(isset($this->inventory[$i]) and $this->inventory[$i][0] === $id and $this->inventory[$i][1] < 64 and !isset($this->inventory[$i][2])){
+					$move = min($count, 64 - $this->inventory[$i][1]);
+					$this->inventory[$i][1] += $move;
+					$count -= $move;
+					if($count <= 0){
+						$this->sendWindowItemsIfOpen();
+						return;
+					}
+				}
+			}
+		}
+		//再找空位,按 64 拆分;NBT 物品整组保留 tag 不拆不叠
 		foreach($order as $i){
-			if(isset($this->inventory[$i]) and $this->inventory[$i][0] === $id and $this->inventory[$i][1] < 64 and !isset($this->inventory[$i][2]) and !isset($item[2])){
-				$move = min($count, 64 - $this->inventory[$i][1]);
-				$this->inventory[$i][1] += $move;
-				$count -= $move;
+			if(!isset($this->inventory[$i])){
+				$put = $tag !== null ? $count : min(64, $count);
+				$this->inventory[$i] = $tag !== null ? [$id, $put, $tag] : [$id, $put];
+				$count -= $put;
 				if($count <= 0){
 					$this->sendWindowItemsIfOpen();
 					return;
 				}
 			}
 		}
-		foreach($order as $i){
-			if(!isset($this->inventory[$i])){
-				$this->inventory[$i] = [$id, $count];
-				$this->sendWindowItemsIfOpen();
-				return;
+		//背包满:剩余掉到脚下(PE 单一权威掉落),不蒸发
+		if($count > 0){
+			$level = Server::getInstance()->getDefaultLevel();
+			$peItem = self::javaToPeItem($tag !== null ? [$id, $count, $tag] : [$id, $count]);
+			if($level !== null and $peItem->getId() !== 0){
+				try{
+					$level->dropItem(new \pocketmine\math\Vector3($this->position[0], $this->position[1] + 0.5, $this->position[2]), $peItem, null, 10);
+				}catch(\Throwable $e){
+				}
 			}
 		}
+		$this->sendWindowItemsIfOpen();
 	}
 
 	private function sendWindowItemsIfOpen(){
@@ -2246,6 +2456,11 @@ class JavaSession implements ChunkLoader{
 				}
 				$this->carriedItem = null;
 			}
+			$this->finishWindowClick();
+			return;
+		}
+		//越界槽位直接忽略,防 carried 被写入不存在的槽位蒸发
+		if($slot < 0 or $slot >= $this->windowSlotCount()){
 			$this->finishWindowClick();
 			return;
 		}
@@ -2414,6 +2629,9 @@ class JavaSession implements ChunkLoader{
 	}
 
 	private function finishWindowClick(){
+		if($this->windowId === 2 and $this->furnacePos !== null){
+			$this->syncFurnaceState($this->furnacePos); //点击改动立即合并同步到 tile
+		}
 		if($this->windowId !== 2){
 			$this->recomputeCraftResult();
 		}
@@ -2424,30 +2642,44 @@ class JavaSession implements ChunkLoader{
 	/**
 	 * 打开熔炉窗口(menu type 13,39 槽:0 输入/1 燃料/2 输出/3-29 主背包/30-38 快捷栏)
 	 */
-	private function openFurnace(int $x, int $y, int $z){
-		$this->closeWindow(); //旧窗口写回/退回,防物品丢失
+	private function openFurnace(int $x, int $y, int $z) : bool{
+		$level = Server::getInstance()->getDefaultLevel();
+		if($level === null or !$this->canInteractAt($x, $y, $z)){
+			return false;
+		}
+		$tile = $level->getTile(new \pocketmine\math\Vector3($x, $y, $z));
+		if(!($tile instanceof \pocketmine\tile\Furnace) or $tile->closed){
+			return false;
+		}
 		$key = "$x,$y,$z";
+		if(isset(self::$containerLocks[$key]) and self::$containerLocks[$key] !== $this->sessionId){
+			return false;
+		}
+		$this->closeWindow(); //旧窗口写回/退回,防物品丢失
+		if(!$this->acquireContainerLock($key)){
+			return false;
+		}
 		if(!isset($this->furnaces[$key])){
 			$this->furnaces[$key] = [
 				"input" => null, "fuel" => null, "output" => null,
 				"burn" => 0, "maxBurn" => 0, "cook" => 0,
+				"synced" => ["input" => null, "fuel" => null, "output" => null],
 			];
 			//从 PE tile 读入已有内容(PE 玩家放的煤/矿)
-			$level = Server::getInstance()->getDefaultLevel();
-			if($level !== null){
-				$tile = $level->getTile(new \pocketmine\math\Vector3($x, $y, $z));
-				if($tile instanceof \pocketmine\tile\Furnace){
-					try{
-						foreach($tile->getRealInventory()->getContents() as $slot => $item){
-							$j = self::javaItemOf($item);
-							if($j !== null){
-								$this->furnaces[$key][["input", "fuel", "output"][(int)$slot] ?? "input"] = $j;
-							}
-						}
-					}catch(\Throwable $e){
+			try{
+				foreach($tile->getRealInventory()->getContents() as $slot => $item){
+					$j = self::javaItemOf($item);
+					if($j !== null){
+						$this->furnaces[$key][["input", "fuel", "output"][(int)$slot] ?? "input"] = $j;
 					}
 				}
+			}catch(\Throwable $e){
 			}
+			$this->furnaces[$key]["synced"] = [
+				"input" => $this->furnaces[$key]["input"],
+				"fuel" => $this->furnaces[$key]["fuel"],
+				"output" => $this->furnaces[$key]["output"],
+			];
 		}
 		$this->windowId = 2;
 		$this->furnacePos = $key;
@@ -2459,6 +2691,73 @@ class JavaSession implements ChunkLoader{
 		$p->writeString(json_encode(["text" => "Furnace"], JSON_UNESCAPED_UNICODE));
 		$this->sendPacket(0x2d, $p->getBuffer()); //open_window
 		$this->sendWindowItems();
+		return true;
+	}
+
+	/**
+	 * 熔炉状态与 PE tile 逐格合并同步(与 mergeContainerSave 同策略):
+	 * 本会话未改的格子采纳 tile 现值(PE 玩家取放不被回滚);
+	 * 改过且 tile 未变的格子写回;双方都改的格子 tile 优先,放入物退回背包。
+	 * 注:PE tile 自身 onUpdate 熔炼与 Java 状态机并行的问题无法在此完全消除
+	 * (PE 认识的配方仍可能双熔),锁只防 Java 会话间互斥。
+	 */
+	private function syncFurnaceState(string $key){
+		if(!isset($this->furnaces[$key])){
+			return;
+		}
+		$level = Server::getInstance()->getDefaultLevel();
+		if($level === null){
+			return;
+		}
+		list($fx, $fy, $fz) = explode(",", $key);
+		$tile = $level->getTile(new \pocketmine\math\Vector3((int)$fx, (int)$fy, (int)$fz));
+		if(!($tile instanceof \pocketmine\tile\Furnace) or $tile->closed){
+			return;
+		}
+		$state = &$this->furnaces[$key];
+		if(!isset($state["synced"]) or !is_array($state["synced"])){
+			$state["synced"] = ["input" => $state["input"], "fuel" => $state["fuel"], "output" => $state["output"]];
+		}
+		try{
+			$inv = $tile->getRealInventory();
+			foreach(["input" => 0, "fuel" => 1, "output" => 2] as $g => $slotIdx){
+				$snap = $state["synced"][$g] ?? null;
+				$ours = $state[$g];
+				$currentPe = $inv->getItem($slotIdx);
+				$tileOccupied = $currentPe !== null and $currentPe->getId() !== 0 and $currentPe->getCount() > 0;
+				$currentJava = $tileOccupied ? self::javaItemOf($currentPe) : null;
+				if(self::sameJavaSlot($ours, $snap)){
+					$state[$g] = $currentJava; //未改:采纳 tile 现值
+					continue;
+				}
+				$externalChanged = $tileOccupied !== ($snap !== null)
+					or ($tileOccupied and $currentJava === null)
+					or !self::sameJavaSlot($currentJava, $snap);
+				if($externalChanged and !self::sameJavaSlot($ours, $currentJava)){
+					if($ours !== null){
+						$this->addToInventory($ours);
+					}
+					$state[$g] = $currentJava;
+					continue;
+				}
+				$inv->setItem($slotIdx, $ours !== null ? self::javaToPeItem($ours) : \pocketmine\item\Item::get(0, 0, 0));
+			}
+		}catch(\Throwable $e){
+		}
+		$state["synced"] = ["input" => $state["input"], "fuel" => $state["fuel"], "output" => $state["output"]];
+		unset($state);
+	}
+
+	/**
+	 * 关闭/断线时把全部熔炉状态合并写回并释放锁
+	 */
+	private function flushFurnaces(){
+		foreach(array_keys($this->furnaces) as $key){
+			$this->syncFurnaceState($key);
+			$this->releaseContainerLock($key);
+		}
+		$this->furnaces = [];
+		$this->furnacePos = null;
 	}
 
 	/**
@@ -2554,39 +2853,31 @@ class JavaSession implements ChunkLoader{
 			if($state["burn"] <= 0) $state["maxBurn"] = 0;
 		}
 		unset($state);
-		//熔炉状态写回 PE tile(Java 放的煤/矿 PE 玩家也看得到);1 秒一次
+		//熔炉状态与 PE tile 逐格合并同步;1 秒一次(不再整表覆盖回滚 PE 取放)
 		if(++$this->furnaceSaveTick % 20 === 0 and $this->furnaces !== []){
 			$level = Server::getInstance()->getDefaultLevel();
 			if($level !== null){
-				foreach($this->furnaces as $key => $fstate){
+				foreach(array_keys($this->furnaces) as $key){
 					list($fx, $fy, $fz) = explode(",", $key);
-					//熔炉被挖掉/方块不是熔炉:清理状态,防数组单调增长
 					$bid = $level->getBlockIdAt((int)$fx, (int)$fy, (int)$fz);
 					if($bid !== 61 and $bid !== 62){
-						//仍开着窗口时把格子退回背包再清
-						if($this->furnacePos === $key){
-							foreach(["input", "fuel", "output"] as $g){
-								if($fstate[$g] !== null){
-									$this->addToInventory($fstate[$g]);
-								}
+						//熔炉被挖掉:已同步到 tile 的物品随破坏走 PE 掉落,
+						//只退回尚未同步的改动,防复制
+						$fstate = $this->furnaces[$key];
+						foreach(["input", "fuel", "output"] as $g){
+							if($fstate[$g] !== null and !self::sameJavaSlot($fstate[$g], $fstate["synced"][$g] ?? null)){
+								$this->addToInventory($fstate[$g]);
 							}
+						}
+						unset($this->furnaces[$key]);
+						$this->releaseContainerLock($key);
+						if($this->furnacePos === $key){
 							$this->furnacePos = null;
 							$this->closeWindow();
 						}
-						unset($this->furnaces[$key]);
 						continue;
 					}
-					$tile = $level->getTile(new \pocketmine\math\Vector3((int)$fx, (int)$fy, (int)$fz));
-					if(!($tile instanceof \pocketmine\tile\Furnace)){
-						continue;
-					}
-					try{
-						$inv = $tile->getRealInventory();
-						$inv->setItem(0, $fstate["input"] !== null ? self::javaToPeItem($fstate["input"]) : \pocketmine\item\Item::get(0, 0, 0));
-						$inv->setItem(1, $fstate["fuel"] !== null ? self::javaToPeItem($fstate["fuel"]) : \pocketmine\item\Item::get(0, 0, 0));
-						$inv->setItem(2, $fstate["output"] !== null ? self::javaToPeItem($fstate["output"]) : \pocketmine\item\Item::get(0, 0, 0));
-					}catch(\Throwable $e){
-					}
+					$this->syncFurnaceState($key);
 				}
 			}
 		}
@@ -2691,6 +2982,10 @@ class JavaSession implements ChunkLoader{
 		return $this->state;
 	}
 
+	public function isClosed() : bool{
+		return $this->closed;
+	}
+
 	public function getEntityId() : int{
 		return $this->entityId;
 	}
@@ -2723,6 +3018,9 @@ class JavaSession implements ChunkLoader{
 	public function tick(){
 		if($this->closed or $this->state !== self::STATE_PLAY){
 			return;
+		}
+		if(++$this->tickCount % 6000 === 0){
+			$this->savePlayerData(); //每 5 分钟周期保存,缩小崩溃丢失窗口
 		}
 		$this->tickWorld();
 		$this->tickSurvival();
@@ -2873,6 +3171,35 @@ class JavaSession implements ChunkLoader{
 	}
 
 	/**
+	 * 跳过 chat_command/chat_message 的签名尾部(signedPreview 之后):
+	 * previousMessages = varint count + 每项 (sender UUID + signature buffer),
+	 * lastRejectedMessage = option (sender UUID + signature buffer);
+	 * buffer 均为 varint 长度 + 字节(protocol.json previousMessages 定义)。
+	 */
+	private function skipSignedChatTail(JavaBinaryStream $s){
+		$msgCount = $s->readVarInt();
+		if($msgCount < 0 or $msgCount > 20){
+			throw new \RuntimeException("bad previousMessages count $msgCount");
+		}
+		for($i = 0; $i < $msgCount; ++$i){
+			$s->readUUID(); //messageSender
+			$sigLen = $s->readVarInt();
+			if($sigLen < 0 or $sigLen > 4096){
+				throw new \RuntimeException("bad signature length $sigLen");
+			}
+			$s->get($sigLen); //messageSignature
+		}
+		if($s->readBool()){ //lastRejectedMessage present
+			$s->readUUID(); //sender
+			$sigLen = $s->readVarInt();
+			if($sigLen < 0 or $sigLen > 4096){
+				throw new \RuntimeException("bad signature length $sigLen");
+			}
+			$s->get($sigLen); //signature
+		}
+	}
+
+	/**
 	 * play 阶段入站包(阶段4:接 Player/世界交互)
 	 */
 	private function handlePlay(int $id, string $payload){
@@ -2905,26 +3232,22 @@ class JavaSession implements ChunkLoader{
 					//1.19.2 额外字段(签名/时间戳):离线模式客户端发空值,必须读完避免 stream 错位
 					$s->readLong(); //timestamp
 					$s->readLong(); //salt
-					$s->readVarInt(); //argumentSignatures count
-					while($s->hasRemaining() and $s->readBool()){ //per-signature: hasArgumentName
+					//argumentSignatures: varint count + 每项 (argumentName string
+					//+ signature buffer[varint 长度]);无 bool 前缀(protocol.json)
+					$sigCount = $s->readVarInt();
+					if($sigCount < 0 or $sigCount > 64){
+						throw new \RuntimeException("bad argumentSignatures count $sigCount");
+					}
+					for($i = 0; $i < $sigCount; ++$i){
 						$s->readString(); //argumentName
-						$s->readVarInt(); //signature length
-						$s->get($s->readVarInt()); //signature bytes
+						$sigLen = $s->readVarInt();
+						if($sigLen < 0 or $sigLen > 4096){
+							throw new \RuntimeException("bad signature length $sigLen");
+						}
+						$s->get($sigLen); //signature bytes
 					}
 					$s->readBool(); //signedPreview
-					//previousMessages
-					$msgCount = $s->readVarInt();
-					for($i = 0; $i < $msgCount; ++$i){
-						$s->readUUID(); //sender
-						$s->readVarInt(); //signature length
-						$s->get($s->readVarInt()); //signature bytes
-					}
-					//lastRejectedMessage
-					if($s->readBool()){
-						$s->readUUID();
-						$s->readVarInt();
-						$s->get($s->readVarInt());
-					}
+					$this->skipSignedChatTail($s);
 					if($command !== ""){
 						$sender = new JavaCommandSender($this);
 						Server::getInstance()->dispatchCommand($sender, $command);
@@ -3002,22 +3325,31 @@ class JavaSession implements ChunkLoader{
 					$y = $s->readDouble();
 					$z = $s->readDouble();
 					if($id === 0x15){
-						$this->yaw = $s->readFloat();
-						$this->pitch = $s->readFloat();
+						$yaw = $s->readFloat();
+						$pitch = $s->readFloat();
+						if(is_finite($yaw) and is_finite($pitch)){
+							$this->yaw = $yaw;
+							$this->pitch = max(-90.0, min(90.0, $pitch));
+						}
 					}
 					$onGround = $s->readBool();
-					$this->handlePosition($x, $y, $z, $onGround);
-					$this->broadcastPeMove();
+					if($this->handlePosition($x, $y, $z, $onGround)){
+						$this->broadcastPeMove();
+					}
 				}catch(\Throwable $e){
 				}
 				break;
 			case 0x16: //look
 				try{
 					$s = new JavaBinaryStream($payload);
-					$this->yaw = $s->readFloat();
-					$this->pitch = $s->readFloat();
+					$yaw = $s->readFloat();
+					$pitch = $s->readFloat();
 					$s->readBool(); //onGround
-					$this->broadcastPeMove();
+					if(is_finite($yaw) and is_finite($pitch)){
+						$this->yaw = $yaw;
+						$this->pitch = max(-90.0, min(90.0, $pitch));
+						$this->broadcastPeMove();
+					}
 				}catch(\Throwable $e){
 				}
 				break;
@@ -3039,19 +3371,7 @@ class JavaSession implements ChunkLoader{
 					$sigLen = $s->readVarInt(); //signature length
 					$s->get($sigLen); //signature bytes
 					$s->readBool(); //signedPreview
-					//previousMessages
-					$msgCount = $s->readVarInt();
-					for($i = 0; $i < $msgCount; ++$i){
-						$s->readUUID(); //sender
-						$s->readVarInt(); //signature length
-						$s->get($s->readVarInt()); //signature bytes
-					}
-					//lastRejectedMessage
-					if($s->readBool()){
-						$s->readUUID();
-						$s->readVarInt();
-						$s->get($s->readVarInt());
-					}
+					$this->skipSignedChatTail($s);
 					if(trim($message) !== "" and mb_strlen($message, "UTF-8") <= 255){
 						Server::getInstance()->broadcastMessage("<" . $this->username . "> " . $message);
 					}
@@ -3111,8 +3431,8 @@ class JavaSession implements ChunkLoader{
 							}
 
 						if($targetId === 61 or $targetId === 62){
-							$this->openFurnace($x, $y, $z);
-							$this->sendDigAck($x, $y, $z, $targetId, $sequence, true);
+							$opened = $this->openFurnace($x, $y, $z);
+							$this->sendDigAck($x, $y, $z, $targetId, $sequence, $opened);
 							break;
 						}
 					//末影箱(0.14 无此功能)拦截防误放
@@ -3424,6 +3744,174 @@ class JavaSession implements ChunkLoader{
 	}
 
 	/**
+	 * Java 玩家数据文件路径:服务端数据目录 players/java/ 下按用户名存 JSON。
+	 * 文件名做安全处理防路径穿越(与鉴权无关):只保留 [a-z0-9_.-],
+	 * 并附用户名哈希后缀避免清洗后撞名(如 "a/b" 与 "a_b")。
+	 */
+	private function playerDataPath() : ?string{
+		if($this->username === null or $this->username === ""){
+			return null;
+		}
+		$lower = strtolower($this->username);
+		$safe = preg_replace('/[^a-z0-9_.-]/', '_', $lower);
+		$safe = trim((string)$safe, '.');
+		if($safe === "" or $safe === "." or $safe === ".."){
+			$safe = "player";
+		}
+		$safe = substr($safe, 0, 48);
+		return Server::getInstance()->getDataPath() . "players" . DIRECTORY_SEPARATOR . "java" . DIRECTORY_SEPARATOR
+			. $safe . "-" . substr(sha1($lower), 0, 8) . ".json";
+	}
+
+	/** 校验存档槽位 [itemId,count,tag?],非法返回 null */
+	private static function sanitizeSavedSlot($slot) : ?array{
+		if(!is_array($slot) or !isset($slot[0]) or !isset($slot[1])){
+			return null;
+		}
+		$id = (int)$slot[0];
+		$count = (int)$slot[1];
+		if($id <= 0 or $count <= 0){
+			return null;
+		}
+		$count = min(64, $count);
+		$tag = (isset($slot[2]) and is_array($slot[2])) ? $slot[2] : null;
+		return $tag !== null ? [$id, $count, $tag] : [$id, $count];
+	}
+
+	/**
+	 * 加载 Java 玩家数据(startGame 时调用一次):背包/盔甲/副手/手持/经验/
+	 * 血量/饥饿/位置/朝向/游戏模式。文件损坏只记日志并改名留档,不崩服。
+	 */
+	private function loadPlayerData(){
+		if($this->playerDataLoaded){
+			return;
+		}
+		$this->playerDataLoaded = true;
+		$path = $this->playerDataPath();
+		if($path === null or !is_file($path)){
+			return;
+		}
+		try{
+			$raw = @file_get_contents($path);
+			$data = $raw !== false ? json_decode($raw, true) : null;
+			if(!is_array($data)){
+				Server::getInstance()->getLogger()->warning("[Java] player data corrupt for {$this->username}, starting fresh: $path");
+				@rename($path, $path . ".bad." . time());
+				return;
+			}
+			if(isset($data["inventory"]) and is_array($data["inventory"])){
+				foreach($data["inventory"] as $slot => $item){
+					$slot = (int)$slot;
+					if($slot < 0 or $slot > 45){
+						continue;
+					}
+					$clean = self::sanitizeSavedSlot($item);
+					if($clean !== null){
+						$this->inventory[$slot] = $clean;
+					}
+				}
+			}
+			if(isset($data["heldSlot"])){
+				$this->heldSlot = max(0, min(8, (int)$data["heldSlot"]));
+			}
+			if(isset($data["exp"])){
+				$this->exp = max(0, (int)$data["exp"]);
+			}
+			if(isset($data["health"]) and is_numeric($data["health"])){
+				$this->javaHealth = max(1.0, min(20.0, (float)$data["health"]));
+			}
+			if(isset($data["food"])){
+				$this->food = max(0, min(20, (int)$data["food"]));
+			}
+			if(isset($data["saturation"]) and is_numeric($data["saturation"])){
+				$this->saturation = max(0.0, min(20.0, (float)$data["saturation"]));
+			}
+			if(isset($data["gamemode"])){
+				$this->gamemode = ((int)$data["gamemode"] === 1) ? 1 : 0;
+			}
+			if(isset($data["yaw"]) and is_numeric($data["yaw"]) and is_finite((float)$data["yaw"])){
+				$this->yaw = (float)$data["yaw"];
+			}
+			if(isset($data["pitch"]) and is_numeric($data["pitch"]) and is_finite((float)$data["pitch"])){
+				$this->pitch = max(-90.0, min(90.0, (float)$data["pitch"]));
+			}
+			if(isset($data["position"]) and is_array($data["position"]) and count($data["position"]) === 3){
+				$px = (float)$data["position"][0];
+				$py = (float)$data["position"][1];
+				$pz = (float)$data["position"][2];
+				if(is_finite($px) and is_finite($py) and is_finite($pz)
+					and abs($px) <= 30000000.0 and abs($pz) <= 30000000.0 and $py >= -64.0 and $py <= 512.0){
+					$this->savedPosition = [$px, $py, $pz];
+				}
+			}
+		}catch(\Throwable $e){
+			Server::getInstance()->getLogger()->warning("[Java] player data load failed for {$this->username}: " . $e->getMessage());
+		}
+	}
+
+	/**
+	 * 保存 Java 玩家数据(close/断线/周期性调用):临时文件 + rename 原子写。
+	 * 死亡状态按出生点满血保存,避免下次登录卡在死亡屏幕。
+	 */
+	private function savePlayerData(){
+		if(!$this->spawned or $this->state !== self::STATE_PLAY){
+			return;
+		}
+		$path = $this->playerDataPath();
+		if($path === null){
+			return;
+		}
+		try{
+			$inventory = [];
+			foreach($this->inventory as $slot => $item){
+				$slot = (int)$slot;
+				if($slot < 0 or $slot > 45 or $item === null){
+					continue;
+				}
+				$clean = self::sanitizeSavedSlot($item);
+				if($clean !== null){
+					$inventory[$slot] = $clean;
+				}
+			}
+			$data = [
+				"version" => 1,
+				"username" => $this->username,
+				"inventory" => $inventory,
+				"heldSlot" => $this->heldSlot,
+				"exp" => $this->exp,
+				"health" => $this->dead ? 20.0 : $this->javaHealth,
+				"food" => $this->dead ? 20 : $this->food,
+				"saturation" => $this->dead ? 5.0 : $this->saturation,
+				"gamemode" => $this->gamemode,
+				"position" => $this->dead ? $this->spawnPoint : $this->position,
+				"yaw" => $this->yaw,
+				"pitch" => $this->pitch,
+				"savedAt" => time(),
+			];
+			$json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+			if($json === false){
+				return;
+			}
+			$dir = dirname($path);
+			if(!is_dir($dir)){
+				@mkdir($dir, 0777, true);
+			}
+			$tmp = $path . ".tmp." . $this->sessionId . "." . mt_rand(1000, 999999);
+			if(@file_put_contents($tmp, $json) === false){
+				return;
+			}
+			if(DIRECTORY_SEPARATOR === "\\" and is_file($path)){
+				@unlink($path); //Windows rename 不能覆盖已存在文件
+			}
+			if(!@rename($tmp, $path)){
+				@unlink($tmp);
+			}
+		}catch(\Throwable $e){
+			Server::getInstance()->getLogger()->warning("[Java] player data save failed for {$this->username}: " . $e->getMessage());
+		}
+	}
+
+	/**
 	 * login 成功后由 onPlayReady 调用:发送 spawn 序列
 	 */
 	public function startGame(){
@@ -3436,6 +3924,7 @@ class JavaSession implements ChunkLoader{
 			$this->disconnect("No default level");
 			return;
 		}
+		$this->loadPlayerData(); //背包/经验/血量/存档位置等
 		$spawn = $level->getSpawnLocation();
 		//出生中心区块必须在发 Join Game 前准备好:只同步加载/生成 1 个中心块(约 0.5-2s),
 		//否则玩家初始处于空气中,客户端重力会在首区块抵达前把人送进虚空。
@@ -3480,6 +3969,23 @@ class JavaSession implements ChunkLoader{
 		}
 		$this->spawnPoint = [$spawn->x, $spawn->y, $spawn->z];
 		$this->position = $this->spawnPoint;
+		//存档位置:所在区块有地形才采用,否则回退世界出生点(防卡虚空/未生成区)
+		if($this->savedPosition !== null){
+			$saveCx = ((int)floor($this->savedPosition[0])) >> 4;
+			$saveCz = ((int)floor($this->savedPosition[2])) >> 4;
+			try{
+				if($level->getChunk($saveCx, $saveCz) === null){
+					$level->loadChunk($saveCx, $saveCz, true);
+				}
+				$saveChunk = $level->getChunk($saveCx, $saveCz);
+				if($saveChunk !== null and $this->chunkHasTerrain($saveChunk)){
+					$this->position = $this->savedPosition;
+				}
+			}catch(\Throwable $e){
+			}
+			$this->savedPosition = null;
+		}
+		$this->lastPositionTime = microtime(true);
 		$this->spawned = true;
 
 		//Join Game (0x25 = 37)
@@ -3488,7 +3994,7 @@ class JavaSession implements ChunkLoader{
 		$p = new JavaBinaryStream();
 		$p->writeInt($this->entityId);
 		$p->writeBool(false); //hardcore
-		$p->writeUByte(0); //gamemode: survival
+		$p->writeUByte($this->gamemode); //gamemode(存档恢复)
 		$p->writeByte(-1); //previous gamemode
 		$p->writeVarInt(1); //world names
 		$p->writeString("minecraft:overworld");
@@ -3519,7 +4025,7 @@ class JavaSession implements ChunkLoader{
 		$p->writeUUID($this->offlineUuid);
 		$p->writeString($this->username);
 		$p->writeVarInt(0); //properties
-		$p->writeVarInt(0); //gamemode
+		$p->writeVarInt($this->gamemode); //gamemode
 		$p->writeVarInt(0); //ping
 		$p->writeBool(false); //no display name
 		$p->writeBool(false); //no crypto/sig data(客户端接受,离线与正版一致)
@@ -3531,16 +4037,16 @@ class JavaSession implements ChunkLoader{
 		$p->writeFloat(0.0);
 		$this->sendPacket(0x4d, $p->getBuffer()); //spawn_position
 
-		//Player Abilities (0x31)
+		//Player Abilities (0x31):创造模式带 allowFlying+creative 标志
 		$p = new JavaBinaryStream();
-		$p->writeByte(0);
+		$p->writeByte($this->gamemode === 1 ? 0x0c : 0);
 		$p->writeFloat(0.05);
 		$p->writeFloat(0.1);
 		$this->sendPacket(0x31, $p->getBuffer());
 
 		//Held Item Slot (0x4a): byte
 		$p = new JavaBinaryStream();
-		$p->writeByte(0);
+		$p->writeByte($this->heldSlot);
 		$this->sendPacket(0x4a, $p->getBuffer());
 
 		//Update Time (0x5c): gameTime long + dayTime long
@@ -3602,8 +4108,8 @@ class JavaSession implements ChunkLoader{
 		$this->sendPacket(0x4c, $p->getBuffer()); //update_view_distance
 
 		//Update View Position (0x4b)
-		$cx = (int)$spawn->x >> 4;
-		$cz = (int)$spawn->z >> 4;
+		$cx = ((int)floor($this->position[0])) >> 4;
+		$cz = ((int)floor($this->position[2])) >> 4;
 		$p = new JavaBinaryStream();
 		$p->writeVarInt($cx);
 		$p->writeVarInt($cz);
@@ -3624,7 +4130,7 @@ class JavaSession implements ChunkLoader{
 				$chunkZ = $cz + $dz;
 				$chunk = $level->getChunk($chunkX, $chunkZ);
 					if($chunk !== null and $this->chunkHasTerrain($chunk)){
-						$this->sendChunk($chunkX, $chunkZ, $chunk);
+						$this->sendChunk($chunkX, $chunkZ, $chunk, $dx === 0 and $dz === 0);
 						++$sent;
 					}
 
@@ -3647,6 +4153,9 @@ class JavaSession implements ChunkLoader{
 
 		//Update Health (0x55):放在 Position 之后,mineflayer 触发 spawn 时坐标已正确
 		$this->sendHealth();
+		if($this->exp > 0){
+			$this->addExp(0); //同步存档经验条
+		}
 
 		//PE 侧可见性上线(玩家列表+实体+加入广播)
 		$this->spawnToPe();
@@ -3656,11 +4165,11 @@ class JavaSession implements ChunkLoader{
 			$this->sendNamedEntity($pePlayer, true);
 		}
 
-		//初始化物品栏(全空),mineflayer 依赖首次 window_items 建立 inventory
+		//同步物品栏(存档恢复或全空),mineflayer 依赖首次 window_items 建立 inventory
 		$this->sendInventory();
 
 		//开发/测试用启动包:GENISYS_JAVA_STARTER=1 时给原木与工作台
-		if(getenv("GENISYS_JAVA_STARTER") === "1"){
+		if(getenv("GENISYS_JAVA_STARTER") === "1" and $this->inventory === []){
 			foreach([["oak_log", 16], ["crafting_table", 1], ["torch", 8], ["furnace", 1], ["raw_iron", 4], ["coal", 4], ["apple", 4]] as $entry){
 				$id = JavaBlockMap::blockItemId($entry[0]);
 				if($id !== null){
@@ -3695,14 +4204,39 @@ class JavaSession implements ChunkLoader{
 		return is_string($b) and strlen($b) === 32768 and substr_count($b, "\x00") < 32768;
 	}
 
-	private function sendChunk(int $cx, int $cz, \pocketmine\level\format\FullChunk $chunk){
-		$this->sentChunks["$cx,$cz"] = true;
+	private function sendChunk(int $cx, int $cz, \pocketmine\level\format\FullChunk $chunk, bool $sync = false){
+		$key = "$cx,$cz";
+		$this->sentChunks[$key] = true;
 		//注册 ChunkLoader 防止 Level 回收该区块(否则 getBlockIdAt 会读到空)
 		$level = $this->getLevel();
 		if($level !== null){
 			$level->registerChunkLoader($this, $cx, $cz, false);
 		}
-		$this->sendPacket(0x21, JavaChunkSerializer::serialize($chunk, $cx, $cz));
+		$worldId = $level !== null ? (string)$level->getId() : "default";
+		if($sync){
+			//spawn 中心区块:同步(走缓存)保证 Join/Position 前地形就绪
+			$this->sendPacket(0x21, JavaChunkSerializer::serializeCached($chunk, $worldId, $cx, $cz));
+			return;
+		}
+		//异步序列化+跨会话缓存:主线程只提取快照,重活在 worker;命中时回调同步发生
+		$seq = ($this->chunkRequestSeq[$key] ?? 0) + 1;
+		$this->chunkRequestSeq[$key] = $seq;
+		$snapshot = JavaChunkSerializer::extractSnapshot($chunk, $cx, $cz);
+		JavaChunkCache::requestAsync($worldId, $snapshot, function($bytes) use($cx, $cz, $key, $seq, $worldId){
+			if($this->closed or !isset($this->sentChunks[$key]) or ($this->chunkRequestSeq[$key] ?? 0) !== $seq){
+				return; //会话已关/区块已卸载/已有更新请求:丢弃旧结果
+			}
+			if($bytes === null){
+				//异步失败同步回退:重新取当前区块(可能已变)走缓存同步序列化
+				$level = $this->getLevel();
+				$chunk = $level !== null ? $level->getChunk($cx, $cz) : null;
+				if($chunk === null){
+					return;
+				}
+				$bytes = JavaChunkSerializer::serializeCached($chunk, $worldId, $cx, $cz);
+			}
+			$this->sendPacket(0x21, $bytes);
+		});
 	}
 
 	/**
@@ -4573,29 +5107,34 @@ class JavaSession implements ChunkLoader{
 			return;
 		}
 		$this->closed = true;
-		//打开中的窗口内容落盘/退回,防物品丢失或复制
+		//打开中的窗口内容落盘/退回 + 熔炉刷回 + 玩家数据保存,防物品丢失或复制。
+		//统一走 closeWindow:箱子/酿造台合并写回、附魔/铁砧临时槽退回、
+		//合成网格与 carried 退回背包;酿造台 save 已清空 tempSlots 不会重复退回。
 		try{
-			if($this->windowId === 3){
-				$this->saveChest();
-			}elseif($this->windowId === 4){
-				$this->saveBrewingStand();
-			}elseif($this->windowId === 5 or $this->windowId === 6){
-				$this->returnTempSlots($this->windowId);
-			}
-			foreach([$this->craftGrid ?? [], $this->tempSlots ?? []] as $groups){
-				foreach($groups as $slot){
-					if(is_array($slot) and isset($slot[0])){
-						$this->addToInventory($slot);
+			if($this->windowId !== 0){
+				$this->closeWindow();
+			}else{
+				foreach($this->craftGrid as $item){
+					if($item !== null){
+						$this->addToInventory($item);
 					}
 				}
+				$this->craftGrid = array_fill(0, 9, null);
+				if($this->carriedItem !== null){
+					$this->addToInventory($this->carriedItem);
+					$this->carriedItem = null;
+				}
 			}
-			if($this->carriedItem !== null){
-				$this->addToInventory($this->carriedItem);
-				$this->carriedItem = null;
-			}
+			$this->flushFurnaces();
+			$this->savePlayerData();
+		}catch(\Throwable $e){
+			Server::getInstance()->getLogger()->warning("[Java] close cleanup failed for {$this->username}: " . $e->getMessage());
+		}
+		$this->releaseAllContainerLocks();
+		try{
+			$this->dismountPeEntity();
 		}catch(\Throwable $e){
 		}
-		$this->dismountPeEntity();
 		//注销全部 ChunkLoader(防内存泄漏)
 		$level = $this->getLevel();
 		if($level !== null){
@@ -4604,6 +5143,7 @@ class JavaSession implements ChunkLoader{
 				$level->unregisterChunkLoader($this, (int)$kx, (int)$kz);
 			}
 		}
+		$this->sentChunks = [];
 		$this->despawnFromPe();
 		$this->interface->closeSession($this->sessionId, "connection closed");
 	}
