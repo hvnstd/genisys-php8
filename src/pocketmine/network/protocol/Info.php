@@ -93,6 +93,16 @@ interface Info{
 	const REQUEST_CHUNK_RADIUS_PACKET = 0xc8;
 	const CHUNK_RADIUS_UPDATE_PACKET = 0xc9;
 	const ITEM_FRAME_DROP_ITEM_PACKET = 0xca;
+	//表单包:协议70(0.14.3)原生不存在,现代协议为 0x64/0x65,
+	//按本仓旧编号偏移(+0x8e,LOGIN 0x01->0x8f)映射为 0xf2/0xf3。
+	//0.14 客户端不认识,sendForm 默认走聊天降级,不实际发送请求包。
+	const MODAL_FORM_REQUEST_PACKET = 0xf2;
+	const MODAL_FORM_RESPONSE_PACKET = 0xf3;
+	//表单包:协议70(0.14.3)原生不存在,现代协议为 0x64/0x65,
+	//按本仓旧编号偏移(+0x8e,LOGIN 0x01->0x8f)映射为 0xf2/0xf3。
+	//0.14 客户端不认识,sendForm 默认走聊天降级,不实际发送请求包。
+	const MODAL_FORM_REQUEST_PACKET = 0xf2;
+	const MODAL_FORM_RESPONSE_PACKET = 0xf3;
 	//const REPLACE_SELECTED_ITEM_PACKET = 0xcb;
 }
 

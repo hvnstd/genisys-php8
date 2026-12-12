@@ -34,6 +34,10 @@
 namespace pocketmine\network\java;
 
 use pocketmine\Server;
+use pocketmine\form\CustomForm;
+use pocketmine\form\Form;
+use pocketmine\form\ModalForm;
+use pocketmine\form\SimpleForm;
 use pocketmine\entity\Entity;
 use pocketmine\item\Item;
 use pocketmine\level\ChunkLoader;
@@ -77,6 +81,9 @@ class JavaSession implements ChunkLoader{
 	private $compressionThreshold = JavaFraming::NO_COMPRESSION;
 	/** @var string|null */
 	private $username = null;
+	/** @var array 待答表单(可点击聊天降级) formId => [form,expires,step,values] */
+	private $pendingForms = [];
+	private $formIdCounter = 0;
 	/** @var string */
 	private $offlineUuid = "";
 	/** @var bool */
@@ -1370,6 +1377,184 @@ class JavaSession implements ChunkLoader{
 		$body->writeString(json_encode(["text" => $text], JSON_UNESCAPED_UNICODE));
 		$body->writeBool(false);
 		$this->sendPacket(0x62, $body->getBuffer());
+	}
+
+
+	/**
+	 * 发送表单(Java 降级:可点击聊天文本,clickEvent run_command 回调)。
+	 * Simple/Modal 按钮可点击;Custom 的 dropdown/step/toggle 可点击,
+	 * input/slider 在聊天输入。回调收到 $this(JavaSession)而非 Player。
+	 */
+	public function sendForm(Form $form, int $timeout = 120) : int{
+		$formId = ++$this->formIdCounter;
+		$this->pendingForms[$formId] = ["form" => $form, "expires" => microtime(true) + max(5, $timeout), "step" => 0, "values" => []];
+		$this->renderFormChat($formId);
+		return $formId;
+	}
+
+	public function closeAllForms(){
+		$pending = $this->pendingForms;
+		$this->pendingForms = [];
+		foreach($pending as $entry){
+			$entry["form"]->handleResponse($this, null);
+		}
+	}
+
+	private function sendClickableChat(array $components){
+		$body = new JavaBinaryStream();
+		$body->writeString(json_encode(["text" => "", "extra" => $components], JSON_UNESCAPED_UNICODE));
+		$body->writeBool(false);
+		$this->sendPacket(0x62, $body->getBuffer());
+	}
+
+	private function formButtonComponent(int $formId, $value, string $text, string $color = "green") : array{
+		return ["text" => "[" . $text . "] ", "color" => $color, "clickEvent" => [
+			"action" => "run_command", "value" => "/genisysform " . $formId . " " . $value]];
+	}
+
+	private function renderFormChat(int $formId){
+		$form = $this->pendingForms[$formId]["form"];
+		if($form instanceof SimpleForm){
+			$this->sendSystemChat("=== " . $form->getTitle() . " ===");
+			if($form->getContent() !== "") $this->sendSystemChat($form->getContent());
+			$components = [];
+			foreach($form->getButtons() as $i => $button){
+				$components[] = $this->formButtonComponent($formId, $i, $button["text"]);
+			}
+			$components[] = $this->formButtonComponent($formId, "cancel", "取消", "red");
+			$this->sendClickableChat($components);
+		}elseif($form instanceof ModalForm){
+			$this->sendSystemChat("=== " . $form->getTitle() . " ===");
+			if($form->getContent() !== "") $this->sendSystemChat($form->getContent());
+			$this->sendClickableChat([
+				$this->formButtonComponent($formId, 1, $form->getButton1()),
+				$this->formButtonComponent($formId, 0, $form->getButton2(), "red"),
+				$this->formButtonComponent($formId, "cancel", "取消", "gray"),
+			]);
+		}elseif($form instanceof CustomForm){
+			$this->sendSystemChat("=== " . $form->getTitle() . " ===");
+			$this->promptCustomElement($formId);
+		}
+	}
+
+	private function promptCustomElement(int $formId){
+		$form = $this->pendingForms[$formId]["form"];
+		$elements = $form->getElements();
+		$step = $this->pendingForms[$formId]["step"];
+		while($step < count($elements) and $elements[$step]["type"] === "label"){
+			$this->sendSystemChat($elements[$step]["text"]);
+			$this->pendingForms[$formId]["values"][$step] = null;
+			++$step;
+		}
+		$this->pendingForms[$formId]["step"] = $step;
+		if($step >= count($elements)){
+			$values = $this->pendingForms[$formId]["values"];
+			unset($this->pendingForms[$formId]);
+			$form->handleResponse($this, $values);
+			return;
+		}
+		$el = $elements[$step];
+		$this->sendSystemChat($el["text"]);
+		if($el["type"] === "dropdown" or $el["type"] === "step_slider"){
+			$options = $el["type"] === "dropdown" ? $el["options"] : $el["steps"];
+			$components = [];
+			foreach($options as $i => $opt){
+				$components[] = $this->formButtonComponent($formId, $i, (string)$opt);
+			}
+			$components[] = $this->formButtonComponent($formId, "cancel", "取消", "red");
+			$this->sendClickableChat($components);
+		}elseif($el["type"] === "toggle"){
+			$this->sendClickableChat([
+				$this->formButtonComponent($formId, 1, "开"),
+				$this->formButtonComponent($formId, 0, "关", "red"),
+				$this->formButtonComponent($formId, "cancel", "取消", "gray"),
+			]);
+		}else{
+			$this->sendSystemChat($el["type"] === "slider"
+				? "在聊天输入数字(" . $el["min"] . "-" . $el["max"] . ",默认" . $el["default"] . "),cancel 取消"
+				: "在聊天输入内容(空回车取默认),cancel 取消");
+		}
+	}
+
+	/** 可点击按钮回调:/genisysform <formId> <value|cancel> */
+	private function handleFormClick(string $command){
+		$parts = explode(" ", trim($command));
+		if(count($parts) !== 3) return;
+		$formId = (int)$parts[1];
+		if(!isset($this->pendingForms[$formId])) return;
+		$form = $this->pendingForms[$formId]["form"];
+		if($parts[2] === "cancel"){
+			unset($this->pendingForms[$formId]);
+			$this->sendSystemChat("[表单] 已取消");
+			$form->handleResponse($this, null);
+			return;
+		}
+		$value = (int)$parts[2];
+		if($form instanceof SimpleForm){
+			if(!isset($form->getButtons()[$value])) return;
+			unset($this->pendingForms[$formId]);
+			$form->handleResponse($this, $value);
+		}elseif($form instanceof ModalForm){
+			unset($this->pendingForms[$formId]);
+			$form->handleResponse($this, $value === 1);
+		}elseif($form instanceof CustomForm){
+			$step = $this->pendingForms[$formId]["step"];
+			$elements = $form->getElements();
+			if(!isset($elements[$step])) return;
+			$el = $elements[$step];
+			if($el["type"] === "toggle"){
+				$this->pendingForms[$formId]["values"][$step] = $value === 1;
+			}elseif($el["type"] === "dropdown" or $el["type"] === "step_slider"){
+				$options = $el["type"] === "dropdown" ? $el["options"] : $el["steps"];
+				if(!isset($options[$value])) return;
+				$this->pendingForms[$formId]["values"][$step] = $value;
+			}else{
+				return;
+			}
+			$this->pendingForms[$formId]["step"] = $step + 1;
+			$this->pendingForms[$formId]["expires"] = microtime(true) + 120;
+			$this->promptCustomElement($formId);
+		}
+	}
+
+	/** CustomForm 的 input/slider 聊天答题;true=已消费 */
+	private function handleFormChatAnswer(string $message) : bool{
+		if(empty($this->pendingForms)) return false;
+		$formId = array_key_first($this->pendingForms);
+		$form = $this->pendingForms[$formId]["form"];
+		if(!($form instanceof CustomForm)){
+			//Simple/Modal 也允许聊天输入数字/cancel
+			$answer = trim($message);
+			if(strcasecmp($answer, "cancel") === 0){
+				unset($this->pendingForms[$formId]);
+				$form->handleResponse($this, null);
+				return true;
+			}
+			if(is_numeric($answer)){
+				$this->handleFormClick("genisysform " . $formId . " " . ($form instanceof ModalForm ? (int)$answer : (int)$answer - 1));
+				return true;
+			}
+			return false;
+		}
+		$step = $this->pendingForms[$formId]["step"];
+		$elements = $form->getElements();
+		if(!isset($elements[$step])) return false;
+		if(strcasecmp(trim($message), "cancel") === 0){
+			unset($this->pendingForms[$formId]);
+			$this->sendSystemChat("[表单] 已取消");
+			$form->handleResponse($this, null);
+			return true;
+		}
+		list($valid, $value) = CustomForm::parseChatAnswer($elements[$step], $message);
+		if(!$valid){
+			$this->sendSystemChat("[表单] 输入无效,请重试(cancel 取消)");
+			return true;
+		}
+		$this->pendingForms[$formId]["values"][$step] = $value;
+		$this->pendingForms[$formId]["step"] = $step + 1;
+		$this->pendingForms[$formId]["expires"] = microtime(true) + 120;
+		$this->promptCustomElement($formId);
+		return true;
 	}
 
 	/**
@@ -3667,6 +3852,16 @@ class JavaSession implements ChunkLoader{
 		if(++$this->tickCount % 6000 === 0){
 			$this->savePlayerData(); //每 5 分钟周期保存,缩小崩溃丢失窗口
 		}
+		if(!empty($this->pendingForms)){
+			$nowF = microtime(true);
+			foreach($this->pendingForms as $fid => $pending){
+				if($nowF > $pending["expires"]){
+					unset($this->pendingForms[$fid]);
+					$this->sendSystemChat("[表单] 已超时取消");
+					$pending["form"]->handleResponse($this, null);
+				}
+			}
+		}
 		$this->tickWorld();
 		$this->tickSurvival();
 		$this->tickFurnaces();
@@ -3894,8 +4089,12 @@ class JavaSession implements ChunkLoader{
 					$s->readBool(); //signedPreview
 					$this->skipSignedChatTail($s);
 					if($command !== ""){
-						$sender = new JavaCommandSender($this);
-						Server::getInstance()->dispatchCommand($sender, $command);
+						if(strpos($command, "genisysform ") === 0){
+							$this->handleFormClick($command);
+						}else{
+							$sender = new JavaCommandSender($this);
+							Server::getInstance()->dispatchCommand($sender, $command);
+						}
 					}
 				}catch(\Throwable $e){
 					Server::getInstance()->getLogger()->debug("[Java] command error: " . $e->getMessage());
@@ -4018,7 +4217,9 @@ class JavaSession implements ChunkLoader{
 					$s->readBool(); //signedPreview
 					$this->skipSignedChatTail($s);
 					if(trim($message) !== "" and mb_strlen($message, "UTF-8") <= 255){
-						Server::getInstance()->broadcastMessage("<" . $this->username . "> " . $message);
+						if(!$this->handleFormChatAnswer($message)){
+							Server::getInstance()->broadcastMessage("<" . $this->username . "> " . $message);
+						}
 					}
 				}catch(\Throwable $e){
 				}
