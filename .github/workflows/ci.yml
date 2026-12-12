@@ -1,10 +1,21 @@
 name: CI
 
-# Lint the live source tree and run the offline Java-protocol regression
-# tests. The full server smoke test (tests/ci.sh) needs the bundled
-# bin/php runtime (PHP ZTS + pmmpthread), which is not in the repo, so it
-# is not run here; the offline tests below need only stock PHP + zlib
-# and exit non-zero on failure.
+# Lint the live source tree, run the offline regression tests, and
+# smoke-test a server boot (tests/ci.sh) on stock PHP via the compat
+# shim. The bundled bin/php runtime (PHP ZTS + pmmpthread) is not in
+# the repo, so the true-threaded path cannot be exercised here; the
+# shim path is what woe verified on PHP 8.4.
+#
+# Offline tests included (no network, no running server, exit
+# non-zero on failure):
+#   test-java-codec.php               framing/codec round-trips (zlib)
+#   test-java-framing-audit.php       protocol framing audit (189 checks)
+#   test-java-chunk-single-value.php  chunk serializer palettes
+#   test-java-entity-map.php          entity class->Java name mapping
+#   test-known-bugs.php               metadata/CraftingData regressions
+# Excluded (need a live server on 127.0.0.1:25565, run manually):
+#   test-java-status-client.php, test-java-login-client.php,
+#   test-java-play-client.php, test-java-strict-join.php
 
 on:
   push:
@@ -13,50 +24,82 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint-and-offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ['8.4', '8.5']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP ${{ matrix.php-version }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          extensions: zlib, mbstring, sockets, curl, phar, json
+          coverage: none
+          ini-values: phar.readonly=0
+
+      - name: PHP version
+        run: php -v
+
+      # src/ only: src.bak/, src.bak-shim/ and pm5/ are reference
+      # snapshots, not live code.
+      - name: Lint src/
+        run: |
+          count=$(find src -name '*.php' | wc -l)
+          echo "Linting $count files..."
+          test "$count" -gt 0
+          find src -name '*.php' -print0 | sort -z | \
+            xargs -0 -P 4 -n 1 php -l > /tmp/lint.log 2>&1 || {
+              grep -v '^No syntax errors' /tmp/lint.log || true
+              echo "Lint FAILED"
+              exit 1
+            }
+          echo "Lint OK: $count files."
+
+      - name: Offline tests
+        run: |
+          fail=0
+          for t in \
+            tools-port/test-java-codec.php \
+            tools-port/test-java-framing-audit.php \
+            tools-port/test-java-chunk-single-value.php \
+            tools-port/test-java-entity-map.php \
+            tools-port/test-known-bugs.php
+          do
+            echo "== $t"
+            if php "$t"; then
+              echo "PASS $t"
+            else
+              echo "FAIL $t"
+              fail=1
+            fi
+          done
+          exit $fail
+
+  smoke-boot:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up PHP 8.3
+      - name: Set up PHP 8.4
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
-          extensions: zlib
+          php-version: '8.4'
+          extensions: zlib, mbstring, sockets, curl, phar, json
           coverage: none
+          # tests/ci.sh packages a phar via the `ms` console command.
+          ini-values: phar.readonly=0
 
-      - name: PHP version
-        run: php -v
-
-      # src/ only: pm5/ is a reference snapshot, not live code.
-      - name: Lint src/
-        run: |
-          count=0
-          fail=0
-          while IFS= read -r -d '' file; do
-            count=$((count + 1))
-            if ! output="$(php -l "$file" 2>&1)"; then
-              echo "$output"
-              fail=$((fail + 1))
-            fi
-          done < <(find src -name '*.php' -print0 | sort -z)
-          echo "Linted $count files, $fail failures."
-          test "$count" -gt 0
-          test "$fail" -eq 0
-
-      - name: Offline test - Java codec
-        run: php tools-port/test-java-codec.php
-
-      - name: Offline test - Java framing audit
-        run: php tools-port/test-java-framing-audit.php
-
-      - name: Offline test - Java chunk single-value palette
-        run: php tools-port/test-java-chunk-single-value.php
-
-      - name: Offline test - Java entity map
-        run: php tools-port/test-java-entity-map.php
-
-      - name: Offline test - Known bugs regression
-        run: php tools-port/test-known-bugs.php
+      # Full ci.sh: lint + isolated-data-dir server boot smoke test.
+      - name: tests/ci.sh (lint + boot smoke)
+        run: bash tests/ci.sh
