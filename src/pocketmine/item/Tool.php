@@ -33,6 +33,7 @@ abstract class Tool extends Item{
 	const TIER_STONE = 3;
 	const TIER_IRON = 4;
 	const TIER_DIAMOND = 5;
+	const TIER_NETHERITE = 6; //回移植档位;方块 canBeBrokenWith 多为 >= 比较,天然兼容
 
 	const TYPE_NONE = 0;
 	const TYPE_SWORD = 1;
@@ -119,6 +120,7 @@ abstract class Tool extends Item{
 			Tool::TIER_STONE => 132,
 			Tool::TIER_IRON => 251,
 			Tool::TIER_DIAMOND => 1562,
+			Tool::TIER_NETHERITE => 2031,
 			self::FLINT_STEEL => 65,
 			self::SHEARS => 239,
 			self::BOW => 385,

@@ -521,6 +521,108 @@ class Item{
 
 	const ENCHANTING_GOLDEN_APPLE = 466;
 
+	/*
+	 * 回移植物品的 canonical 内部 id(1000+ 段,PE 0.14 协议不存在)。
+	 * 服务端存档/背包/容器一律存 canonical id;发给 PE 客户端时由
+	 * BinaryStream::putSlot 按 PE_SUBSTITUTES 换成替身 id + NBT 标记,
+	 * 收 PE 客户端 slot 时由 getSlot 按标记还原。Java 端走 JavaBlockMap
+	 * 的 PE_ITEMS 真身映射。新增回移植物品在此段续号,勿与方块载体段混用。
+	 */
+	const NETHERITE_INGOT = 1001;
+	const NETHERITE_SCRAP = 1002;
+	const NETHERITE_SWORD = 1003;
+	const NETHERITE_SHOVEL = 1004;
+	const NETHERITE_PICKAXE = 1005;
+	const NETHERITE_AXE = 1006;
+	const NETHERITE_HOE = 1007;
+	const NETHERITE_HELMET = 1008;
+	const NETHERITE_CHESTPLATE = 1009;
+	const NETHERITE_LEGGINGS = 1010;
+	const NETHERITE_BOOTS = 1011;
+
+	/**
+	 * canonical id => [PE 替身 id, NBT 标记值, PE 显示名]
+	 * 标记写在物品 NBT 的 "genisys_item" StringTag;显示名写 display.Name
+	 * (玩家已改名时不覆盖)。还原时若显示名仍是默认名则剥掉,canonical
+	 * 物品内部不带标记/默认名,避免 Java 端出现多余的自定义名。
+	 * 注意:标记可被改包客户端伪造,getSlot 还原只保证与服务端权威背包
+	 * 比对时 id 一致;防刷依赖事务校验,真机需验证伪造标记不能凭空升级。
+	 */
+	const PE_SUBSTITUTES = [
+		self::NETHERITE_INGOT => [self::IRON_INGOT, "netherite_ingot", "Netherite Ingot"],
+		self::NETHERITE_SCRAP => [self::GOLD_NUGGET, "netherite_scrap", "Netherite Scrap"],
+		self::NETHERITE_SWORD => [self::DIAMOND_SWORD, "netherite_sword", "Netherite Sword"],
+		self::NETHERITE_SHOVEL => [self::DIAMOND_SHOVEL, "netherite_shovel", "Netherite Shovel"],
+		self::NETHERITE_PICKAXE => [self::DIAMOND_PICKAXE, "netherite_pickaxe", "Netherite Pickaxe"],
+		self::NETHERITE_AXE => [self::DIAMOND_AXE, "netherite_axe", "Netherite Axe"],
+		self::NETHERITE_HOE => [self::DIAMOND_HOE, "netherite_hoe", "Netherite Hoe"],
+		self::NETHERITE_HELMET => [self::DIAMOND_HELMET, "netherite_helmet", "Netherite Helmet"],
+		self::NETHERITE_CHESTPLATE => [self::DIAMOND_CHESTPLATE, "netherite_chestplate", "Netherite Chestplate"],
+		self::NETHERITE_LEGGINGS => [self::DIAMOND_LEGGINGS, "netherite_leggings", "Netherite Leggings"],
+		self::NETHERITE_BOOTS => [self::DIAMOND_BOOTS, "netherite_boots", "Netherite Boots"],
+	];
+
+	/** @return array|null [替身 id, 标记, 显示名],非回移植物品返回 null */
+	public function getPeSubstitute(){
+		return self::PE_SUBSTITUTES[$this->id] ?? null;
+	}
+
+	/**
+	 * 发给 PE 客户端的 compound tag 二进制:在原 NBT 副本上加标记与默认显示名。
+	 * 非回移植物品原样返回 getCompoundTag()。
+	 */
+	public function getPeWireCompoundTag() : string{
+		$sub = $this->getPeSubstitute();
+		if($sub === null){
+			return $this->getCompoundTag();
+		}
+		$tag = $this->hasCompoundTag() ? clone $this->getNamedTag() : new CompoundTag("", []);
+		$tag->genisys_item = new StringTag("genisys_item", $sub[1]);
+		if(!isset($tag->display) or !($tag->display instanceof CompoundTag) or !isset($tag->display->Name)){
+			//clone 是浅拷贝,display 子标签须再 clone,否则污染 canonical 物品的缓存 NBT
+			$tag->display = (isset($tag->display) and $tag->display instanceof CompoundTag)
+				? clone $tag->display : new CompoundTag("display", []);
+			$tag->display->Name = new StringTag("Name", $sub[2]);
+		}
+		return self::writeCompoundTag($tag);
+	}
+
+	/**
+	 * PE 客户端 slot 还原:带 genisys_item 标记且替身 id 吻合时转回 canonical 物品,
+	 * 剥掉标记与默认显示名(玩家改名保留);否则按普通物品构造。
+	 */
+	public static function fromPeWire($id, $meta, $count, $nbt) : Item{
+		if($nbt !== "" and $nbt !== null){
+			try{
+				$tag = self::parseCompoundTag($nbt);
+				if(isset($tag->genisys_item)){
+					$marker = (string) $tag->genisys_item->getValue();
+					foreach(self::PE_SUBSTITUTES as $canonicalId => $sub){
+						if($sub[1] === $marker and $sub[0] === (int) $id){
+							unset($tag->genisys_item);
+							if(isset($tag->display) and $tag->display instanceof CompoundTag
+								and isset($tag->display->Name)
+								and (string) $tag->display->Name->getValue() === $sub[2]){
+								unset($tag->display->Name);
+								if($tag->display->getCount() === 0){
+									unset($tag->display);
+								}
+							}
+							$item = self::get($canonicalId, $meta, $count);
+							if($tag->getCount() > 0){
+								$item->setNamedTag($tag);
+							}
+							return $item;
+						}
+					}
+				}
+			}catch(\Throwable $e){
+				//NBT 损坏按普通物品处理,不让坏包打断连接处理
+			}
+		}
+		return self::get($id, $meta, $count, $nbt);
+	}
+
 
 	/** @var \SplFixedArray */
 	public static $list = null;
@@ -687,6 +789,17 @@ class Item{
 			self::$list[self::REPEATER] = Repeater::class;
 			self::$list[self::CAULDRON] = Cauldron::class;
 			self::$list[self::ROTTEN_FLESH] = RottenFlesh::class;
+			self::$list[self::NETHERITE_INGOT] = NetheriteIngot::class;
+			self::$list[self::NETHERITE_SCRAP] = NetheriteScrap::class;
+			self::$list[self::NETHERITE_SWORD] = NetheriteSword::class;
+			self::$list[self::NETHERITE_SHOVEL] = NetheriteShovel::class;
+			self::$list[self::NETHERITE_PICKAXE] = NetheritePickaxe::class;
+			self::$list[self::NETHERITE_AXE] = NetheriteAxe::class;
+			self::$list[self::NETHERITE_HOE] = NetheriteHoe::class;
+			self::$list[self::NETHERITE_HELMET] = NetheriteHelmet::class;
+			self::$list[self::NETHERITE_CHESTPLATE] = NetheriteChestplate::class;
+			self::$list[self::NETHERITE_LEGGINGS] = NetheriteLeggings::class;
+			self::$list[self::NETHERITE_BOOTS] = NetheriteBoots::class;
 
 			for($i = 0; $i < 256; ++$i){
 				if(Block::$list[$i] !== null){
@@ -1025,6 +1138,14 @@ class Item{
 			for($i = 298; $i < 318; $i++){ //All armor
 				self::addCreativeItem(Item::get($i, 0));
 			}
+			//下界合金全套(PE 端替身显示,Java 端真身)
+			foreach([Item::NETHERITE_INGOT, Item::NETHERITE_SCRAP,
+				Item::NETHERITE_SWORD, Item::NETHERITE_HOE, Item::NETHERITE_SHOVEL,
+				Item::NETHERITE_PICKAXE, Item::NETHERITE_AXE,
+				Item::NETHERITE_HELMET, Item::NETHERITE_CHESTPLATE,
+				Item::NETHERITE_LEGGINGS, Item::NETHERITE_BOOTS] as $netheriteId){
+				self::addCreativeItem(Item::get($netheriteId, 0));
+			}
 			self::addCreativeItem(Item::get(Item::LEVER, 0));
 			self::addCreativeItem(Item::get(Item::INACTIVE_REDSTONE_LAMP, 0));
 			self::addCreativeItem(Item::get(Item::LIT_REDSTONE_TORCH, 0));
@@ -1189,7 +1310,7 @@ class Item{
 	}
 
 	public static function get($id, $meta = 0, int $count = 1, $tags = "") : Item{
-		$meta = (int) $meta; //配方数据(JSON/YAML)里的 meta 可能是字符串
+		$meta = $meta === null ? null : (int) $meta; //配方数据(JSON/YAML)里的 meta 可能是字符串;null=任意 damage(配方通配)须保留
 		try{
 			if(is_string($id)){
 				$item = Item::fromString($id);

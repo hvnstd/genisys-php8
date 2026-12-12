@@ -969,6 +969,9 @@ self::$list[self::GLITCH_STONE] = GlitchStone::class;
 					case Tool::TIER_DIAMOND:
 						$base /= 8;
 						break;
+					case Tool::TIER_NETHERITE:
+						$base /= 9; //1.19.2 下界合金挖掘速度 9(钻石 8)
+						break;
 					case Tool::TIER_GOLD:
 						$base /= 12;
 						break;

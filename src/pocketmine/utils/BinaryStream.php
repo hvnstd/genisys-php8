@@ -224,12 +224,8 @@ class BinaryStream extends \stdClass{
 		if($nbtLen > 0){
 			$nbt = $this->get($nbtLen);
 		}
-		return Item::get(
-			$id,
-			$data,
-			$cnt,
-			$nbt
-		);
+		//回移植物品:PE 客户端发回的是替身 id+NBT 标记,还原为 canonical id
+		return Item::fromPeWire($id, $data, $cnt, $nbt);
 	}
 
 	public function putSlot(Item $item){
@@ -238,10 +234,12 @@ class BinaryStream extends \stdClass{
 			return;
 		}
 
-		$this->putShort($item->getId());
+		//回移植物品:PE 0.14 不认识 canonical 内部 id,换替身 id+NBT 标记+显示名
+		$sub = $item->getPeSubstitute();
+		$this->putShort($sub !== null ? $sub[0] : $item->getId());
 		$this->putByte($item->getCount());
 		$this->putShort($item->getDamage() === null ? -1 : $item->getDamage());
-		$nbt = $item->getCompoundTag();
+		$nbt = $item->getPeWireCompoundTag();
 		$this->putLShort(strlen($nbt));
 		$this->put($nbt);
 
