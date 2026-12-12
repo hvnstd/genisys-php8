@@ -107,6 +107,7 @@ class CraftingManager{
 			$this->registerFurnace();
 			$this->registerDyes();
 			$this->registerConcretePowder();
+			$this->registerDecorWood();
 			$this->registerIngots();
 			$this->registerPotions();
 			$this->registerTools();
@@ -1284,6 +1285,75 @@ class CraftingManager{
 			$recipe->addIngredient(Item::get(Item::DYE, 15 - $i, 1)); //染料 meta 与色序反序
 			$this->registerRecipe($recipe);
 		}
+	}
+
+	/** 木材/植物装饰族载体配方(与 JavaCrafting 同步) */
+	protected function registerDecorWood(){
+		$carrier = function(string $name, int $count = 1){
+			$c = BlockCarrier::carrierFor($name) ?? BlockCarrier::shapeCarrierFor($name);
+			return Item::get($c[0], $c[1], $count);
+		};
+		//菌柄/红树原木 -> 4 木板
+		foreach([["crimson_stem", "crimson_planks"], ["warped_stem", "warped_planks"],
+			["crimson_hyphae", "crimson_planks"], ["warped_hyphae", "warped_planks"],
+			["mangrove_log", "mangrove_planks"], ["mangrove_wood", "mangrove_planks"],
+			["stripped_crimson_stem", "crimson_planks"], ["stripped_warped_stem", "warped_planks"],
+			["stripped_mangrove_log", "mangrove_planks"], ["stripped_mangrove_wood", "mangrove_planks"]] as $pair){
+			$recipe = new ShapelessRecipe($carrier($pair[1], 4));
+			$recipe->addIngredient($carrier($pair[0]));
+			$this->registerRecipe($recipe);
+		}
+		//楼梯/台阶/栅栏/栅栏门
+		foreach(["crimson", "warped", "mangrove"] as $wood){
+			$planks = $carrier($wood . "_planks");
+			$this->registerRecipe((new BigShapedRecipe($carrier($wood . "_stairs", 4),
+				"X  ", "XX ", "XXX"))->setIngredient("X", $planks));
+			$this->registerRecipe((new ShapedRecipe($carrier($wood . "_slab", 6),
+				"XXX", "   "))->setIngredient("X", $planks));
+			$this->registerRecipe((new BigShapedRecipe($carrier($wood . "_fence", 3),
+				"XSX", "XSX", "   "))->setIngredient("X", $planks)->setIngredient("S", Item::get(Item::STICK, 0, 1)));
+			$this->registerRecipe((new BigShapedRecipe($carrier($wood . "_fence_gate", 1),
+				"SXS", "SXS", "   "))->setIngredient("X", $planks)->setIngredient("S", Item::get(Item::STICK, 0, 1)));
+		}
+		//红地狱砖:2 地狱砖块 + 2 下界疣 -> 1;红地狱砖楼梯
+		$recipe = new ShapelessRecipe($carrier("red_nether_bricks"));
+		$recipe->addIngredient(Item::get(Item::NETHER_BRICK_BLOCK, 0, 2));
+		$recipe->addIngredient(Item::get(Item::NETHER_WART, 0, 2));
+		$this->registerRecipe($recipe);
+		$this->registerRecipe((new BigShapedRecipe($carrier("red_nether_brick_stairs", 4),
+			"X  ", "XX ", "XXX"))->setIngredient("X", $carrier("red_nether_bricks")));
+		//灵魂火把:煤+木棍+灵魂沙/土 -> 4
+		foreach([Item::SOUL_SAND, null] as $soul){
+			$recipe = new ShapelessRecipe($carrier("soul_torch", 4));
+			$recipe->addIngredient(Item::get(Item::COAL, 0, 1));
+			$recipe->addIngredient(Item::get(Item::STICK, 0, 1));
+			$recipe->addIngredient($soul === null ? $carrier("soul_soil") : Item::get($soul, 0, 1));
+			$this->registerRecipe($recipe);
+		}
+		//灯笼/灵魂灯笼:8 铁粒围火把(铁粒无 PE 物品,借铁锭简化为 1 铁锭+火把)
+		$recipe = new ShapelessRecipe($carrier("lantern"));
+		$recipe->addIngredient(Item::get(Item::IRON_INGOT, 0, 1));
+		$recipe->addIngredient(Item::get(Item::TORCH, 0, 1));
+		$this->registerRecipe($recipe);
+		$recipe = new ShapelessRecipe($carrier("soul_lantern"));
+		$recipe->addIngredient(Item::get(Item::IRON_INGOT, 0, 1));
+		$recipe->addIngredient($carrier("soul_torch"));
+		$this->registerRecipe($recipe);
+		//营火:3 木棍+煤+3 原木;灵魂营火换灵魂沙/土
+		$this->registerRecipe((new BigShapedRecipe($carrier("campfire"),
+			" S ", "SCS", "LLL"))->setIngredient("S", Item::get(Item::STICK, 0, 1))
+			->setIngredient("C", Item::get(Item::COAL, 0, 1))->setIngredient("L", Item::get(Item::LOG, 0, 1)));
+		$this->registerRecipe((new BigShapedRecipe($carrier("soul_campfire"),
+			" S ", "SCS", "LLL"))->setIngredient("S", Item::get(Item::STICK, 0, 1))
+			->setIngredient("C", Item::get(Item::SOUL_SAND, 0, 1))->setIngredient("L", Item::get(Item::LOG, 0, 1)));
+		//骨块:9 骨粉;脚手架:6 竹+1 线 -> 6;竹子 -> 木棍
+		$this->registerRecipe((new BigShapedRecipe($carrier("bone_block"),
+			"XXX", "XXX", "XXX"))->setIngredient("X", Item::get(Item::DYE, 15, 1)));
+		$this->registerRecipe((new BigShapedRecipe($carrier("scaffolding", 6),
+			"B B", "BSB", "B B"))->setIngredient("B", $carrier("bamboo"))->setIngredient("S", Item::get(Item::STRING, 0, 1)));
+		$recipe = new ShapelessRecipe(Item::get(Item::STICK, 0, 1));
+		$recipe->addIngredient($carrier("bamboo", 2));
+		$this->registerRecipe($recipe);
 	}
 
 	protected function registerDyes(){

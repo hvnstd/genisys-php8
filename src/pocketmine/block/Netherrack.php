@@ -28,12 +28,19 @@ class Netherrack extends Solid{
 
 	protected $id = self::NETHERRACK;
 
-	public function __construct(){
-
+	public function __construct($meta = 0){
+		$this->meta = $meta;
 	}
 
 	public function getName() : string{
-		return "Netherrack";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Netherrack";
+	}
+
+	public function onEntityCollide(\pocketmine\entity\Entity $entity){
+		if($this->meta === 5 and $entity instanceof \pocketmine\entity\Living){ //岩浆块站立伤害
+			$ev = new \pocketmine\event\entity\EntityDamageByBlockEvent($this, $entity, \pocketmine\event\entity\EntityDamageEvent::CAUSE_CONTACT, 1);
+			$entity->attack($ev);
+		}
 	}
 
 	public function getHardness() {
@@ -51,7 +58,7 @@ class Netherrack extends Solid{
 	public function getDrops(Item $item) : array {
 		if($item->isPickaxe() >= 1){
 			return [
-				[Item::NETHERRACK, 0, 1],
+				[Item::NETHERRACK, $this->meta === 1 || $this->meta === 2 ? 0 : $this->meta, 1], //菌岩掉下界岩
 			];
 		}else{
 			return [];

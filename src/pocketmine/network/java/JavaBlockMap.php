@@ -391,7 +391,7 @@ class JavaBlockMap{
 	];
 
 	/** 木台阶类型 */
-	const WOOD_SLABS = ["oak_slab", "spruce_slab", "birch_slab", "jungle_slab", "acacia_slab", "dark_oak_slab", "mud_brick_slab"]; //type6=泥砖台阶载体
+	const WOOD_SLABS = ["oak_slab", "spruce_slab", "birch_slab", "jungle_slab", "acacia_slab", "dark_oak_slab", "crimson_slab", "warped_slab"]; //type6/7=绯红/诡异台阶载体;泥砖台阶载体在 157:7
 
 	/** 门:peId => Java 名 */
 	const DOORS = [
@@ -531,9 +531,37 @@ class JavaBlockMap{
 	private static function translate(int $peId, int $peMeta, ?callable $neighborAt) : int{
 		$m = $peMeta & 0xf;
 
+		//形状载体(楼梯/栅栏门借 bit3 作物种位,低 3 位是朝向/半/开关)
+		$shape = BlockCarrier::shapeCarrierName($peId, $m);
+		if($shape !== null){
+			if(substr($shape, -7) === "_stairs"){
+				return (int)self::stateId($shape, [
+					"facing" => self::STAIR_FACE[$m & 3],
+					"half" => ($m & 4) !== 0 ? "top" : "bottom",
+				]);
+			}
+			return (int)self::stateId($shape, [
+				"facing" => self::GATE_FACE[$m & 3],
+				"open" => ($m & 4) !== 0,
+				"in_wall" => false,
+			]);
+		}
+		//灵魂墙火把:meta 7-10 编码朝向(载体表只登记 7)
+		if($peId === 50 and $m >= 7 and $m <= 10){
+			return (int)self::stateId("soul_wall_torch", ["facing" => ["east", "west", "south", "north"][$m - 7]]);
+		}
 		//方块载体:(id,meta) → 真身(混凝土/粉末等),优先于一切本体映射
 		$carrier = BlockCarrier::byCarrier($peId, $m);
 		if($carrier !== null){
+			if(substr($carrier[0], -6) === "_fence"){
+				return self::connectionState($carrier[0], $peId, $neighborAt);
+			}
+			if(substr($carrier[0], -5) === "_slab"){
+				return (int)self::stateId($carrier[0], ["type" => ($m & 8) !== 0 ? "top" : "bottom"]);
+			}
+			if($carrier[0] === "azalea_leaves" or $carrier[0] === "flowering_azalea_leaves"){
+				return (int)self::stateId($carrier[0], ["persistent" => ($m & 4) !== 0, "distance" => 7]);
+			}
 			return self::defaultStateOf($carrier[0]);
 		}
 
@@ -577,7 +605,10 @@ class JavaBlockMap{
 					$name = self::DOUBLE_STONE_SLABS[43][$m & 7] ?? "smooth_stone";
 				}
 				return self::defaultStateOf($name);
-			case 157: //双木台阶=完整木板;type6=双泥砖台阶=泥砖
+			case 157: //双木台阶=完整木板;type6=双泥砖台阶=泥砖;type7=泥砖台阶载体
+				if(($m & 7) === 7){
+					return (int)self::stateId("mud_brick_slab", ["type" => ($m & 8) !== 0 ? "top" : "bottom"]);
+				}
 				if(($m & 7) === 6){
 					return self::defaultStateOf("mud_bricks");
 				}
@@ -1180,6 +1211,29 @@ class JavaBlockMap{
 		$p = $info["props"];
 		$facing = $p["facing"] ?? self::yawFacing($yaw); //多数方块放置朝向=玩家朝向
 
+		//形状载体楼梯/栅栏门:物种位 bit3 + 低位朝向
+		$shapeCarrier = BlockCarrier::shapeCarrierFor($name);
+		if($shapeCarrier !== null){
+			if(substr($name, -7) === "_stairs"){
+				return [[0, 0, 0, $shapeCarrier[0], 8 | self::facingToStairMeta($facing) | (($p["half"] ?? "bottom") === "top" ? 4 : 0)]];
+			}
+			$f = array_search($facing, self::GATE_FACE, true);
+			return [[0, 0, 0, $shapeCarrier[0], 8 | ($f === false ? 0 : $f) | (($p["open"] ?? false) ? 4 : 0)]];
+		}
+		//普通载体优先于后缀族开关(_log/_leaves 等会把新木种吞成橡木)
+		$carrier = BlockCarrier::carrierFor($name);
+		if($carrier !== null){
+			$meta = $carrier[1];
+			if(substr($name, -5) === "_slab" and ($p["type"] ?? "bottom") === "top"){
+				$meta |= 8;
+			}elseif($name === "soul_wall_torch"){
+				$meta = 7 + (array_search($facing, ["east", "west", "south", "north"], true) ?: 0);
+			}elseif(($name === "azalea_leaves" or $name === "flowering_azalea_leaves") and !empty($p["persistent"])){
+				$meta |= 4;
+			}
+			return [[0, 0, 0, $carrier[0], $meta]];
+		}
+
 		switch(true){
 			//--- 原木(树种低2位 + 轴高2位)/树叶(树种低2位 + 持续0x4) ---
 			case substr($name, -4) === "_log":
@@ -1466,6 +1520,9 @@ class JavaBlockMap{
 		foreach(BlockCarrier::allEntries() as $name => $e){ //含形状载体物品形态
 			self::$reverse[$name] = [$e[0], $e[1]];
 		}
+		foreach(BlockCarrier::SHAPE_CARRIERS as $name => $e){
+			self::$reverse[$name] = [$e[0], 8];
+		}
 		foreach(self::SIMPLE as $peId => $name){
 			if($peId !== 0 and !isset(self::$reverse[$name])){
 				self::$reverse[$name] = [$peId, 0];
@@ -1578,7 +1635,7 @@ class JavaBlockMap{
 		"cobbled_deepslate_slab" => [182, 1], "polished_deepslate_slab" => [182, 2],
 		"deepslate_brick_slab" => [182, 3], "deepslate_tile_slab" => [182, 4],
 		"blackstone_slab" => [182, 5], "polished_blackstone_slab" => [182, 6],
-		"polished_blackstone_brick_slab" => [182, 7], "mud_brick_slab" => [158, 6],
+		"polished_blackstone_brick_slab" => [182, 7], "mud_brick_slab" => [157, 7], "mangrove_slab" => [43, 10],
 		"oak_slab" => [158, 0], "spruce_slab" => [158, 1], "birch_slab" => [158, 2],
 		"jungle_slab" => [158, 3], "acacia_slab" => [158, 4], "dark_oak_slab" => [158, 5],
 	];
@@ -1589,12 +1646,35 @@ class JavaBlockMap{
 	 */
 	public static function dropFor(int $peId, int $peMeta) : ?array{
 		$m = $peMeta & 0xf;
+		$shape = BlockCarrier::shapeCarrierName($peId, $m);
+		if($shape !== null){
+			return [$shape, 1];
+		}
 		$carrier = BlockCarrier::byCarrier($peId, $m);
 		if($carrier !== null){
 			if($carrier[3] === false){
 				return null; //如强化深板岩无掉落
 			}
-			return $carrier[3] ?? [$carrier[0], 1]; //载体方块掉真身物品;矿石掉指定资源
+			if($carrier[3] !== null){
+				return $carrier[3]; //矿石等指定掉落
+			}
+			switch($carrier[0]){
+				case "amethyst_cluster":
+					return ["amethyst_shard", 4];
+				case "budding_amethyst":
+				case "small_amethyst_bud":
+				case "medium_amethyst_bud":
+				case "large_amethyst_bud":
+					return null; //无精准采集不掉(PE 侧同理)
+				case "crimson_nylium":
+				case "warped_nylium":
+					return ["netherrack", 1];
+				case "bamboo_sapling":
+					return ["bamboo", 1];
+				case "soul_wall_torch":
+					return ["soul_torch", 1];
+			}
+			return [$carrier[0], 1]; //载体方块掉真身物品
 		}
 		$shape = BlockCarrier::shapeByBlock($peId, $m);
 		if($shape !== null){
@@ -1883,6 +1963,12 @@ class JavaBlockMap{
 			if($name === "redstone_wall_torch"){
 				return "redstone_torch";
 			}
+			if($name === "soul_wall_torch"){
+				return "soul_torch";
+			}
+			if($name === "bamboo_sapling"){
+				return "bamboo";
+			}
 			if(!isset(self::$itemIds[$name])){
 				return null; //无对应物品的方块名(如 redstone_wire)不可用
 			}
@@ -1959,6 +2045,14 @@ class JavaBlockMap{
 		$carrier = BlockCarrier::carrierFor($javaName);
 		if($carrier !== null){
 			return $carrier;
+		}
+		$shapeCarrier = BlockCarrier::shapeCarrierFor($javaName);
+		if($shapeCarrier !== null){
+			return $shapeCarrier;
+		}
+		if($javaName === "amethyst_shard"){
+			//碎片无独立 PE 物品,借紫水晶簇载体形态持有(放置即簇,已知降级)
+			return BlockCarrier::carrierFor("amethyst_cluster");
 		}
 		//染料拆分物品 → 351+meta(含不带 _dye 后缀的四种:墨囊/可可豆/青金石/骨粉)
 		static $dyeMeta = [

@@ -36,6 +36,10 @@ class FenceGate extends Transparent implements ElectricalAppliance{
 	}
 
 	public function getName() : string{
+		$shape = BlockCarrier::shapeCarrierName($this->id, $this->meta);
+		if($shape !== null){
+			return BlockCarrier::SHAPE_CARRIERS[$shape][1];
+		}
 		return "Oak Fence Gate";
 	}
 
@@ -87,7 +91,7 @@ class FenceGate extends Transparent implements ElectricalAppliance{
 			2 => 1,
 			3 => 2,
 		];
-		$this->meta = $faces[$player instanceof Player ? $player->getDirection() : 0] & 0x03;
+		$this->meta = ($this->meta & 0x08) | ($faces[$player instanceof Player ? $player->getDirection() : 0] & 0x03); //bit3=形状载体物种位
 		$this->getLevel()->setBlock($block, $this, true, true);
 
 		return true;

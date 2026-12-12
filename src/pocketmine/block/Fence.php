@@ -57,6 +57,10 @@ class Fence extends Transparent{
 	}
 
 	public function getName() : string{
+		$carrier = BlockCarrier::displayName($this->id, $this->meta);
+		if($carrier !== null){
+			return $carrier;
+		}
 		static $names = [
 			0 => "Oak Fence",
 			1 => "Spruce Fence",

@@ -34,12 +34,12 @@ class Mycelium extends Solid{
 
 	protected $id = self::MYCELIUM;
 
-	public function __construct(){
-
+	public function __construct($meta = 0){
+		$this->meta = $meta;
 	}
 
 	public function getName() : string{
-		return "Mycelium";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Mycelium";
 	}
 
 	public function getToolType(){
@@ -51,6 +51,9 @@ class Mycelium extends Solid{
 	}
 
 	public function getDrops(Item $item) : array {
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			return [[$this->id, $this->meta, 1]];
+		}
 		if($item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) > 0){
 			return [
 				[Item::MYCELIUM, 0, 1],
@@ -63,6 +66,9 @@ class Mycelium extends Solid{
 	}
 
 	public function onUpdate($type){
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			return false; //载体不蔓延菌丝
+		}
 		if($type === Level::BLOCK_UPDATE_RANDOM){
 			//TODO: light levels
 			$x = mt_rand($this->x - 1, $this->x + 1);
