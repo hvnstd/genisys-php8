@@ -29,16 +29,16 @@ class Gravel extends Fallable{
 
 	protected $id = self::GRAVEL;
 
-	public function __construct(){
-
+	public function __construct($meta = 0){
+		$this->meta = $meta; //meta 1-15 为混凝土粉末载体,见 BlockCarrier
 	}
 
 	public function getName() : string{
-		return "Gravel";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Gravel";
 	}
 
 	public function getHardness() {
-		return 0.6;
+		return BlockCarrier::isCarrier($this->id, $this->meta) ? 0.5 : 0.6; //混凝土粉末硬度 0.5
 	}
 
 	public function getToolType(){
@@ -46,6 +46,9 @@ class Gravel extends Fallable{
 	}
 
 	public function getDrops(Item $item) : array {
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			return [[Item::GRAVEL, $this->meta, 1]]; //粉末载体掉自身,不出燧石
+		}
 		$drops = [];
 		if($item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) > 0){//使用精准采集附魔 不掉落燧石
 			$drops[] = [Item::GRAVEL, 0, 1];
@@ -61,5 +64,13 @@ class Gravel extends Fallable{
 			$drops[] = [Item::GRAVEL, 0, 1];
 		}
 		return $drops;
+	}
+
+	public function onUpdate($type){
+		//混凝土粉末载体遇水先硬化,不再走下落逻辑
+		if(BlockCarrier::tryHarden($this)){
+			return;
+		}
+		parent::onUpdate($type);
 	}
 }

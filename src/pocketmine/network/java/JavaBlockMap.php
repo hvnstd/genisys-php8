@@ -37,6 +37,7 @@
 namespace pocketmine\network\java;
 
 use pocketmine\Server;
+use pocketmine\block\BlockCarrier;
 
 class JavaBlockMap{
 
@@ -515,6 +516,12 @@ class JavaBlockMap{
 	/** 主翻译 switch,返回 state id */
 	private static function translate(int $peId, int $peMeta, ?callable $neighborAt) : int{
 		$m = $peMeta & 0xf;
+
+		//方块载体:(id,meta) → 真身(混凝土/粉末等),优先于一切本体映射
+		$carrier = BlockCarrier::byCarrier($peId, $m);
+		if($carrier !== null){
+			return self::defaultStateOf($carrier[0]);
+		}
 
 		switch($peId){
 			//--- 液体 ---
@@ -1085,7 +1092,6 @@ class JavaBlockMap{
 			"_banner" => null,
 			"_carpet" => [171, 0],
 			"_terracotta" => [159, 0],
-			"_concrete" => [159, 0],
 			"_stained_glass" => [20, 0],
 			"_log" => [17, 0],
 			"_wood" => [17, 0],
@@ -1428,6 +1434,9 @@ class JavaBlockMap{
 		if(self::$reverse !== []){
 			return;
 		}
+		foreach(BlockCarrier::entries() as $name => $e){
+			self::$reverse[$name] = [$e[0], $e[1]];
+		}
 		foreach(self::SIMPLE as $peId => $name){
 			if($peId !== 0 and !isset(self::$reverse[$name])){
 				self::$reverse[$name] = [$peId, 0];
@@ -1541,6 +1550,10 @@ class JavaBlockMap{
 	 */
 	public static function dropFor(int $peId, int $peMeta) : ?array{
 		$m = $peMeta & 0xf;
+		$carrier = BlockCarrier::byCarrier($peId, $m);
+		if($carrier !== null){
+			return [$carrier[0], 1]; //载体方块掉真身物品
+		}
 		switch($peId){
 			case 8: case 9: case 10: case 11: case 7: case 90: case 119:
 			case 20: case 79: case 52: case 51: case 132: case 199: case 439:
@@ -1889,6 +1902,11 @@ class JavaBlockMap{
 	 */
 	public static function javaNameToPeItem(string $javaName) : ?array{
 		self::init();
+		//方块载体物品:写回 (载体 id, meta),与放置/掉落同形态
+		$carrier = BlockCarrier::carrierFor($javaName);
+		if($carrier !== null){
+			return $carrier;
+		}
 		//染料拆分物品 → 351+meta(含不带 _dye 后缀的四种:墨囊/可可豆/青金石/骨粉)
 		static $dyeMeta = [
 			"ink_sac" => [351, 0], "black_dye" => [351, 0],

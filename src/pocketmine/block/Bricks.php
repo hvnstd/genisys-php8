@@ -28,12 +28,13 @@ class Bricks extends Solid{
 
 	protected $id = self::BRICKS_BLOCK;
 
-	public function __construct(){
+	public function __construct($meta = 0){
+		$this->meta = $meta; //meta 1 为黑色混凝土载体,见 BlockCarrier
 
 	}
 
 	public function getHardness() {
-		return 2;
+		return BlockCarrier::isCarrier($this->id, $this->meta) ? 1.8 : 2; //混凝土硬度 1.8
 	}
 
 	public function getResistance(){
@@ -45,13 +46,13 @@ class Bricks extends Solid{
 	}
 
 	public function getName() : string{
-		return "Bricks";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Bricks";
 	}
 
 	public function getDrops(Item $item) : array {
 		if($item->isPickaxe() >= 1){
 			return [
-				[Item::BRICKS_BLOCK, 0, 1],
+				[Item::BRICKS_BLOCK, $this->meta, 1],
 			];
 		}else{
 			return [];

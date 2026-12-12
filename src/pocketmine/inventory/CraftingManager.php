@@ -19,6 +19,7 @@
 */
 namespace pocketmine\inventory;
 
+use pocketmine\block\BlockCarrier;
 use pocketmine\block\Planks;
 use pocketmine\block\Quartz;
 use pocketmine\block\Sandstone;
@@ -104,6 +105,7 @@ class CraftingManager{
 			//$this->registerStonecutter();
 			$this->registerFurnace();
 			$this->registerDyes();
+			$this->registerConcretePowder();
 			$this->registerIngots();
 			$this->registerPotions();
 			$this->registerTools();
@@ -1262,6 +1264,18 @@ class CraftingManager{
 			" X",
 			"X "
 		))->setIngredient("X", Item::get(Item::IRON_INGOT)));
+	}
+
+	/** 混凝土粉末(载体方块):4 沙 + 4 沙砾 + 1 染料 → 8 粉末,遇水硬化为混凝土 */
+	protected function registerConcretePowder(){
+		foreach(BlockCarrier::COLORS as $i => $color){
+			$carrier = BlockCarrier::carrierFor($color . "_concrete_powder");
+			$recipe = new ShapelessRecipe(Item::get($carrier[0], $carrier[1], 8));
+			$recipe->addIngredient(Item::get(Item::SAND, 0, 4));
+			$recipe->addIngredient(Item::get(Item::GRAVEL, 0, 4));
+			$recipe->addIngredient(Item::get(Item::DYE, 15 - $i, 1)); //染料 meta 与色序反序
+			$this->registerRecipe($recipe);
+		}
 	}
 
 	protected function registerDyes(){
