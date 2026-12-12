@@ -80,6 +80,9 @@ class Bricks extends Solid{
 				$this->notifyNeighbors();
 			}
 		}
+		if(FunctionalBlocks::isFunctional($this->id, $this->meta)){
+			FunctionalBlocks::onUpdate($this);
+		}
 		return true;
 	}
 
@@ -119,12 +122,6 @@ class Bricks extends Solid{
 
 	public function onActivate(Item $item, ?Player $player = null){
 		return FunctionalBlocks::activate($this, $item, $player);
-	}
-
-	public function onUpdate($type){
-		if(FunctionalBlocks::isFunctional($this->id, $this->meta)){
-			FunctionalBlocks::onUpdate($this);
-		}
 	}
 
 	public function getDrops(Item $item) : array {

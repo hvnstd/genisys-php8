@@ -71,6 +71,11 @@ OFFLINE_TESTS=(
     tools-port/test-known-bugs.php
     tools-port/test-persistence.php
     tools-port/test-world-backup.php
+    tools-port/test-async-pool.php
+    tools-port/test-forms-api.php
+    tools-port/test-java-command-sender.php
+    tools-port/test-network-malformed.php
+    tools-port/test-villager-trades.php
 )
 
 test_pass=0

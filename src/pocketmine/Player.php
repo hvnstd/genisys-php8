@@ -2025,7 +2025,8 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 				if($this->level !== $this->server->endLevel){
 					$this->teleport(new Position(\pocketmine\level\generator\End::SPAWN_X + 0.5, \pocketmine\level\generator\End::SPAWN_Y, \pocketmine\level\generator\End::SPAWN_Z + 0.5, $this->server->endLevel));
 					\pocketmine\entity\EnderDragon::ensureFight($this->server->endLevel);
-				}else{
+				}elseif(\pocketmine\entity\EnderDragon::isDefeated($this->server->endLevel)){
+					//出口门激活门控:龙未击败时踩出口门不传送(原版)
 					$this->teleport($this->server->getDefaultLevel()->getSafeSpawn());
 				}
 			}
@@ -2950,7 +2951,6 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 						$this->useFireworkRocket($item);
 						break;
 					}
-					if($item->getId() === Item::FISHING_ROD){
 					if($item->getId() === Item::CROSSBOW and $item->hasCompoundTag()
 						and isset($item->getNamedTag()->charged)){
 						//已装填弩:右键发射(箭在装填时未消耗,发射时扣)
@@ -3024,6 +3024,33 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 					}elseif($item->getId() === Item::SPYGLASS){
 						//望远镜:PE 0.14 无缩放,Java 客户端长按自带缩放;服务端仅提示
 						$this->sendMessage("望远镜:Java 客户端长按右键缩放,PE 端无此功能");
+					}elseif($item->getId() === Item::ENDER_PEARL){
+						$nbt = new CompoundTag("", [
+							"Pos" => new ListTag("Pos", [
+								new DoubleTag("", $this->x),
+								new DoubleTag("", $this->y + $this->getEyeHeight()),
+								new DoubleTag("", $this->z)
+							]),
+							"Motion" => new ListTag("Motion", [
+								new DoubleTag("", -sin($this->yaw / 180 * M_PI) * cos($this->pitch / 180 * M_PI)),
+								new DoubleTag("", -sin($this->pitch / 180 * M_PI)),
+								new DoubleTag("", cos($this->yaw / 180 * M_PI) * cos($this->pitch / 180 * M_PI))
+							]),
+							"Rotation" => new ListTag("Rotation", [
+								new FloatTag("", $this->yaw),
+								new FloatTag("", $this->pitch)
+							]),
+						]);
+						$pearl = Entity::createEntity("ThrownEnderPearl", $this->chunk, $nbt, $this);
+						if($pearl !== null){
+							$pearl->setMotion($pearl->getMotion()->multiply(1.5));
+							if($this->isSurvival()){
+								$item->setCount($item->getCount() - 1);
+								$this->inventory->setItemInHand($item->getCount() > 0 ? $item : Item::get(Item::AIR));
+							}
+							$pearl->spawnToAll();
+							$this->level->addSound(new LaunchSound($this), $this->getViewers());
+						}
 					}elseif($item->getId() === Item::SNOWBALL){
 						$nbt = new CompoundTag("", [
 							"Pos" => new ListTag("Pos", [

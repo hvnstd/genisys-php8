@@ -49,12 +49,12 @@ class ClearCommand extends VanillaCommand{
 
 		$target = null;
 		if(isset($args[0])){
-			$target = $sender->getServer()->getPlayer($args[0]);
+			$target = $this->resolvePlayerTarget($sender, $args[0]); //PE 玩家或 Java 会话
 			if($target === null){
 				$sender->sendMessage(new TranslationContainer(TextFormat::RED . "%commands.generic.player.notFound"));
 				return true;
 			}
-		}elseif($sender instanceof Player){
+		}elseif($this->isPlayerSender($sender)){
 			$target = $sender;
 		}else{
 			$sender->sendMessage(new TranslationContainer("commands.generic.usage", [$this->usageMessage]));
@@ -63,6 +63,26 @@ class ClearCommand extends VanillaCommand{
 
 		if($target !== $sender and !$sender->hasPermission("pocketmine.command.clear.other")){
 			$sender->sendMessage(new TranslationContainer(TextFormat::RED . "%commands.generic.permission"));
+			return true;
+		}
+
+		if($target instanceof \pocketmine\network\java\JavaCommandSender){
+			//Java 会话:走会话层 clearInventory(canonical 物品 id 过滤)
+			$filterId = null;
+			$data = -1;
+			$maxCount = -1;
+			if(isset($args[1])){
+				$filter = Item::fromString($args[1]);
+				if($filter->getId() === 0){
+					$sender->sendMessage(new TranslationContainer(TextFormat::RED . "%commands.give.item.notFound", [$args[1]]));
+					return true;
+				}
+				$filterId = $filter->getId();
+				$data = isset($args[2]) ? (int) $args[2] : -1;
+				$maxCount = isset($args[3]) ? (int) $args[3] : -1;
+			}
+			$removed = $target->clearInventory($filterId, $data >= 0 ? $data : null, $maxCount);
+			$sender->sendMessage("Cleared " . $removed . " item(s) from " . $target->getName() . "'s inventory");
 			return true;
 		}
 

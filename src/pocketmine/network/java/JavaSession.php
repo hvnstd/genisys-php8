@@ -146,8 +146,6 @@ class JavaSession implements ChunkLoader{
 	private $currentLevel = null;
 	/** @var float 上次维度传送时刻(防传送门连跳) */
 	private $lastDimensionSwitch = 0.0;
-	/** @var bool boss 血条已显示 */
-	private $bossBarShown = false;
 	/** @var array 区块异步序列化请求序号 "x,z" => int,防旧结果覆盖新内容 */
 	private $chunkRequestSeq = [];
 	/** @var float[] 出生点(x,y,z) */
@@ -754,7 +752,7 @@ class JavaSession implements ChunkLoader{
 		}
 		$held = $attacker->getInventory()->getItemInHand();
 		static $table = [268 => 4, 283 => 4, 272 => 5, 267 => 6, 276 => 7, 1003 => 8,
-			271 => 3, 286 => 3, 275 => 3, 258 => 5, 279 => 6, 1006 => 7, 1014 => 9];
+			271 => 3, 286 => 3, 275 => 3, 258 => 5, 279 => 6, 1006 => 7, 1040 => 9];
 		$amount = (float)($table[$held->getId()] ?? 1);
 		$isAxe = in_array($held->getId(), [271, 286, 275, 258, 279, 1006], true);
 		$this->damage($amount, "被 " . $attacker->getName() . " 击杀了", "generic",
@@ -813,9 +811,8 @@ class JavaSession implements ChunkLoader{
 	private $creeperFuse = [];
 	/** @var int 怪物 AI 节流 */
 	private $mobTick = 0;
-	/** @var array Boss 血条 spl_object_id(entity) => uuid hex(凋灵,本包自带最小实现) */
+	/** @var array Boss 血条统一注册表 key => uuid hex(龙/凋灵/袭击/监守者多源) */
 	private $bossBars = [];
-	private $bossBarShown = null; //当前显示的血条 key(raid/warden),null=无
 
 	/**
 	 * Java 玩家环境伤害:岩浆/火/仙人掌/溺水/窒息(PE 世界的方块对 Java 生效)
@@ -897,52 +894,92 @@ class JavaSession implements ChunkLoader{
 	}
 
 	/**
-	 * Boss 血条最小实现(boss_bar 0x0a):64 格内凋灵 add/update health,离开/死亡 remove。
-	 * 末地包若落地通用 boss bar,此处可并入。
+	 * Boss 血条统一实现(boss_bar 0x0a,集成裁决):多源 desired-set 同步。
+	 * 来源:末地龙 / 64 格内凋灵(每只一条) / 袭击波次 / 监守者。
+	 * key => [title, health01, color];不在 desired 里的已显示条目自动 remove。
 	 */
-	private function tickBossBars(){
-		$seen = [];
-		foreach($this->peEntities as $info){
-			$entity = $info[0];
-			if($entity->closed or !($entity instanceof \pocketmine\entity\Wither) or !$entity->isAlive()){
-				continue;
-			}
-			$dist = sqrt(($entity->x - $this->position[0]) ** 2 + ($entity->y - $this->position[1]) ** 2 + ($entity->z - $this->position[2]) ** 2);
-			if($dist > 64){
-				continue;
-			}
-			$hid = spl_object_id($entity);
-			$seen[$hid] = true;
-			$health = max(0.0, min(1.0, $entity->getHealth() / max(1, $entity->getMaxHealth())));
-			if(!isset($this->bossBars[$hid])){
-				$uuid = md5("genisys-wither-" . $entity->getId());
-				$this->bossBars[$hid] = $uuid;
+	private function syncBossBars(array $desired){
+		foreach($desired as $key => $src){
+			$uuid = md5("genisys-boss-" . $key);
+			if(!isset($this->bossBars[$key])){
+				$this->bossBars[$key] = $uuid;
 				$b = new JavaBinaryStream();
 				$b->writeUUID($uuid);
 				$b->writeVarInt(0); //add
-				$b->writeString(json_encode(["text" => "Wither"], JSON_UNESCAPED_UNICODE));
-				$b->writeFloat($health);
-				$b->writeVarInt(5); //color purple
+				$b->writeString(json_encode(["text" => $src[0]], JSON_UNESCAPED_UNICODE));
+				$b->writeFloat($src[1]);
+				$b->writeVarInt($src[2]); //color
 				$b->writeVarInt(0); //division none
 				$b->writeByte(0); //flags
 				$this->sendPacket(0x0a, $b->getBuffer());
 			}else{
 				$b = new JavaBinaryStream();
-				$b->writeUUID($this->bossBars[$hid]);
+				$b->writeUUID($uuid);
 				$b->writeVarInt(2); //update health
-				$b->writeFloat($health);
+				$b->writeFloat($src[1]);
+				$this->sendPacket(0x0a, $b->getBuffer());
+				$b = new JavaBinaryStream();
+				$b->writeUUID($uuid);
+				$b->writeVarInt(3); //update title
+				$b->writeString(json_encode(["text" => $src[0]], JSON_UNESCAPED_UNICODE));
 				$this->sendPacket(0x0a, $b->getBuffer());
 			}
 		}
-		foreach($this->bossBars as $hid => $uuid){
-			if(!isset($seen[$hid])){
-				unset($this->bossBars[$hid]);
+		foreach($this->bossBars as $key => $uuid){
+			if(!isset($desired[$key])){
+				unset($this->bossBars[$key]);
 				$b = new JavaBinaryStream();
 				$b->writeUUID($uuid);
 				$b->writeVarInt(1); //remove
 				$this->sendPacket(0x0a, $b->getBuffer());
 			}
 		}
+	}
+
+	private function tickBossBars(){
+		$desired = [];
+		$level = $this->level();
+		$server = Server::getInstance();
+		//末地龙
+		if($level !== null and $server->endLevel !== null and $level === $server->endLevel){
+			foreach($level->getEntities() as $e){
+				if($e instanceof \pocketmine\entity\EnderDragon and $e->isAlive()){
+					$desired["dragon"] = ["Ender Dragon", max(0.0, min(1.0, $e->getHealth() / 200.0)), 2];
+					break;
+				}
+			}
+		}
+		//凋灵/监守者(64 格内)
+		foreach($this->peEntities as $info){
+			$entity = $info[0];
+			if($entity->closed or !$entity->isAlive()){
+				continue;
+			}
+			$isWither = $entity instanceof \pocketmine\entity\Wither;
+			$isWarden = !$isWither and JavaEntityMap::nameForEntity($entity) === "warden";
+			if(!$isWither and !$isWarden){
+				continue;
+			}
+			$dist = sqrt(($entity->x - $this->position[0]) ** 2 + ($entity->y - $this->position[1]) ** 2 + ($entity->z - $this->position[2]) ** 2);
+			if($dist > 64){
+				continue;
+			}
+			$health = max(0.0, min(1.0, $entity->getHealth() / max(1, $entity->getMaxHealth())));
+			if($isWither){
+				$desired["wither-" . $entity->getId()] = ["Wither", $health, 5];
+			}else{
+				$desired["warden"] = ["监守者", $health, 1];
+			}
+		}
+		//袭击波次
+		if($level !== null){
+			$raid = \pocketmine\entity\ai\RaidAI::raidNear($level, $this->position[0], $this->position[2]);
+			if($raid !== null){
+				$health = $raid[1] > 0 ? max(0.0, min(1.0, ($raid[1] - $raid[0] + ($raid[2] > 0 ? 0.5 : 0)) / $raid[1])) : 0;
+				$desired["raid"] = ["袭击 第 " . max(1, $raid[0]) . " / " . $raid[1] . " 波", $health, 1];
+			}
+		}
+		$this->syncBossBars($desired);
 	}
 
 	/**
@@ -957,7 +994,6 @@ class JavaSession implements ChunkLoader{
 		if($level === null){
 			return;
 		}
-		$this->tickBossBar($level);
 		$px = $this->position[0];
 		$py = $this->position[1];
 		$pz = $this->position[2];
@@ -1030,72 +1066,6 @@ class JavaSession implements ChunkLoader{
 		}
 	}
 
-
-	/**
-	 * 袭击/监守者血条(boss_bar 0x0a):附近有袭击显示波次进度,
-	 * 否则附近有监守者显示其血量;都没有则移除。
-	 */
-	private function tickBossBar($level){
-		$key = null;
-		$title = "";
-		$health = 1.0;
-		$raid = \pocketmine\entity\ai\RaidAI::raidNear($level, $this->position[0], $this->position[2]);
-		if($raid !== null){
-			$key = "raid";
-			$title = "袭击 第 " . max(1, $raid[0]) . " / " . $raid[1] . " 波";
-			$health = $raid[1] > 0 ? max(0.0, min(1.0, ($raid[1] - $raid[0] + ($raid[2] > 0 ? 0.5 : 0)) / $raid[1])) : 0;
-		}else{
-			foreach($this->peEntities as $info){
-				$e = $info[0];
-				if($e->closed or !$e->isAlive()){
-					continue;
-				}
-				if(JavaEntityMap::nameForEntity($e) === "warden"){
-					$d = sqrt(($e->x - $this->position[0]) ** 2 + ($e->z - $this->position[2]) ** 2);
-					if($d <= 64){
-						$key = "warden";
-						$title = "监守者";
-						$health = $e->getMaxHealth() > 0 ? max(0.0, min(1.0, $e->getHealth() / $e->getMaxHealth())) : 0;
-						break;
-					}
-				}
-			}
-		}
-		$uuid = "0000000000004000800000000000aa01";
-		if($key === null){
-			if($this->bossBarShown !== null){
-				$b = new JavaBinaryStream();
-				$b->writeUUID($uuid);
-				$b->writeVarInt(1); //remove
-				$this->sendPacket(0x0a, $b->getBuffer());
-				$this->bossBarShown = null;
-			}
-			return;
-		}
-		if($this->bossBarShown !== $key){
-			$b = new JavaBinaryStream();
-			$b->writeUUID($uuid);
-			$b->writeVarInt(0); //add
-			$b->writeString(json_encode(["text" => $title]));
-			$b->writeFloat($health);
-			$b->writeVarInt(1); //color red
-			$b->writeVarInt(0); //dividers none
-			$b->writeByte(0); //flags
-			$this->sendPacket(0x0a, $b->getBuffer());
-			$this->bossBarShown = $key;
-		}else{
-			$b = new JavaBinaryStream();
-			$b->writeUUID($uuid);
-			$b->writeVarInt(2); //update health
-			$b->writeFloat($health);
-			$this->sendPacket(0x0a, $b->getBuffer());
-			$b = new JavaBinaryStream();
-			$b->writeUUID($uuid);
-			$b->writeVarInt(3); //update title
-			$b->writeString(json_encode(["text" => $title]));
-			$this->sendPacket(0x0a, $b->getBuffer());
-		}
-	}
 
 	/**
 	 * 任意位置音效(named_sound_effect)
@@ -1762,40 +1732,32 @@ class JavaSession implements ChunkLoader{
 				\pocketmine\level\generator\End::SPAWN_Z + 0.5,
 			]);
 			\pocketmine\entity\EnderDragon::ensureFight($server->endLevel);
-		}else{
+		}elseif(\pocketmine\entity\EnderDragon::isDefeated($server->endLevel)){
+			//出口门激活门控:龙未击败时不回主世界(原版)
 			$this->switchDimension(null, $this->spawnPoint);
 		}
 	}
 
-	/** boss_bar(0x0a):add/update/remove,固定 UUID */
+	/** 龙血条即时同步(统一注册表;常规刷新走 tickBossBars desired-set) */
 	private function updateBossBar($dragon){
-		$uuid = md5("genisys-ender-dragon");
-		if($dragon === null){
-			if($this->bossBarShown){
-				$this->bossBarShown = false;
-				$p = new JavaBinaryStream();
-				$p->writeUUID($uuid);
-				$p->writeVarInt(1); //remove
-				$this->sendPacket(0x0a, $p->getBuffer());
+		$desired = [];
+		foreach($this->bossBars as $key => $uuid){
+			if($key !== "dragon"){
+				$desired[$key] = ["", 1.0, 0]; //占位防误删,标题/血量下个 tick 刷新
 			}
-			return;
 		}
-		$health = max(0.0, min(1.0, $dragon->getHealth() / 200.0));
-		$p = new JavaBinaryStream();
-		$p->writeUUID($uuid);
-		if(!$this->bossBarShown){
-			$this->bossBarShown = true;
-			$p->writeVarInt(0); //add
-			$p->writeString(json_encode(["text" => "Ender Dragon"]));
-			$p->writeFloat($health);
-			$p->writeVarInt(2); //color: red
-			$p->writeVarInt(0); //dividers: none
-			$p->writeByte(0); //flags
-		}else{
-			$p->writeVarInt(2); //update health
-			$p->writeFloat($health);
+		if($dragon !== null){
+			$desired["dragon"] = ["Ender Dragon", max(0.0, min(1.0, $dragon->getHealth() / 200.0)), 2];
 		}
-		$this->sendPacket(0x0a, $p->getBuffer());
+		//只处理 dragon 条目的增删,其余条目不发包:临时摘出非 dragon 已显示项
+		$keep = $this->bossBars;
+		$this->bossBars = isset($keep["dragon"]) ? ["dragon" => $keep["dragon"]] : [];
+		$only = isset($desired["dragon"]) ? ["dragon" => $desired["dragon"]] : [];
+		$this->syncBossBars($only);
+		$this->bossBars = array_merge($keep, $this->bossBars);
+		if(!isset($only["dragon"])){
+			unset($this->bossBars["dragon"]);
+		}
 	}
 
 	/**
@@ -1830,6 +1792,10 @@ class JavaSession implements ChunkLoader{
 			$this->sendInventory();
 			if($chest[2]["damage"] >= 432){
 				$this->gliding = false;
+			}
+		}
+	}
+
 	/** 手 -> 背包槽:0=主手(36+heldSlot) 1=副手(45) */
 	private function handSlot(int $hand) : int{
 		return $hand === 1 ? 45 : 36 + $this->heldSlot;
@@ -1935,8 +1901,6 @@ class JavaSession implements ChunkLoader{
 		}
 	}
 
-	private function handleUseItem(int $hand){
-		if($this->dead or $hand !== 0){
 	/** 把某 Java 玩家的 hand-active(举盾/拉弓)发给本客户端:metadata index 8 */
 	public function sendHandActiveOf(JavaSession $other){
 		$flags = 0;
@@ -2069,6 +2033,19 @@ class JavaSession implements ChunkLoader{
 			$this->useFirework($slot, $item);
 			return;
 		}
+		if($name === "ender_pearl"){
+			$pearl = $this->launchProjectile("ThrownEnderPearl", 1.5);
+			if($pearl !== null){
+				$pearl->javaOwner = $this;
+				if($this->gamemode !== 1){
+					$item[1]--;
+					$this->inventory[$slot] = $item[1] > 0 ? $item : null;
+					$this->sendInventory();
+					$this->broadcastEquipment();
+				}
+			}
+			return;
+		}
 		//常见食物 -> 饥饿恢复值
 		if($name === "shield"){
 			if(microtime(true) < $this->shieldCooldownUntil){
@@ -2125,6 +2102,30 @@ class JavaSession implements ChunkLoader{
 		$this->sendInventory();
 		$this->sendHealth();
 		$this->broadcastEquipment();
+	}
+
+	/** 末影珍珠落地:传送到落点并扣 5 点生命(原版;创造不扣) */
+	public function onEnderPearlLand(float $x, float $y, float $z, $level){
+		if($this->dead){
+			return;
+		}
+		//珍珠在当前世界飞行;落点钳制防虚空/越界
+		$y = max(1.0, min(126.0, $y));
+		$this->position = [$x, $y, $z];
+		$this->fallStartY = null;
+		$b = new JavaBinaryStream();
+		$b->writeDouble($x);
+		$b->writeDouble($y);
+		$b->writeDouble($z);
+		$b->writeFloat($this->yaw);
+		$b->writeFloat($this->pitch);
+		$b->writeByte(0);
+		$b->writeVarInt(mt_rand(2, 1000000));
+		$b->writeBool(false);
+		$this->sendPacket(0x39, $b->getBuffer()); //position
+		if($this->gamemode !== 1){
+			$this->damage(5.0, "被末影珍珠传送摔死了");
+		}
 	}
 
 	/** 松开使用键(block_dig status 5):放下盾/放箭/弩装填完成/掷三叉戟 */
@@ -2940,7 +2941,8 @@ class JavaSession implements ChunkLoader{
 		}
 		if($this->windowId === 8){
 			return $this->genericSlots + 36; //通用容器(漏斗5/发射器9/驴箱27) + 36
-		$caps = [8 => 2, 9 => 3, 10 => 3, 11 => 1, 12 => 1]; //切石机/织布机/制图台/讲台/信标
+		}
+		$caps = [13 => 2, 14 => 3, 15 => 3, 16 => 1, 17 => 1]; //切石机/织布机/制图台/讲台/信标(集成裁决:避让漏斗8)
 		if(isset($caps[$this->windowId])){
 			return $caps[$this->windowId] + 36;
 		}
@@ -3027,8 +3029,8 @@ class JavaSession implements ChunkLoader{
 			}
 			return null;
 		}
-		if($this->windowId >= 8 and $this->windowId <= 12){
-			$caps = [8 => 2, 9 => 3, 10 => 3, 11 => 1, 12 => 1];
+		if($this->windowId >= 13 and $this->windowId <= 17){
+			$caps = [13 => 2, 14 => 3, 15 => 3, 16 => 1, 17 => 1];
 			$cap = $caps[$this->windowId];
 			if($slot < $cap){
 				return $this->tempSlots[$this->windowId][$slot] ?? null;
@@ -3157,20 +3159,8 @@ class JavaSession implements ChunkLoader{
 			}
 			return;
 		}
-		if($this->windowId === 7){
-			if($slot === 0 or $slot === 1){
-				if(!isset($this->tempSlots[7])){
-					$this->tempSlots[7] = [];
-				}
-				$this->tempSlots[7][$slot] = $item;
-				return;
-			}
-			if($slot === 2){
-				return; //结果槽只读,点击在 handleWindowClick 拦截
-			}
-			$s2 = $slot - 3;
-		if($this->windowId >= 8 and $this->windowId <= 12){
-			$caps = [8 => 2, 9 => 3, 10 => 3, 11 => 1, 12 => 1];
+		if($this->windowId >= 13 and $this->windowId <= 17){
+			$caps = [13 => 2, 14 => 3, 15 => 3, 16 => 1, 17 => 1];
 			$cap = $caps[$this->windowId];
 			if($slot >= 0 and $slot < $cap){
 				if(!isset($this->tempSlots[$this->windowId])){
@@ -4958,10 +4948,10 @@ class JavaSession implements ChunkLoader{
 		$this->sendTradeList();
 	}
 
-	/** 功能方块菜单:8切石机(menu23) 9织布机(17) 10制图台(22) 11讲台(16) 12信标(8) */
+	/** 功能方块菜单:13切石机(menu23) 14织布机(17) 15制图台(22) 16讲台(16) 17信标(8);8=漏斗通用容器 */
 	private function openFunctionalWindow(int $windowId, int $menuType, string $title){
 		$this->closeWindow();
-		$caps = [8 => 2, 9 => 3, 10 => 3, 11 => 1, 12 => 1];
+		$caps = [13 => 2, 14 => 3, 15 => 3, 16 => 1, 17 => 1];
 		$this->tempSlots[$windowId] = array_fill(0, $caps[$windowId], null);
 		$this->windowId = $windowId;
 		$this->carriedItem = null;
@@ -4976,18 +4966,18 @@ class JavaSession implements ChunkLoader{
 
 	/** 切石机/制图台输出预览:输入槽变化时重算(简化配方表) */
 	private function refreshFunctionalOutput(){
-		if($this->windowId === 8){
-			$in = $this->tempSlots[8][0] ?? null;
+		if($this->windowId === 13){
+			$in = $this->tempSlots[13][0] ?? null;
 			$out = null;
 			if($in !== null){
 				//石材 -> 台阶x2(简化:同 id meta 不变,数量翻倍上限64)
 				$out = [$in[0], min(64, $in[1] * 2), $in[2] ?? []];
 			}
-			$this->tempSlots[8][1] = $out;
-		}elseif($this->windowId === 10){
-			$map = $this->tempSlots[10][0] ?? null;
-			$mat = $this->tempSlots[10][1] ?? null;
-			$this->tempSlots[10][2] = ($map !== null and $mat !== null) ? [$map[0], 1, $map[2] ?? []] : null;
+			$this->tempSlots[13][1] = $out;
+		}elseif($this->windowId === 15){
+			$map = $this->tempSlots[15][0] ?? null;
+			$mat = $this->tempSlots[15][1] ?? null;
+			$this->tempSlots[15][2] = ($map !== null and $mat !== null) ? [$map[0], 1, $map[2] ?? []] : null;
 		}
 	}
 
@@ -5034,13 +5024,13 @@ class JavaSession implements ChunkLoader{
 			$this->merchantTrades = null;
 			$this->merchantEntityEid = null;
 		}
-		if($this->windowId >= 8 and $this->windowId <= 12){
+		if($this->windowId >= 13 and $this->windowId <= 17){
 			//输出槽(切石机1/制图台2)是预览,关窗不退回防复制
-			if($this->windowId === 8 and isset($this->tempSlots[8][1])){
-				$this->tempSlots[8][1] = null;
+			if($this->windowId === 13 and isset($this->tempSlots[13][1])){
+				$this->tempSlots[13][1] = null;
 			}
-			if($this->windowId === 10 and isset($this->tempSlots[10][2])){
-				$this->tempSlots[10][2] = null;
+			if($this->windowId === 15 and isset($this->tempSlots[15][2])){
+				$this->tempSlots[15][2] = null;
 			}
 			$this->returnTempSlots($this->windowId);
 		}
@@ -5259,7 +5249,7 @@ class JavaSession implements ChunkLoader{
 			return;
 		}
 
-		if($this->windowId === 3 or $this->windowId === 4 or $this->windowId === 5 or $this->windowId === 6 or $this->windowId === 7 or $this->windowId === 8){
+		if($this->windowId === 3 or $this->windowId === 4 or $this->windowId === 5 or $this->windowId === 6 or $this->windowId === 7 or $this->windowId === 8 or ($this->windowId >= 13 and $this->windowId <= 17)){
 			//箱子/酿造台/附魔台/铁砧/交易付款槽:通用点击
 			$current = $this->getWindowSlot($slot);
 			if($current === null){
@@ -6235,9 +6225,9 @@ class JavaSession implements ChunkLoader{
 							$this->sendDigAck($x, $y, $z, $targetId, $sequence, true);
 							break;
 						}
-						//杂项载体功能方块:木桶(3:15)开箱,其余提示(PE 端有完整交互)
+						//载体功能方块:木桶开箱,切石机/织布机/制图台/讲台/信标开功能菜单,其余提示
 						$carrier = \pocketmine\block\BlockCarrier::byCarrier($targetId, $level->getBlockDataAt($x, $y, $z));
-						if($carrier !== null and in_array($carrier[0], ["barrel", "composter", "smoker", "blast_furnace", "grindstone", "loom", "lectern", "bell", "lodestone", "respawn_anchor", "jukebox", "cartography_table", "fletching_table", "stonecutter", "beehive", "bee_nest"], true)){
+						if($carrier !== null and in_array($carrier[0], ["barrel", "composter", "smoker", "blast_furnace", "grindstone", "loom", "lectern", "bell", "lodestone", "respawn_anchor", "jukebox", "cartography_table", "fletching_table", "stonecutter", "beehive", "bee_nest", "beacon"], true)){
 							if($carrier[0] === "barrel"){
 								$opened = $this->openChest($x, $y, $z);
 								$this->sendDigAck($x, $y, $z, $targetId, $sequence, $opened);
@@ -6566,8 +6556,8 @@ class JavaSession implements ChunkLoader{
 					$primary = $s->readVarInt();
 					$secondary = $s->readVarInt();
 					//信标效果:消耗付款槽矿物,给自己上效果(简化)
-					if($this->windowId === 12 and ($this->tempSlots[12][0] ?? null) !== null){
-						$this->tempSlots[12][0] = null;
+					if($this->windowId === 17 and ($this->tempSlots[17][0] ?? null) !== null){
+						$this->tempSlots[17][0] = null;
 						$map = [1 => 1, 3 => 3, 5 => 5, 8 => 8, 10 => 10, 11 => 11];
 						if(isset($map[$primary])){
 							$this->sendPeEffect($this->entityId, $map[$primary], 0, 200);

@@ -91,6 +91,7 @@ class JavaEntityMap{
 		"pocketmine\\entity\\Arrow" => "arrow",
 		"pocketmine\\entity\\Snowball" => "snowball",
 		"pocketmine\\entity\\Egg" => "egg",
+		"pocketmine\\entity\\ThrownEnderPearl" => "ender_pearl",
 		"pocketmine\\entity\\Painting" => "painting",
 		"pocketmine\\entity\\Minecart" => "minecart",
 		"pocketmine\\entity\\ThrownPotion" => "potion",

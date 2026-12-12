@@ -48,7 +48,7 @@ class Phantom extends Monster{
 	}
 
 	public function getDrops(){
-		//幻翼膜无对应物品,借羽毛替身(Java 端映射表无 phantom_membrane 时丢弃,见报告)
-		return [ItemItem::get(ItemItem::FEATHER, 0, mt_rand(0, 1))];
+		//幻翼膜 canonical 1044(集成裁决补齐,替羽毛替身)
+		return [ItemItem::get(ItemItem::PHANTOM_MEMBRANE, 0, mt_rand(0, 1))];
 	}
 }

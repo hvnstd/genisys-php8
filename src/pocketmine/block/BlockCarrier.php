@@ -195,49 +195,46 @@ class BlockCarrier{
 		//梯子(65) meta 6:脚手架(攀爬行为借 Ladder)
 		self::add("scaffolding", 65, 6, "Scaffolding");
 
-		//杂项批(2026-12-12):铜系+功能方块。载体段:石头7-15/泥土3-15/木板6-15/砂岩3-10
+		//杂项批(2026-12-12;集成裁决重分配:原石头7-15/泥土3-15/木板6-15 与
+		//深板岩系/泥巴系/新木种撞段,铜系改下界岩87:7-15+灵魂沙88:2-9,
+		//粗矿块/木桶改末地石121:2-5,功能方块改萤石89:8-14,砂岩段保留)
 		$misc = [
 			//铜:氧化 4 阶(未涂蜡可随机氧化,涂蜡锁定;斧刮蜡/降阶,蜜脾涂蜡)
-			["copper_block", 1, 7, "Block of Copper"],
-			["exposed_copper", 1, 8, "Exposed Copper"],
-			["weathered_copper", 1, 9, "Weathered Copper"],
-			["oxidized_copper", 1, 10, "Oxidized Copper"],
-			["cut_copper", 1, 11, "Cut Copper"],
-			["exposed_cut_copper", 1, 12, "Exposed Cut Copper"],
-			["weathered_cut_copper", 1, 13, "Weathered Cut Copper"],
-			["oxidized_cut_copper", 1, 14, "Oxidized Cut Copper"],
-			["waxed_copper_block", 1, 15, "Waxed Block of Copper"],
-			["waxed_exposed_copper", 3, 3, "Waxed Exposed Copper"],
-			["waxed_weathered_copper", 3, 4, "Waxed Weathered Copper"],
-			["waxed_oxidized_copper", 3, 5, "Waxed Oxidized Copper"],
-			["waxed_cut_copper", 3, 6, "Waxed Cut Copper"],
-			["waxed_exposed_cut_copper", 3, 7, "Waxed Exposed Cut Copper"],
-			["waxed_weathered_cut_copper", 3, 8, "Waxed Weathered Cut Copper"],
-			["waxed_oxidized_cut_copper", 3, 9, "Waxed Oxidized Cut Copper"],
-			["copper_ore", 3, 10, "Copper Ore"],
-			["deepslate_copper_ore", 3, 11, "Deepslate Copper Ore"],
-			["raw_copper_block", 3, 12, "Block of Raw Copper"],
-			["raw_iron_block", 3, 13, "Block of Raw Iron"],
-			["raw_gold_block", 3, 14, "Block of Raw Gold"],
-			["barrel", 3, 15, "Barrel"],
-			["composter", 5, 6, "Composter"],
-			["smoker", 5, 7, "Smoker"],
-			["blast_furnace", 5, 8, "Blast Furnace"],
-			["grindstone", 5, 9, "Grindstone"],
-			["loom", 5, 10, "Loom"],
-			["lectern", 5, 11, "Lectern"],
-			["bell", 5, 12, "Bell"],
-			["lodestone", 5, 13, "Lodestone"],
-			["respawn_anchor", 5, 14, "Respawn Anchor"],
-			["jukebox", 5, 15, "Jukebox"],
-			["cartography_table", 24, 3, "Cartography Table"],
-			["fletching_table", 24, 4, "Fletching Table"],
+			["copper_block", 87, 7, "Block of Copper"],
+			["exposed_copper", 87, 8, "Exposed Copper"],
+			["weathered_copper", 87, 9, "Weathered Copper"],
+			["oxidized_copper", 87, 10, "Oxidized Copper"],
+			["cut_copper", 87, 11, "Cut Copper"],
+			["exposed_cut_copper", 87, 12, "Exposed Cut Copper"],
+			["weathered_cut_copper", 87, 13, "Weathered Cut Copper"],
+			["oxidized_cut_copper", 87, 14, "Oxidized Cut Copper"],
+			["waxed_copper_block", 87, 15, "Waxed Block of Copper"],
+			["waxed_exposed_copper", 88, 2, "Waxed Exposed Copper"],
+			["waxed_weathered_copper", 88, 3, "Waxed Weathered Copper"],
+			["waxed_oxidized_copper", 88, 4, "Waxed Oxidized Copper"],
+			["waxed_cut_copper", 88, 5, "Waxed Cut Copper"],
+			["waxed_exposed_cut_copper", 88, 6, "Waxed Exposed Cut Copper"],
+			["waxed_weathered_cut_copper", 88, 7, "Waxed Weathered Cut Copper"],
+			["waxed_oxidized_cut_copper", 88, 8, "Waxed Oxidized Cut Copper"],
+			//铜矿/深层铜矿登记在石材装饰族(铁矿石15:2/3),此处不重复
+			["raw_copper_block", 121, 2, "Block of Raw Copper"],
+			["raw_iron_block", 121, 3, "Block of Raw Iron"],
+			["raw_gold_block", 121, 4, "Block of Raw Gold"],
+			["barrel", 121, 5, "Barrel"],
+			//功能方块(织布机/讲台/唱片机/制图/制箭登记在砖块45:3-7,此处不重复)
+			["composter", 89, 8, "Composter"],
+			["smoker", 89, 9, "Smoker"],
+			["blast_furnace", 89, 10, "Blast Furnace"],
+			["grindstone", 89, 11, "Grindstone"],
+			["bell", 89, 12, "Bell"],
+			["lodestone", 89, 13, "Lodestone"],
+			["respawn_anchor", 89, 14, "Respawn Anchor"],
 			["stonecutter", 24, 5, "Stonecutter"],
 			["beehive", 24, 6, "Beehive"],
 			["bee_nest", 24, 7, "Bee Nest"],
 			["honeycomb_block", 24, 8, "Honeycomb Block"],
 			["honey_block", 24, 9, "Honey Block"],
-			["target", 24, 10, "Target"],
+			//标靶登记在砖块45:2(红石包,弹射物逻辑在 Bricks),此处不重复
 		];
 		foreach($misc as $e){
 			self::add($e[0], $e[1], $e[2], $e[3]);
@@ -250,7 +247,7 @@ class BlockCarrier{
 		self::add("jukebox", 45, 7, "Jukebox");
 		self::add("beacon", 45, 8, "Beacon");
 		self::add("conduit", 45, 9, "Conduit");
-		self::add("scaffolding", 45, 10, "Scaffolding");
+		//脚手架登记在梯子65:6(木材族,可攀爬),砖块45:10 空出
 		self::add("powder_snow", 45, 11, "Powder Snow");
 		//龙蛋:末地石 meta 1 载体(PE 无龙蛋方块 id;避开黑曜石 49:1 已被远古残骸占用)
 		self::add("dragon_egg", 121 /*END_STONE*/, 1, "Dragon Egg");
@@ -286,7 +283,7 @@ class BlockCarrier{
 		self::add("smooth_basalt", 98, 14, "Smooth Basalt", 1.25);
 		self::add("dripstone_block", 98, 15, "Dripstone Block", 1.5);
 		//泥砖:砖块(45) meta 2;泥巴系+苔藓块:泥土(3) meta 3-5;苔藓地毯:雪层(78) meta 8
-		self::add("mud_bricks", 45, 2, "Mud Bricks", 1.5);
+		self::add("mud_bricks", 45, 12, "Mud Bricks", 1.5); //集成裁决:45:2 让给标靶(红石逻辑在 Bricks)
 		self::add("mud", 3, 3, "Mud", 0.5);
 		self::add("packed_mud", 3, 4, "Packed Mud", 1.0);
 		self::add("moss_block", 3, 5, "Moss Block", 0.1);
@@ -448,9 +445,6 @@ class BlockCarrier{
 			$m &= 7; //繁殖体/杜鹃阶段位
 		}elseif($peId === 158 and ($m === 14 or $m === 15)){
 			$m &= 7; //木台阶上下半位
-		}elseif($peId === 43 and $m === 2){
-			//43:2 旧木双台阶本体,不归一
-		}
 		}elseif($peId === 50 and $m >= 8 and $m <= 10){
 			$m = 7; //灵魂墙火把朝向段
 		}
@@ -497,7 +491,17 @@ class BlockCarrier{
 			return null;
 		}
 		if($e[0] === "copper_ore" or $e[0] === "deepslate_copper_ore"){
-			return [[\pocketmine\item\Item::RAW_COPPER, 0, mt_rand(2, 5)]];
+			return [[\pocketmine\item\Item::RAW_COPPER, 0, mt_rand(2, 5)]]; //与石材族 drop 规格一致(2-5)
+		}
+		if(($e[3] ?? null) === false){
+			return []; //如强化深板岩
+		}
+		if(isset($e[3]) and is_array($e[3])){
+			$dropCarrier = self::carrierFor($e[3][0]);
+			if($dropCarrier !== null){
+				return [[$dropCarrier[0], $dropCarrier[1], $e[3][1]]];
+			}
+			//掉落为 canonical 物品(粗铁/粗金/粗铜等)时由宿主类/Java dropFor 处理
 		}
 		return [[$block->getId(), $block->getDamage(), 1]];
 	}

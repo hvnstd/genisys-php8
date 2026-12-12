@@ -22,6 +22,7 @@
 namespace pocketmine\block;
 
 
+use pocketmine\item\Item;
 use pocketmine\item\Tool;
 
 class EndStone extends Solid{
@@ -42,5 +43,20 @@ class EndStone extends Solid{
 
 	public function getHardness() {
 		return 3;
+	}
+
+	public function canBeActivated() : bool{
+		return BlockCarrier::isCarrier($this->id, $this->meta);
+	}
+
+	public function onActivate(Item $item, ?\pocketmine\Player $player = null){
+		return BlockCarrier::onActivateCarrier($this, $item, $player);
+	}
+
+	public function getDrops(Item $item) : array {
+		if($this->meta >= 1){ //龙蛋/粗矿块/木桶载体
+			return BlockCarrier::carrierDrops($this) ?? [[$this->id, $this->meta, 1]];
+		}
+		return [[$this->id, 0, 1]];
 	}
 }

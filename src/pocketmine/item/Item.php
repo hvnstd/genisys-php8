@@ -546,15 +546,15 @@ class Item{
 	const NETHERITE_CHESTPLATE = 1009;
 	const NETHERITE_LEGGINGS = 1010;
 	const NETHERITE_BOOTS = 1011;
-	const ENDER_EYE = 1012;
-	const ENDER_PEARL = 1013;
-	const SHULKER_BOX = 1012; //meta=颜色 0未染色 1-16白..黑
-	const ELYTRA = 1013;
-	const FIREWORK_ROCKET = 1014; //meta=飞行时长1-3
-	const SHULKER_SHELL = 1015;
-	const SHIELD = 1012;
-	const CROSSBOW = 1013;
-	const TRIDENT = 1014;
+	const ENDER_EYE = 1041;
+	const ENDER_PEARL = 1042;
+	const SHULKER_BOX = 1034; //meta=颜色 0未染色 1-16白..黑
+	const ELYTRA = 1035;
+	const FIREWORK_ROCKET = 1036; //meta=飞行时长1-3
+	const SHULKER_SHELL = 1037;
+	const SHIELD = 1038;
+	const CROSSBOW = 1039;
+	const TRIDENT = 1040;
 	//杂项回移植批(2026-12-12,canonical 1012-1033)
 	const COPPER_INGOT = 1012;
 	const RAW_COPPER = 1013;
@@ -578,6 +578,9 @@ class Item{
 	const LODESTONE_COMPASS = 1031;
 	const HONEYCOMB = 1032;
 	const AMETHYST_SHARD = 1033;
+	//集成裁决顺延(1034-1042 见上)+ 新增(下一个空位 1045)
+	const NETHER_STAR = 1043;
+	const PHANTOM_MEMBRANE = 1044;
 
 	/**
 	 * canonical id => [PE 替身 id, NBT 标记值, PE 显示名]
@@ -631,6 +634,8 @@ class Item{
 		self::LODESTONE_COMPASS => [self::COMPASS, "lodestone_compass", "Lodestone Compass"],
 		self::HONEYCOMB => [self::GLOWSTONE_DUST, "honeycomb", "Honeycomb"],
 		self::AMETHYST_SHARD => [self::QUARTZ, "amethyst_shard", "Amethyst Shard"],
+		self::NETHER_STAR => [self::GLOWSTONE_DUST, "nether_star", "Nether Star"],
+		self::PHANTOM_MEMBRANE => [self::LEATHER, "phantom_membrane", "Phantom Membrane"],
 	];
 
 	/** @return array|null [替身 id, 标记, 显示名],非回移植物品返回 null */
@@ -903,6 +908,8 @@ class Item{
 			self::$list[self::LODESTONE_COMPASS] = LodestoneCompass::class;
 			self::$list[self::HONEYCOMB] = Honeycomb::class;
 			self::$list[self::AMETHYST_SHARD] = AmethystShard::class;
+			self::$list[self::NETHER_STAR] = NetherStar::class;
+			self::$list[self::PHANTOM_MEMBRANE] = PhantomMembrane::class;
 
 			for($i = 0; $i < 256; ++$i){
 				if(Block::$list[$i] !== null){
@@ -1251,7 +1258,7 @@ class Item{
 				Item::NETHERITE_PICKAXE, Item::NETHERITE_AXE,
 				Item::NETHERITE_HELMET, Item::NETHERITE_CHESTPLATE,
 				Item::NETHERITE_LEGGINGS, Item::NETHERITE_BOOTS,
-				Item::ENDER_EYE, Item::ENDER_PEARL, Item::SHULKER_BOX, Item::ELYTRA, Item::FIREWORK_ROCKET, Item::SHULKER_SHELL, Item::SHIELD, Item::CROSSBOW, Item::TRIDENT] as $netheriteId){
+				Item::ENDER_EYE, Item::ENDER_PEARL, Item::SHULKER_BOX, Item::ELYTRA, Item::FIREWORK_ROCKET, Item::SHULKER_SHELL, Item::SHIELD, Item::CROSSBOW, Item::TRIDENT, Item::NETHER_STAR, Item::PHANTOM_MEMBRANE] as $netheriteId){
 				self::addCreativeItem(Item::get($netheriteId, 0));
 			}
 			//潜影盒17色/鞘翅/烟花(PE 端替身显示,Java 端真身)

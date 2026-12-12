@@ -55,7 +55,25 @@ class Netherrack extends Solid{
 		return Tool::TYPE_PICKAXE;
 	}
 
+	public function canBeActivated() : bool{
+		return BlockCarrier::isCarrier($this->id, $this->meta);
+	}
+
+	public function onActivate(Item $item, ?\pocketmine\Player $player = null){
+		return BlockCarrier::onActivateCarrier($this, $item, $player);
+	}
+
+	public function onUpdate($type){
+		if($type === \pocketmine\level\Level::BLOCK_UPDATE_RANDOM){
+			BlockCarrier::tryOxidize($this); //铜载体随机氧化
+		}
+		return true;
+	}
+
 	public function getDrops(Item $item) : array {
+		if($this->meta >= 7){ //铜载体
+			return $item->isPickaxe() >= 1 ? (BlockCarrier::carrierDrops($this) ?? []) : [];
+		}
 		if($item->isPickaxe() >= 1){
 			return [
 				[Item::NETHERRACK, $this->meta === 1 || $this->meta === 2 ? 0 : $this->meta, 1], //菌岩掉下界岩

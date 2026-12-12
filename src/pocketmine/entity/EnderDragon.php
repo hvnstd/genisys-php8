@@ -203,10 +203,8 @@ class EnderDragon extends Monster{
 				$level->spawnXPOrb(new Vector3($this->x + mt_rand(-3, 3), $this->y, $this->z + mt_rand(-3, 3)), 1000);
 			}
 		}
-		//龙蛋:出口传送门中心柱顶(载体:基岩上放龙蛋方块——PE 无龙蛋 id,
-		//用黑曜石 meta 载体?此处用 END_STONE 占位并改名不可行,改掉落龙蛋物品形态:
-		//直接在柱顶放一块黑曜石并广播,龙蛋物品待载体包分配后补)
-		$level->setBlock(new Vector3(End::EXIT_X, End::EXIT_Y + 4, End::EXIT_Z), Block::get(Block::OBSIDIAN), false, true);
+		//龙蛋:出口传送门中心柱顶,载体末地石121:1(集成裁决,替黑曜石占位)
+		$level->setBlock(new Vector3(End::EXIT_X, End::EXIT_Y + 4, End::EXIT_Z), Block::get(Block::END_STONE, 1), false, true);
 		$level->getServer()->broadcastMessage("§5末影龙已被击败!龙蛋出现在出口传送门上方。");
 	}
 
@@ -216,17 +214,25 @@ class EnderDragon extends Monster{
 
 	/**
 	 * 玩家进入末地时确保战斗存在:无龙且未击败过则生成龙+水晶。
-	 * 击败状态以出口柱顶黑曜石(龙蛋占位)为标记,避免重启后重复刷龙;
-	 * 想重打需手动清掉该方块。
+	 * 击败状态以出口柱顶龙蛋载体(121:1,兼容旧黑曜石占位)为标记,
+	 * 避免重启后重复刷龙;想重打需手动清掉该方块。
 	 */
+	/** 龙是否已被击败(出口柱顶龙蛋载体/旧黑曜石标记);出口门激活门控用 */
+	public static function isDefeated(Level $level) : bool{
+		$id = $level->getBlockIdAt(End::EXIT_X, End::EXIT_Y + 4, End::EXIT_Z);
+		if($id === Block::OBSIDIAN){
+			return true;
+		}
+		return $id === Block::END_STONE and $level->getBlockDataAt(End::EXIT_X, End::EXIT_Y + 4, End::EXIT_Z) === 1;
+	}
+
 	public static function ensureFight(Level $level){
 		foreach($level->getEntities() as $e){
 			if($e instanceof self and $e->isAlive()){
 				return;
 			}
 		}
-		$eggMark = $level->getBlockIdAt(End::EXIT_X, End::EXIT_Y + 4, End::EXIT_Z);
-		if($eggMark === Block::OBSIDIAN){
+		if(self::isDefeated($level)){
 			return; //已击败
 		}
 		$chunk = $level->getChunk(0, 0);

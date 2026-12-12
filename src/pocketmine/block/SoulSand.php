@@ -22,6 +22,7 @@
 namespace pocketmine\block;
 
 
+use pocketmine\item\Item;
 use pocketmine\item\Tool;
 use pocketmine\math\AxisAlignedBB;
 
@@ -43,6 +44,21 @@ class SoulSand extends Solid{
 
 	public function getToolType(){
 		return Tool::TYPE_SHOVEL;
+	}
+
+	public function canBeActivated() : bool{
+		return BlockCarrier::isCarrier($this->id, $this->meta);
+	}
+
+	public function onActivate(Item $item, ?\pocketmine\Player $player = null){
+		return BlockCarrier::onActivateCarrier($this, $item, $player);
+	}
+
+	public function getDrops(Item $item) : array {
+		if($this->meta >= 1){ //灵魂土/涂蜡铜载体
+			return BlockCarrier::carrierDrops($this) ?? [[$this->id, $this->meta, 1]];
+		}
+		return [[$this->id, 0, 1]];
 	}
 
 	protected function recalculateBoundingBox() {

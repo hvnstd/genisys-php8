@@ -1401,7 +1401,7 @@
  },
  "Mud Bricks": {
   "ID": 45,
-  "Damage": 2
+  "Damage": 12
  },
  "Mud": {
   "ID": 3,
@@ -1516,8 +1516,8 @@
   "Damage": 7
  },
  "Mud Brick Slab": {
-  "ID": 158,
-  "Damage": 6
+  "ID": 157,
+  "Damage": 7
  },
  "Cobbled Deepslate Wall": {
   "ID": 139,

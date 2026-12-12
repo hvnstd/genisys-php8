@@ -181,7 +181,7 @@ class FishingHook extends Projectile{
 		return ItemItem::get(ItemItem::PUFFER_FISH, 0);
 	}
 
-	/** 宝藏:附魔书/附魔弓/附魔钓竿/鞍/睡莲叶等权(命名牌 0.14 无此物品,睡莲叶顶替) */
+	/** 宝藏:附魔书/附魔弓/附魔钓竿/鞍/命名牌等权(命名牌 canonical 1027,集成裁决接来源) */
 	private function rollTreasure() : ItemItem{
 		switch(mt_rand(0, 4)){
 			case 0:
@@ -202,7 +202,7 @@ class FishingHook extends Projectile{
 			case 3:
 				return ItemItem::get(ItemItem::SADDLE, 0);
 			default:
-				return ItemItem::get(ItemItem::WATER_LILY, 0);
+				return ItemItem::get(ItemItem::NAME_TAG, 0);
 		}
 	}
 

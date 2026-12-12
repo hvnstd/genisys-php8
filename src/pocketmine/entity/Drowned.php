@@ -32,9 +32,9 @@ class Drowned extends Zombie{
 		if(mt_rand(1, 100) <= 11){
 			$drops[] = ItemItem::get(ItemItem::GOLD_INGOT, 0, 1);
 		}
-		//三叉戟物品未回移植,带戟溺尸掉金锭替身
+		//带戟溺尸 25% 掉真三叉戟(canonical 1040,集成裁决替金锭替身)
 		if($this->hasTrident() and mt_rand(1, 100) <= 25){
-			$drops[] = ItemItem::get(ItemItem::GOLD_INGOT, 0, 1);
+			$drops[] = ItemItem::get(ItemItem::TRIDENT, 0, 1);
 		}
 		return $drops;
 	}

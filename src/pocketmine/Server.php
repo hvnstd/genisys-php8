@@ -3417,6 +3417,7 @@ private function lookupAddress($address) {
 		Entity::registerEntity(AreaEffectCloud::class);
 		Entity::registerEntity(Painting::class);
 		Entity::registerEntity(FishingHook::class);
+		Entity::registerEntity(\pocketmine\entity\ThrownEnderPearl::class); //借鸡蛋82,变体先于本体注册
 		Entity::registerEntity(Egg::class);
 		Entity::registerEntity(ZombieVillager::class);
 		Entity::registerEntity(Frog::class);

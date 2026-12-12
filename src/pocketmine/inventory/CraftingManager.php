@@ -1359,6 +1359,8 @@ class CraftingManager{
 		$recipe = new ShapelessRecipe(Item::get(Item::STICK, 0, 1));
 		$recipe->addIngredient($carrier("bamboo", 2));
 		$this->registerRecipe($recipe);
+	}
+
 	/** 红石补齐:活塞/粘性活塞/漏斗/比较器/观察者/标靶(recipes.json 同步收录) */
 	protected function registerRedstone(){
 		$this->registerRecipe((new ShapedRecipe(Item::get(Item::PISTON, 0, 1),
@@ -1400,6 +1402,8 @@ class CraftingManager{
 			" R "))
 			->setIngredient("R", Item::get(Item::REDSTONE, 0, 1))
 			->setIngredient("B", Item::get(Item::BRICKS_BLOCK, 0, 1)));
+	}
+
 	protected function registerFunctionalBlocks(){
 		//功能方块载体(砖块45 meta3-11)简化配方
 		$defs = [
@@ -1871,6 +1875,9 @@ class CraftingManager{
 			["basalt", "smooth_basalt"],
 		] as $pair){
 			$this->registerFurnaceRecipe(new FurnaceRecipe($item($pair[1]), $item($pair[0])));
+		}
+	}
+
 	protected function registerShulkerFirework(){
 		//潜影盒:潜影壳/箱子/潜影壳 纵列(原版配方);染色配方不做(无序合成会丢内容 NBT)
 		$this->registerRecipe((new ShapedRecipe(Item::get(Item::SHULKER_BOX, 0, 1),
@@ -1886,6 +1893,8 @@ class CraftingManager{
 			$recipe->addIngredient(Item::get(Item::GUNPOWDER, 0, $flight));
 			$this->registerRecipe($recipe);
 		}
+	}
+
 	/** 盾牌/弩配方(回移植 canonical 1012/1013;三叉戟无配方) */
 	protected function registerShieldCrossbow(){
 		$this->registerRecipe((new ShapedRecipe(Item::get(Item::SHIELD, 0, 1),

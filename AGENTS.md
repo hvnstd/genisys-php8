@@ -4,16 +4,24 @@
 
 Genisys 0.14.x(RevivalTeam fork 的 `0.14x` 分支,上游最后提交 2019-07)——Minecraft: Pocket Edition 服务端,PocketMine-MP 的分支。已移植到 PHP 8 并内置 Java 1.19.2 互通层。本仓库是 git 仓库(无 Composer,自带 ClassLoader);`src/` 是唯一活代码。
 
-## 内容与载体规则(2026-12-12 第一批回移植后)
+## 内容与载体规则(2026-12-12 第二批集成 integration/batch2 后)
 
-- **canonical = 服务器内容集**:不是 0.14 也不是 1.19。同一物品/方块/实体,PE 端看替身(借贴图/id/meta+改名),Java 端看真身,数值行为服务端权威。双端公平:Java 端不能有 PE 端做不到的机制优势(攻击冷却/距离、移动校验已按此收紧)。
-- **canonical 物品 ID 段**:1001–1011 已占(下界合金锭/碎片/剑/锹/镐/斧/锄/头盔/胸甲/护腿/靴子),服务端背包/容器/存档存 canonical ID;PE 线缆在 `BinaryStream::putSlot/getSlot` 单点换替身+NBT 标记 `genisys_item`。新 canonical 物品从 1012 起追加,先在此登记。
-- **方块载体分配只追加不改**(改分配=破坏已有存档):注册表 `src/pocketmine/block/BlockCarrier.php`,meta 0 永远留载体本体;已分配混凝土(圆石 meta1-15+砖块 meta1)、混凝土粉末(沙砾 meta1-15+沙子 meta2)、远古残骸 49:1、下界合金块 42:1、锻造台 58:1;石材装饰整族(2026-12-12):深板岩系石头 meta7-15、黑石/凝灰岩/方解石/玄武岩/滴水石石砖 meta4-15、泥砖砖块 meta2、泥巴系泥土 meta3-5、苔藓地毯雪层 meta8、深层矿石各自矿石 meta1(铜矿铁矿石 meta2/3),形状载体楼梯借 bit3/台阶借 182 type1-7 与 158 type6/墙借石墙 meta2-9(见注册表 shape 条目);预留段见注册表注释。载体 meta 的 PE 客户端渲染未经真机验证,清单 `docs/block-carrier-probe.md`,启用新段前先探活。
-- **方块载体分配只追加不改**(改分配=破坏已有存档):注册表 `src/pocketmine/block/BlockCarrier.php`,meta 0 永远留载体本体;已分配混凝土(圆石 meta1-15+砖块 meta1)、混凝土粉末(沙砾 meta1-15+沙子 meta2)、远古残骸 49:1、下界合金块 42:1、锻造台 58:1、木材/植物装饰族(feat/decor-wood:木板 5:6-15、原木 17:12-14、树叶2 161:2/3、树苗 6:6/7、枯灌木 32:1/2 高草 31:3-7、下界岩 87:1-6、灵魂沙 88:1、菌丝 110:1-4、萤石 89:1-7、石英 155:5、火把 50:6-12、熔炉 61:6/7、栅栏 85:6-8、台阶 158:6/7 与 182:1、梯子 65:6;楼梯/栅栏门走形状载体 bit3 物种位,见 BlockCarrier::SHAPE_CARRIERS);预留段见注册表注释。载体 meta 的 PE 客户端渲染未经真机验证,清单 `docs/block-carrier-probe.md`,启用新段前先探活。
-- **canonical 物品 ID 段**:1001–1011 已占(下界合金锭/碎片/剑/锹/镐/斧/锄/头盔/胸甲/护腿/靴子),服务端背包/容器/存档存 canonical ID;PE 线缆在 `BinaryStream::putSlot/getSlot` 单点换替身+NBT 标记 `genisys_item`。1012–1015 已占(潜影盒 meta=颜色0-16/鞘翅/烟花火箭 meta=Flight/潜影壳),新 canonical 物品从 1016 起追加,先在此登记。
-- **方块载体分配只追加不改**(改分配=破坏已有存档):注册表 `src/pocketmine/block/BlockCarrier.php`,meta 0 永远留载体本体;已分配混凝土(圆石 meta1-15+砖块 meta1)、混凝土粉末(沙砾 meta1-15+沙子 meta2)、远古残骸 49:1、下界合金块 42:1、锻造台 58:1;预留段见注册表注释。载体 meta 的 PE 客户端渲染未经真机验证,清单 `docs/block-carrier-probe.md`,启用新段前先探活。
-- **方块载体分配只追加不改**(改分配=破坏已有存档):注册表 `src/pocketmine/block/BlockCarrier.php`,meta 0 永远留载体本体;已分配混凝土(圆石 meta1-15+砖块 meta1)、混凝土粉末(沙砾 meta1-15+沙子 meta2)、远古残骸 49:1、下界合金块 42:1、锻造台 58:1、功能方块砖块 45 meta3-11(织布机/制图台/制箭台/讲台/唱片机/信标/潮涌核心/脚手架/细雪,逻辑在 FunctionalBlocks);预留段见注册表注释。载体 meta 的 PE 客户端渲染未经真机验证,清单 `docs/block-carrier-probe.md`,启用新段前先探活。
-- **实体借模型**:`JavaEntityMap::CLASS_MAP` 以实体类为键(变体借 PE 模型、Java 显示真身);新实体加一行,不要再往 PE_NETWORK id 表里塞变体。
+- **canonical = 服务器内容集**:不是 0.14 也不是 1.19。同一物品/方块/实体,PE 端看替身(借贴图/id/meta+改名),Java 端看真身,数值行为服务端权威。双端公平:Java 端不能有 PE 端做不到的机制优势(攻击冷却/距离、移动校验已按此收紧;PE 无副手/滑翔物理是客户端硬限制,已用主手举盾/服务端滑翔模拟降级)。
+- **canonical 物品 ID 表(只追加不改,新物品从 1045 起,先在此登记)**:服务端背包/容器/存档存 canonical ID;PE 线缆在 `BinaryStream::putSlot/getSlot` 单点换替身+NBT 标记 `genisys_item`(表 `Item::PE_SUBSTITUTES`),Java 名表 `JavaBlockMap::PE_ITEMS` 必须同步。
+  - 1001–1011 下界合金(锭/碎片/剑/锹/镐/斧/锄/头盔/胸甲/护腿/靴子)
+  - 1012–1033 杂项批:铜锭/粗铜/粗铁/粗金/铁粒/甜浆果/发光浆果/干海带/生羊肉/熟羊肉/蜂蜜瓶/紫颂果/滞留药水/药箭/光灵箭/命名牌/拴绳/望远镜/山羊角/磁石指南针/蜜脾/紫水晶碎片
+  - 1034 潜影盒(meta=颜色 0 未染色,1-16 白..黑)/1035 鞘翅/1036 烟花火箭(meta=Flight 1-3)/1037 潜影壳
+  - 1038 盾牌/1039 弩/1040 三叉戟/1041 末影之眼/1042 末影珍珠/1043 下界之星/1044 幻翼膜
+  - 第二批集成前各包曾撞号 1012–1015,已统一重排为上表;旧存档若有撞号期物品按 misc 段解释。
+- **方块载体分配只追加不改**(改分配=破坏已有存档):注册表 `src/pocketmine/block/BlockCarrier.php`(整方块 `add()` + 形状载体 `addShape()`/`SHAPE_CARRIERS` 两套 API 互通),meta 0 永远留载体本体。已分配:
+  - 第一批:混凝土(圆石 4:1-15+砖块 45:1)、混凝土粉末(沙砾 13:1-15+沙子 12:2)、远古残骸 49:1、下界合金块 42:1、锻造台 58:1
+  - 石材装饰:深板岩系石头 1:7-15、黑石/凝灰岩/方解石/玄武岩/滴水石石砖 98:4-15、泥砖 45:12(45:2 让给标靶)、泥巴/泥坯/苔藓块泥土 3:3-5、苔藓地毯雪层 78:8、深层矿石各自矿石 meta1(铜矿/深层铜矿铁矿石 15:2/3,掉粗铜 2-5);形状载体:楼梯借现有楼梯 id bit3、台阶 182 type1-7+泥砖台阶双木台阶 157:7、墙石墙 139:2-9
+  - 木材/植物:木板 5:6-15、原木 17:12-14、树叶2 161:2/3、树苗 6:6/7、枯灌木 32:1/2、高草 31:3-7、下界岩 87:1-6、灵魂沙 88:1、菌丝 110:1-4、萤石 89:1-7、石英 155:5、火把 50:6-12、熔炉 61:6/7、栅栏 85:6-8、台阶 158:6/7+红树台阶双石台阶 43:10、脚手架梯子 65:6;绯红楼梯丛林楼梯 136 bit3、红地狱砖楼梯金合欢 163 bit3、诡异/红树楼梯 134/135 bit3、栅栏门 107/183/184 bit3
+  - 铜系/功能(集成重分配):铜氧化族下界岩 87:7-15+涂蜡灵魂沙 88:2-8、粗矿块/木桶末地石 121:2-5、堆肥桶/烟熏炉/高炉/砂轮/钟/磁石/重生锚萤石 89:8-14、切石机/蜂箱/蜂巢/蜜脾块/蜂蜜块砂岩 24:5-9、织布机/制图台/制箭台/讲台/唱片机/信标/潮涌核心/细雪砖块 45:3-9 与 45:11(45:10 空)、标靶 45:2、龙蛋末地石 121:1
+  - 载体 meta 的 PE 客户端渲染未经真机验证,清单 `docs/block-carrier-probe.md`,启用新段前先探活。门/活板门/按钮/压力板/告示牌新木种 meta 位已满,暂橡木替身。
+- **实体借模型**:`JavaEntityMap::CLASS_MAP` 以实体类为键(95 条,变体借 PE 模型、Java 显示真身);新实体加一行并同步 `tools-port/test-java-entity-map.php` 变体表/计数,不要再往 PE_NETWORK id 表里塞变体。注册顺序:借模型变体先于本体(同 NETWORK_ID)。
+- **Java 窗口 ID**:0 背包/1 工作台/2 熔炉/3 箱子/4 酿造台/5 附魔台/6 铁砧/7 商人(村民+流浪商人同框架)/8 通用容器(漏斗/发射器/投掷器/驴箱)/13 切石机/14 织布机/15 制图台/16 讲台/17 信标。Boss 血条统一注册表 `JavaSession::syncBossBars`(龙/凋灵/袭击/监守者多源)。
+- **第二批内容清单**:末地+龙+水晶(出口门龙死后激活)、下界猪灵/蛮兵/疣猪兽/炽足兽/凋灵+群系、村民交易(修补书来源)/流浪商人、袭击/监守者/守卫者、实体二三批(马/驴/骡/盔甲架/展示框/幻翼/溺尸/潜影贝/熊猫/蜜蜂等氛围海洋末地生物)、潜影盒/鞘翅/烟花、盾牌副手/弩/三叉戟、红石活塞/漏斗/比较器/观察者/标靶、铜氧化/食物/滞留药箭/新效果/命名牌拴绳、功能方块群、表单 API、世界备份、Java 命令自目标。已知简化见各包报告与 README;真机验证清单 `docs/block-carrier-probe.md` + `docs/command-smoke-checklist.md`。
 - 鉴权:项目决定不需要,不要实现登录鉴权/白名单类功能。
 
 ## BigBrother 参考实现与当前兼容层审计(2026-11-14)
@@ -39,7 +47,7 @@ BigBrother 对照确认仍值得后续补的协议行为(不阻塞基本生存):
 - `bin/php/` — **唯一运行时:PHP 8.5.0 ZTS x64**(PM5 官方构建,2025-12,vs22),自带 **pmmpthread 6.3.0**、yaml、sockets、sqlite3、curl、openssl、mbstring,真线程;`php.ini` 已设 `error_reporting=E_ALL & ~E_DEPRECATED`(弃用通知不刷屏)。旧的 8.6 NTS 与 8.3 ZTS 已按用户要求移除
 - `src/pocketmine/compat/` — 并发兼容层:`pmmpthread-adapter.php`(真线程:全局 Threaded/Volatile/Collectable/Thread/Worker/ThreadedLogger 家族 + PTHREADS_* 常量桥 + autoload 桥)与 `pthreads-shim.php`(NTS 单线程模拟,已无对应运行时,保留备用)、`yaml-polyfill.php`(Spyc,zts85 自带 yaml 用不到)
 - ~~`src.bak/` / `src.bak-shim/` / `pm5/`~~ — 三棵对照/参考树已于 2026-12-12 移除,仓库只有 `src/` 一棵源码树;bak 快照从 git 历史取(`git show 853318b:src.bak/...`),PM5 对照见 `docs/pm5-reference.md`,不要再整棵塞回仓库
-- `tools-port/` — 离线回归测试(`test-*.php`,CI 跑 5 件套)与 ping 工具;一次性批量修复/扫描脚本已归档到 `tools-port/archive/`
+- `tools-port/` — 离线回归测试(`test-*.php`,CI 跑 12 件套)与 ping 工具;一次性批量修复/扫描脚本已归档到 `tools-port/archive/`
 - `tests/ci.sh` — lint `src/` + 隔离目录冒烟启动(可用 `PHP_BIN` 指定 PHP);离线回归在 `tools-port/test-*.php`(codec/framing/chunk/known-bugs/entity-map 等),GitHub Actions 跑 lint+离线测试
 
 ## 常用命令(Windows)

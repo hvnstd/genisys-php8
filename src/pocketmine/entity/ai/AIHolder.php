@@ -328,6 +328,8 @@ class AIHolder{
 
 	public function spawnWanderingTrader(Position $pos){
 		return $this->spawnEntityClass(WanderingTrader::class, $pos);
+	}
+
 	public function spawnPiglin(Position $pos){
 		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
 		$zo = new Piglin($chunk, $this->getNBT());
@@ -361,6 +363,8 @@ class AIHolder{
 		$zo = new Wither($chunk, $this->getNBT());
 		$zo->setPosition($pos);
 		$zo->spawnToAll();
+	}
+
 	/** 通用生成(实体第三批等):按类名短名创建,血量用类内 initEntity 默认 */
 	public function spawnAmbient($className, Position $pos){
 		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);

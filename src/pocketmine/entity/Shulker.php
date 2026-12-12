@@ -9,7 +9,7 @@ use pocketmine\math\Vector3;
 use pocketmine\Player;
 
 /**
- * 潜影贝:借史莱姆模型(37),静止附着,受击传送,浮空弹见 ai/AmbientAI;掉潜影壳 canonical 1015(潜影盒来源)。
+ * 潜影贝:借史莱姆模型(37),静止附着,受击传送,浮空弹见 ai/AmbientAI;掉潜影壳 canonical 1037(潜影盒来源)。
  * Java 端真身见 JavaEntityMap::CLASS_MAP(类为键)。
  */
 class Shulker extends Monster{
@@ -68,6 +68,6 @@ class Shulker extends Monster{
 	}
 
 	public function getDrops(){
-		return mt_rand(0, 1) === 0 ? [ItemItem::get(1015, 0, 1)] : [];
+		return mt_rand(0, 1) === 0 ? [ItemItem::get(ItemItem::SHULKER_SHELL, 0, 1)] : [];
 	}
 }

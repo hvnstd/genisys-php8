@@ -1947,12 +1947,14 @@ class JavaBlockMap{
 		457 => "beetroot", 458 => "beetroot_seeds", 459 => "beetroot_soup",
 		//回移植物品 canonical 内部 id(Item::PE_SUBSTITUTES):Java 端真身,
 		//javaNameToPeItem 反查自动得到 canonical id 写回容器
-		1001 => "netherite_ingot", 1002 => "netherite_scrap", 1012 => "ender_eye", 1013 => "ender_pearl",
+		1001 => "netherite_ingot", 1002 => "netherite_scrap", 1041 => "ender_eye", 1042 => "ender_pearl",
 		1003 => "netherite_sword", 1004 => "netherite_shovel",
 		1005 => "netherite_pickaxe", 1006 => "netherite_axe", 1007 => "netherite_hoe",
 		1008 => "netherite_helmet", 1009 => "netherite_chestplate",
 		1010 => "netherite_leggings", 1011 => "netherite_boots",
-		1012 => "shield", 1013 => "crossbow", 1014 => "trident",
+		1038 => "shield", 1039 => "crossbow", 1040 => "trident",
+		1034 => "shulker_box", 1035 => "elytra", 1036 => "firework_rocket", 1037 => "shulker_shell",
+		1043 => "nether_star", 1044 => "phantom_membrane",
 		1012 => "copper_ingot", 1013 => "raw_copper", 1014 => "raw_iron",
 		1015 => "raw_gold", 1016 => "iron_nugget", 1017 => "sweet_berries",
 		1018 => "glow_berries", 1019 => "dried_kelp", 1020 => "mutton",
@@ -2047,7 +2049,7 @@ class JavaBlockMap{
 			}
 			return $name;
 		}
-		if($peItemId === 1012){ //潜影盒 meta=颜色
+		if($peItemId === 1034){ //潜影盒 meta=颜色
 			return \pocketmine\item\ShulkerBox::javaName($peMeta);
 		}
 		if($peItemId === 351){
@@ -2159,10 +2161,10 @@ class JavaBlockMap{
 		if(isset($metaVariants[$javaName])){
 			return $metaVariants[$javaName];
 		}
-		//彩色潜影盒 → canonical 1012+颜色 meta
+		//彩色潜影盒 → canonical 1034+颜色 meta
 		$shulkerMeta = \pocketmine\item\ShulkerBox::metaFromJavaName($javaName);
 		if($shulkerMeta !== null){
-			return [1012, $shulkerMeta];
+			return [1034, $shulkerMeta];
 		}
 		//刷怪蛋:Java 按生物拆名 → 383+实体 NETWORK_ID
 		if(substr($javaName, -10) === "_spawn_egg"){
