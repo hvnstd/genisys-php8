@@ -1070,6 +1070,7 @@ class Item{
 			self::addCreativeItem(Item::get(Item::APPLE, 0));
 			self::addCreativeItem(Item::get(Item::GOLDEN_APPLE, 0));
 			self::addCreativeItem(Item::get(Item::ENCHANTING_GOLDEN_APPLE, 0));
+		self::addCreativeItem(Item::get(Item::GOLDEN_APPLE, TotemOfUndying::META)); //不死图腾(借金苹果贴图)
 			self::addCreativeItem(Item::get(Item::RAW_FISH, 0));
 			for($i = 0; $i <= 2; $i++){
 				self::addCreativeItem(Item::get(460 + $i, 0));

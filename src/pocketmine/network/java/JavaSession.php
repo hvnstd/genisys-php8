@@ -799,10 +799,59 @@ class JavaSession implements ChunkLoader{
 	}
 
 	/**
+	 * 消耗主手/副手的不死图腾并触发保命效果,返回是否触发。
+	 * 血量置 1 + 再生 II 45s/吸收 II 5s/抗火 40s(1.19 原版数值);
+	 * entity_status(0x1a)状态码 35 = 图腾动画+音效,客户端自演。
+	 */
+	private function consumeJavaTotem() : bool{
+		$totemId = JavaBlockMap::blockItemId("totem_of_undying");
+		if($totemId === null){
+			return false;
+		}
+		foreach([36 + $this->heldSlot, 45] as $slot){
+			$item = $this->inventory[$slot] ?? null;
+			if($item === null or $item[0] !== $totemId){
+				continue;
+			}
+			if($item[1] > 1){
+				$item[1]--;
+				$this->inventory[$slot] = $item;
+			}else{
+				$this->inventory[$slot] = null;
+			}
+			$this->javaHealth = 1.0;
+			$body = new JavaBinaryStream();
+			$body->writeInt($this->entityId);
+			$body->writeByte(35); //entity status: totem of undying
+			$this->sendPacket(0x1a, $body->getBuffer()); //entity_status
+			//效果 id 与 PE 一致:10 再生 / 22 吸收 / 12 抗火
+			$this->sendPeEffect($this->entityId, 10, 1, 900);
+			$this->sendPeEffect($this->entityId, 22, 1, 100);
+			$this->sendPeEffect($this->entityId, 12, 0, 800);
+			//吸收心 metadata index 15(float);到期清除靠客户端效果过期+下次血量同步,真机待验
+			$m = new JavaBinaryStream();
+			$m->writeVarInt($this->entityId);
+			$m->writeVarInt(15);
+			$m->writeVarInt(2); //type float
+			$m->writeFloat(4.0);
+			$m->writeByte(0xff);
+			$this->sendPacket(0x50, $m->getBuffer()); //entity_metadata
+			$this->sendInventory();
+			$this->sendHealth();
+			return true;
+		}
+		return false;
+	}
+
+	/**
 	 * 统一扣血入口
 	 */
 	public function damage(float $amount, string $reason = "死了"){
 		if($this->dead or $amount <= 0){
+			return;
+		}
+		//不死图腾:致命伤害拦截(主手/副手持有 totem_of_undying;虚空伤害不走此入口)
+		if($amount >= $this->javaHealth and $this->consumeJavaTotem()){
 			return;
 		}
 		$this->javaHealth = max(0.0, $this->javaHealth - $amount);
@@ -1912,11 +1961,21 @@ class JavaSession implements ChunkLoader{
 		if($peItem === null){
 			return \pocketmine\item\Item::get(0, 0, 0); //air(丢弃)
 		}
+		if($name === "totem_of_undying"){
+			//写回 PE 容器:补 NBT 标记+改名(meta 2 载体已由 javaNameToPeItem 给出)
+			$peItem = \pocketmine\item\TotemOfUndying::create($count);
+		}
+		//耐久损耗写回(工具/盔甲 meta);与 PE 侧修补共用同一数值
+		if(!empty($slot[2]["damage"]) and ($peItem->isTool() or $peItem->isArmor())){
+			$peItem->setDamage(max(0, (int)$slot[2]["damage"]));
+		}
 		//Java tag → PE NBT(ench/display)
 		$tag = $slot[2] ?? null;
 		if($tag !== null and (!empty($tag["ench"]) or !empty($tag["name"]))){
 			try{
-				$nbt = new \pocketmine\nbt\tag\CompoundTag("", []);
+				//图腾已有标记 NBT,在其基础上合并,别把身份冲掉
+				$existing = $peItem->getNamedTag();
+				$nbt = $existing !== null ? $existing : new \pocketmine\nbt\tag\CompoundTag("", []);
 				if(!empty($tag["ench"])){
 					$enchList = [];
 					foreach($tag["ench"] as $e){
@@ -1949,9 +2008,57 @@ class JavaSession implements ChunkLoader{
 	}
 
 	/**
+	 * Java 侧经验修补:候选 = 盔甲槽 5-8 + 主手 + 副手 45,
+	 * 只修 tag.ench 含 minecraft:mending 且 tag.damage > 0 的。
+	 * 返回消耗的经验点数;修过则全量同步物品栏(damage 走 NBT Damage 字段)。
+	 */
+	private function repairWithMendingJava(int $exp) : int{
+		$used = 0;
+		$changed = false;
+		while($exp > 0){
+			$candidates = [];
+			foreach([5, 6, 7, 8, 36 + $this->heldSlot, 45] as $slot){
+				$item = $this->inventory[$slot] ?? null;
+				if($item === null or empty($item[2]["ench"]) or empty($item[2]["damage"])){
+					continue;
+				}
+				foreach($item[2]["ench"] as $e){
+					if($e[0] === "minecraft:mending"){
+						$candidates[] = $slot;
+						break;
+					}
+				}
+			}
+			if($candidates === []){
+				break;
+			}
+			$slot = $candidates[mt_rand(0, count($candidates) - 1)];
+			$item = $this->inventory[$slot];
+			$repair = min((int)$item[2]["damage"], $exp * 2);
+			$cost = (int)ceil($repair / 2);
+			$item[2]["damage"] = (int)$item[2]["damage"] - $repair;
+			if($item[2]["damage"] <= 0){
+				unset($item[2]["damage"]);
+			}
+			$this->inventory[$slot] = $item;
+			$exp -= $cost;
+			$used += $cost;
+			$changed = true;
+		}
+		if($changed){
+			$this->sendInventory();
+		}
+		return $used;
+	}
+
+	/**
 	 * 挖矿经验 + experience 包(0x54);支持负数(附魔消耗),不小于 0
 	 */
 	private function addExp(int $n){
+		//经验修补:正经验先修装备耐久(每点修 2 点),剩余才进经验条
+		if($n > 0){
+			$n -= $this->repairWithMendingJava($n);
+		}
 		$this->exp = max(0, $this->exp + $n);
 		$level = (int)($this->exp / 20);
 		$bar = ($this->exp % 20) / 20;
@@ -2470,13 +2577,42 @@ class JavaSession implements ChunkLoader{
 		}
 
 		if($this->windowId === 6 and $slot === 2){
-			//铁砧输出:输入物品(带改名)交给玩家
+			//铁砧输出:输入物品(带改名/附魔书合并)交给玩家
 			$input = $this->tempSlots[6][0] ?? null;
 			if($input !== null and $this->carriedItem === null){
 				$out = $input;
+				$tag = $input[2] ?? [];
+				//附魔书合并:槽 1 是带 ench 的 enchanted_book 时并入输入物品
+				//(经验修补等宝藏附魔的获取途径;同附魔取高等级,等高 +1 封顶)
+				$book = $this->tempSlots[6][1] ?? null;
+				$bookId = JavaBlockMap::blockItemId("enchanted_book");
+				if($book !== null and $bookId !== null and $book[0] === $bookId and !empty($book[2]["ench"])){
+					$ench = [];
+					foreach($tag["ench"] ?? [] as $e){
+						$ench[$e[0]] = (int)$e[1];
+					}
+					foreach($book[2]["ench"] as $e){
+						$lvl = (int)$e[1];
+						if(isset($ench[$e[0]])){
+							$lvl = $ench[$e[0]] === $lvl ? $lvl + 1 : max($ench[$e[0]], $lvl);
+						}
+						$peEnchId = JavaBlockMap::javaEnchToPe((string)$e[0]);
+						if($peEnchId !== null){
+							$lvl = min($lvl, \pocketmine\item\enchantment\Enchantment::getEnchantMaxLevel($peEnchId));
+						}
+						$ench[$e[0]] = max(1, $lvl);
+					}
+					$tag["ench"] = [];
+					foreach($ench as $enchId => $lvl){
+						$tag["ench"][] = [$enchId, $lvl];
+					}
+					$this->tempSlots[6][1] = null; //书被消耗
+					$this->addExp(-20); //合并费用(本服 20 exp = 1 级;改名仍免费)
+				}
 				if($this->anvilName !== null and $this->anvilName !== ""){
-					$tag = $input[2] ?? [];
 					$tag["name"] = $this->anvilName;
+				}
+				if($tag !== []){
 					$out = [$input[0], $input[1], $tag];
 				}
 				$this->carriedItem = $out;
@@ -2928,7 +3064,7 @@ class JavaSession implements ChunkLoader{
 		$body->writeByte($item[1]);
 		//可选 NBT:$item[2] = ["ench" => [[javaId, lvl], ...], "name" => "..."](铁砧改名/附魔台)
 		$tag = $item[2] ?? null;
-		if($tag === null or (empty($tag["ench"]) and empty($tag["name"]))){
+		if($tag === null or (empty($tag["ench"]) and empty($tag["name"]) and empty($tag["damage"]))){
 			$body->writeByte(0); //optionalNbt 的无NBT标记(TAG_End)
 			return;
 		}
@@ -2940,6 +3076,9 @@ class JavaSession implements ChunkLoader{
 			}
 			$nbt["Enchantments"] = JavaNbt::lst(JavaNbt::T_COMPOUND, $ench); //1.19.2 字段名,1.20.5 才改
 			$nbt["RepairCost"] = JavaNbt::i(1);
+		}
+		if(!empty($tag["damage"])){
+			$nbt["Damage"] = JavaNbt::i((int)$tag["damage"]); //耐久损耗(修补附魔用)
 		}
 		if(!empty($tag["name"])){
 			$json = json_encode(["text" => $tag["name"]], JSON_UNESCAPED_UNICODE);
@@ -4720,6 +4859,9 @@ class JavaSession implements ChunkLoader{
 			return null;
 		}
 		$name = JavaBlockMap::peItemName($item->getId(), $item->getDamage());
+		if($name === "golden_apple" and \pocketmine\item\TotemOfUndying::isTotem($item)){
+			$name = "totem_of_undying"; //只有 NBT 标记、meta 不是 2 的图腾也认
+		}
 		if($name === null){
 			return null;
 		}
@@ -4755,6 +4897,10 @@ class JavaSession implements ChunkLoader{
 				}
 			}
 		}catch(\Throwable $e){
+		}
+		//工具/盔甲耐久损耗(PE meta)→ Java tag.damage(NBT Damage);修补附魔靠它
+		if(($item->isTool() or $item->isArmor()) and $item->getDamage() > 0){
+			$tag["damage"] = (int)$item->getDamage();
 		}
 		if($tag === null){
 			return [$id, min(64, $item->getCount())];

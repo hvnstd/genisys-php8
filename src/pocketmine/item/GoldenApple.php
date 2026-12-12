@@ -25,18 +25,32 @@ use pocketmine\entity\Effect;
 
 class GoldenApple extends Food{
 	public function __construct($meta = 0, $count = 1){
-		parent::__construct(self::GOLDEN_APPLE, $meta, $count, ($meta === 1 ? "Enchanted " : "") . "Golden Apple");
+		//meta 2 = 不死图腾载体(借金苹果贴图,见 TotemOfUndying)
+		parent::__construct(self::GOLDEN_APPLE, $meta, $count, $meta === TotemOfUndying::META ? TotemOfUndying::DISPLAY_NAME : (($meta === 1 ? "Enchanted " : "") . "Golden Apple"));
+	}
+
+	/** 图腾不可食用(否则 PE 玩家长按就把保命符吃了) */
+	public function canBeConsumed() : bool{
+		return $this->meta !== TotemOfUndying::META;
+	}
+
+	/** 图腾堆叠上限 1(与 Java 原版一致) */
+	public function getMaxStackSize() : int{
+		return $this->meta === TotemOfUndying::META ? 1 : 64;
 	}
 
 	public function getFoodRestore() : int{
-		return 4;
+		return $this->meta === TotemOfUndying::META ? 0 : 4;
 	}
 
 	public function getSaturationRestore() : float{
-		return 9.6;
+		return $this->meta === TotemOfUndying::META ? 0.0 : 9.6;
 	}
 
 	public function getAdditionalEffects() : array{
+		if($this->meta === TotemOfUndying::META){
+			return [];
+		}
 		return $this->meta === 1 ? [
 			Effect::getEffect(Effect::REGENERATION)->setDuration(600)->setAmplifier(4),
 			Effect::getEffect(Effect::ABSORPTION)->setDuration(2400),
