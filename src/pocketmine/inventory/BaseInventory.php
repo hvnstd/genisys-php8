@@ -256,7 +256,7 @@ abstract class BaseInventory implements Inventory{
 					$item->setCount($item->getCount() - $diff);
 				}
 			}elseif($slot->getId() === Item::AIR){
-				$item->setCount($item->getCount() - $this->getMaxStackSize());
+				$item->setCount($item->getCount() - min($item->getMaxStackSize(), $this->getMaxStackSize()));
 			}
 
 			if($item->getCount() <= 0){

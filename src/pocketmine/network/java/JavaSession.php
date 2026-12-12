@@ -1991,6 +1991,11 @@ class JavaSession implements ChunkLoader{
 	 * 容器占用锁(Java 会话间):同一坐标同时只允许一个 Java 会话打开,
 	 * 防双人同开一箱各拿一份快照。PE 玩家不受此锁约束(见 mergeContainerSave)。
 	 */
+	/** PE 端开容器前查询:Java 会话占用中则拒绝,防跨协议快照复制 */
+	public static function isContainerLockedByJava(int $x, int $y, int $z) : bool{
+		return isset(self::$containerLocks["$x,$y,$z"]);
+	}
+
 	private function acquireContainerLock(string $pos) : bool{
 		if(isset(self::$containerLocks[$pos]) and self::$containerLocks[$pos] !== $this->sessionId){
 			return false;
@@ -3469,8 +3474,12 @@ class JavaSession implements ChunkLoader{
 				if($state["fuel"] !== null){
 					$ticks = $this->fuelTicks((int)$state["fuel"][0]);
 					if($ticks > 0){
+						$wasLavaBucket = JavaBlockMap::itemIdToName((int)$state["fuel"][0]) === "lava_bucket";
 						--$state["fuel"][1];
-						if($state["fuel"][1] <= 0) $state["fuel"] = null;
+						if($state["fuel"][1] <= 0){
+							$bucketId = $wasLavaBucket ? JavaBlockMap::blockItemId("bucket") : null;
+							$state["fuel"] = $bucketId !== null ? [$bucketId, 1] : null;
+						}
 						$state["burn"] = $ticks;
 						$state["maxBurn"] = $ticks;
 					}

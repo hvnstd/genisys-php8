@@ -225,7 +225,8 @@ class Dispenser extends Spawnable implements InventoryHolder, Container, Nameabl
 			$this->getInventory()->setItem($itemArr[0], $item->getCount() > 0 ? $item : Item::get(Item::AIR));
 			$this->markChunkChanged();
 			$motion = $this->getMotion();
-			$needItem = Item::get($item->getId(), $item->getDamage());
+			$needItem = clone $item;
+			$needItem->setCount(1);
 			$f = 1.5;
 			switch($needItem->getId()){
 				case Item::ARROW:

@@ -220,7 +220,8 @@ class Dropper extends Spawnable implements InventoryHolder, Container, Nameable{
 			$this->getInventory()->setItem($itemArr[0], $item->getCount() > 0 ? $item : Item::get(Item::AIR));
 			$this->markChunkChanged();
 			$motion = $this->getMotion();
-			$needItem = Item::get($item->getId(), $item->getDamage());
+			$needItem = clone $item;
+			$needItem->setCount(1);
 			$block = $this->getLevel()->getBlock($this->add($motion[0], $motion[1], $motion[2]));
 			switch($block->getId()){
 				case Block::CHEST:

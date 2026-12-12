@@ -8,6 +8,7 @@ use pocketmine\math\Vector3;
 use pocketmine\math\Vector2;
 use pocketmine\entity\Entity;
 use pocketmine\entity\IronGolem as Zombie;
+use pocketmine\entity\Monster;
 use pocketmine\scheduler\CallbackTask;
 use pocketmine\network\protocol\SetEntityMotionPacket;
 use pocketmine\event\entity\EntityDamageEvent;

@@ -27,7 +27,7 @@ class Stray extends Skeleton{
 
 	public function getDrops(){
 		$drops = [];
-		if($this->lastDamageCause instanceof EntityDamageByEntityEvent and $this->lastDamageCause->getEntity() instanceof Player){
+		if($this->lastDamageCause instanceof EntityDamageByEntityEvent and $this->lastDamageCause->getDamager() instanceof Player){
 			$count = mt_rand(0, 2);
 			if($count > 0){
 				$drops[] = ItemItem::get(ItemItem::ARROW, 0, $count);

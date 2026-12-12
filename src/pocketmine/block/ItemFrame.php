@@ -61,7 +61,9 @@ class ItemFrame extends Transparent{
 		}
 
 		if($tile->getItem()->getId() === 0){
-			$tile->setItem(Item::get($item->getId(), $item->getDamage(), 1));
+			$framed = clone $item;
+			$framed->setCount(1);
+			$tile->setItem($framed);
 			if($player instanceof Player){
 				if($player->isSurvival()) {
 					$count = $item->getCount();
@@ -101,8 +103,8 @@ class ItemFrame extends Transparent{
 		$chance = mt_rand(0, 100);
 		if($chance <= ($tile->getItemDropChance() * 100)){
 			return [
-				[Item::ITEM_FRAME, 0 ,1],
-				[$tile->getItem()->getId(), $tile->getItem()->getDamage(), 1]
+				Item::get(Item::ITEM_FRAME, 0, 1),
+				clone $tile->getItem()
 			];
 		}
 		return [

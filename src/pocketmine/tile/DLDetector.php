@@ -31,6 +31,7 @@ use pocketmine\level\Level;
 
 class DLDetector extends Spawnable{
 	private $lastType = 0;
+	private $lastActivated = null;
 
 	public function __construct(FullChunk $chunk, CompoundTag $nbt){
 		parent::__construct($chunk, $nbt);
@@ -39,7 +40,7 @@ class DLDetector extends Spawnable{
 
 	public function getLightByTime(){
 		/*	$strength = 1;
-			$time = $this->getLevel()->getTime();
+			$time = $this->getLevel()->getTime() % Level::TIME_FULL;
 			if(WeatherManager::isRegistered($this->getLevel())) $weather = $this->getLevel()->getWeather()->getWeather();
 			else $weather = Weather::SUNNY;
 			switch($weather){
@@ -77,7 +78,7 @@ class DLDetector extends Spawnable{
 					break;
 			}
 			return $strength;*/
-		$time = $this->getLevel()->getTime();
+		$time = $this->getLevel()->getTime() % Level::TIME_FULL;
 		if(($time >= Level::TIME_DAY and $time <= Level::TIME_SUNSET) or
 			($time >= Level::TIME_SUNRISE and $time <= Level::TIME_FULL)) return 15;
 		return 0;
@@ -99,15 +100,17 @@ class DLDetector extends Spawnable{
 
 	public function onUpdate(){
 		if(($this->getLevel()->getServer()->getTick() % 3) == 0){ //Update per 3 ticks
-			if($this->getType() != $this->lastType){ //Update when changed
+			$activated = $this->isActivated();
+			if($this->getType() != $this->lastType or $activated !== $this->lastActivated){
 				/** @var DaylightDetector $block */
 				$block = $this->getBlock();
-				if($this->isActivated()){
+				if($activated){
 					$block->activate();
 				}else{
 					$block->deactivate();
 				}
 				$this->lastType = $block->getId();
+				$this->lastActivated = $activated;
 			}
 		}
 		return true;

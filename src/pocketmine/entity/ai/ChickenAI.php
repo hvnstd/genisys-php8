@@ -200,7 +200,7 @@ class ChickenAI{
 										$damage = $h - 3;
 										//echo($h . ": " . $damage . "\n");
 										if ($damage > 0) {
-											$zo->attack($damage, EntityDamageEvent::CAUSE_FALL);
+											$zo->attack($damage, new EntityDamageEvent($zo, EntityDamageEvent::CAUSE_FALL, $damage));
 										}
 										$zom['drop'] = false;
 										break;

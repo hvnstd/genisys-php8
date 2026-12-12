@@ -43,12 +43,11 @@ class PressurePlate extends RedstoneSource{
 
 	public function onEntityCollide(Entity $entity){
 		if($this->getLevel()->getServer()->redstoneEnabled and $this->canActivate){
+			$this->activateTime = $this->getLevel()->getServer()->getTick();
 			if(!$this->isActivated()){
 				$this->meta = 1;
 				$this->getLevel()->setBlock($this, $this, true, false);
 				$this->getLevel()->addSound(new GenericSound($this, 1000));
-			}
-			if(!$this->isActivated() or ($this->isActivated() and ($this->getLevel()->getServer()->getTick() % 30) == 0)){
 				$this->activate();
 			}
 		}
@@ -99,7 +98,7 @@ class PressurePlate extends RedstoneSource{
 
 	public function place(Item $item, Block $block, Block $target, $face, $fx, $fy, $fz, ?Player $player = null){
 		$below = $this->getSide(Vector3::SIDE_DOWN);
-		if($below instanceof Transparent) return;
+		if($below instanceof Transparent) return false;
 		else $this->getLevel()->setBlock($block, $this, true, false);
 	}
 

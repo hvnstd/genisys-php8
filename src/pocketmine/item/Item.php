@@ -1835,7 +1835,8 @@ class Item{
 	public final function deepEquals(Item $item, bool $checkDamage = true, bool $checkCompound = true, bool $checkCount = false) : bool{
 		if($this->equals($item, $checkDamage, $checkCompound, $checkCount)){
 			return true;
-		}elseif($item->hasCompoundTag() and $this->hasCompoundTag()){
+		}elseif($this->id === $item->getId() and $item->hasCompoundTag() and $this->hasCompoundTag()){
+			//NBT 相同但 id 不同不能判等,否则伪造标记可冒充 canonical 物品
 			return NBT::matchTree($this->getNamedTag(), $item->getNamedTag());
 		}
 

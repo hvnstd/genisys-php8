@@ -204,7 +204,7 @@ class Fire extends Flowable{
 
 		if(mt_rand(0, $bound) < $burnAbility){
 			if(mt_rand(0, $damage + 10) < 5){
-				$meta = max(15, $damage + mt_rand(0, 4) / 4);
+				$meta = min(15, $damage + mt_rand(0, 4) / 4);
 
 				$this->getLevel()->getServer()->getPluginManager()->callEvent($ev = new BlockBurnEvent($block));
 				if(!$ev->isCancelled()){
@@ -226,7 +226,7 @@ class Fire extends Flowable{
 			return 0;
 		}else{
 			$chance = 0;
-			for($i = 0; $i < 5; $i++){
+			for($i = 0; $i < 6; $i++){ //含东面
 				$chance = max($chance, $block->getSide($i)->getBurnChance());
 			}
 			return $chance;

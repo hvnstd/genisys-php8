@@ -49,7 +49,8 @@ class Camera extends Flowable{
 		return false;
 	}
 
-	public function onBreak(Item $item) : array{
+	public function onBreak(Item $item){
+		$this->getLevel()->setBlock($this, new Air(), true, true);
 		$up = $this->getSide(1);
 		$down = $this->getSide(0);
 		if(($this->meta & 0x08) === 0x08){

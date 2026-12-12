@@ -195,6 +195,10 @@ class BrewingStand extends Spawnable implements InventoryHolder, Container, Name
 		return $this->inventory;
 	}
 
+	public function getRealInventory(){
+		return $this->inventory;
+	}
+
 	public function checkIngredient(Item $item){
 		if(isset(self::$ingredients[$item->getId()])){
 			if(self::$ingredients[$item->getId()] === $item->getDamage()){

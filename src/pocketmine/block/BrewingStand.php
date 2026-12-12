@@ -110,6 +110,9 @@ class BrewingStand extends Transparent{
 				$nbt->Items->setTagType(NBT::TAG_Compound);
 				$brewingStand = Tile::createTile(Tile::BREWING_STAND, $this->getLevel()->getChunk($this->x >> 4, $this->z >> 4), $nbt);
 			}
+			if(\pocketmine\network\java\JavaSession::isContainerLockedByJava((int) $this->x, (int) $this->y, (int) $this->z)){
+				return true; //Java 玩家占用中,防跨协议复制
+			}
 			$player->addWindow($brewingStand->getInventory());
 		}
 		return true;

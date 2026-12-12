@@ -64,6 +64,19 @@ class EnchantTable extends Spawnable implements InventoryHolder, Nameable{
 		return $this->inventory;
 	}
 
+	public function getRealInventory(){
+		return $this->inventory;
+	}
+
+	public function close(){
+		if($this->closed === false){
+			foreach($this->getInventory()->getViewers() as $player){
+				$player->removeWindow($this->getInventory());
+			}
+			parent::close();
+		}
+	}
+
 	public function getSpawnCompound(){
 		$nbt = new CompoundTag("", [
 			new StringTag("id", Tile::ENCHANT_TABLE),

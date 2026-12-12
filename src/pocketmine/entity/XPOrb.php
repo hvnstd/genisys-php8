@@ -44,6 +44,11 @@ class XPOrb extends Entity{
 		}else $this->close();
 	}
 
+	public function saveNBT(){
+		parent::saveNBT();
+		$this->namedtag->Experience = new \pocketmine\nbt\tag\ShortTag("Experience", $this->experience);
+	}
+
 	public function onUpdate($currentTick){
 		if($this->closed){
 			return false;

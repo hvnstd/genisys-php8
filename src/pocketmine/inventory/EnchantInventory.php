@@ -225,6 +225,12 @@ class EnchantInventory extends ContainerInventory{
 						foreach($enchantments as $enchantment){
 							$result->addEnchantment($enchantment);
 						}
+						if($before->getCount() > 1){
+							$extra = clone $before;
+							$extra->setCount($before->getCount() - 1);
+							$this->getHolder()->getLevel()->dropItem($this->getHolder()->add(0.5, 0.5, 0.5), $extra);
+						}
+						$result->setCount(1);
 						$this->setItem(0, $result);
 						$lapis->setCount($lapis->getCount() - $i - 1);
 						$this->setItem(1, $lapis);

@@ -31,6 +31,7 @@ use pocketmine\item\Potion;
 
 class ThrownPotion extends Projectile{
 	const NETWORK_ID = 86;
+	private $potionApplied = false;
 
 	const DATA_POTION_ID = 16;
 
@@ -57,6 +58,10 @@ class ThrownPotion extends Projectile{
 	}
 	
 	public function kill(){
+		if($this->closed or $this->potionApplied){
+			return; //防 kill+close+onGround 多次触发,药水效果翻倍
+		}
+		$this->potionApplied = true;
 		$color = Potion::getColor($this->getPotionId());
 		$this->getLevel()->addParticle(new SpellParticle($this, $color[0], $color[1], $color[2]));
 		$players = $this->getViewers();

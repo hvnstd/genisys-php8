@@ -86,7 +86,7 @@ class FurnaceInventory extends ContainerInventory{
 	}
 
 	public function onSlotChange($index, $before, $send){
-		parent::onSlotChange($index, $before);
+		parent::onSlotChange($index, $before, $send);
 
 		$this->getHolder()->scheduleUpdate();
 	}
