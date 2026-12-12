@@ -63,6 +63,18 @@ class JavaCrafting{
 				"key" => ["S" => ["sand"], "G" => ["gravel"], "D" => [$color . "_dye"]],
 				"result" => [$color . "_concrete_powder", 8]];
 		}
+		//下界合金:4 碎片 + 4 金锭 -> 合金锭;钻石装备 + 合金锭 -> 下界合金装备
+		//(无锻造台,借无序合成实现升级;附魔/耐久不保留,与 PE 侧配方一致)
+		$defs[] = ["shapeless" => true, "pattern" => ["SSS", "SGG", "GG "],
+			"key" => ["S" => ["netherite_scrap"], "G" => ["gold_ingot"]],
+			"result" => ["netherite_ingot", 1]];
+		foreach(["sword", "shovel", "pickaxe", "axe", "hoe",
+			"helmet", "chestplate", "leggings", "boots"] as $piece){
+			$defs[] = ["shapeless" => true, "pattern" => ["DI"],
+				"key" => ["D" => ["diamond_" . $piece], "I" => ["netherite_ingot"]],
+				"result" => ["netherite_" . $piece, 1]];
+		}
+
 		$out = [];
 		foreach($defs as $def){
 			$compiled = self::compile($def);

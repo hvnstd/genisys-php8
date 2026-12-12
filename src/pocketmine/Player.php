@@ -3298,24 +3298,28 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 						Item::STONE_SWORD => 5,
 						Item::IRON_SWORD => 6,
 						Item::DIAMOND_SWORD => 7,
+						Item::NETHERITE_SWORD => 8,
 
 						Item::WOODEN_AXE => 3,
 						Item::GOLD_AXE => 3,
 						Item::STONE_AXE => 3,
 						Item::IRON_AXE => 5,
 						Item::DIAMOND_AXE => 6,
+						Item::NETHERITE_AXE => 7,
 
 						Item::WOODEN_PICKAXE => 2,
 						Item::GOLD_PICKAXE => 2,
 						Item::STONE_PICKAXE => 3,
 						Item::IRON_PICKAXE => 4,
 						Item::DIAMOND_PICKAXE => 5,
+						Item::NETHERITE_PICKAXE => 6,
 
 						Item::WOODEN_SHOVEL => 1,
 						Item::GOLD_SHOVEL => 1,
 						Item::STONE_SHOVEL => 2,
 						Item::IRON_SHOVEL => 3,
 						Item::DIAMOND_SHOVEL => 4,
+						Item::NETHERITE_SHOVEL => 5,
 					];
 
 					$damage = [

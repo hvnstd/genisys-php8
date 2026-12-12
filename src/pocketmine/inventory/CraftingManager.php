@@ -67,7 +67,8 @@ class CraftingManager{
 							$result = new ShapelessRecipe(Item::get($first["ID"], $first["Damage"], $first["Count"]));
 
 							foreach($recipe["Ingredients"] as $ingredient){
-								$result->addIngredient(Item::get($ingredient["ID"], $ingredient["Damage"], $ingredient["Count"]));
+								//Damage -1 = 任意耐久,与 shaped 分支一致转 null
+								$result->addIngredient(Item::get($ingredient["ID"], ($ingredient["Damage"] < 0 ? null : $ingredient["Damage"]), $ingredient["Count"]));
 							}
 							$this->registerRecipe($result);
 						}
@@ -111,6 +112,7 @@ class CraftingManager{
 			$this->registerTools();
 			$this->registerWeapons();
 			$this->registerArmor();
+			$this->registerNetherite();
 			$this->registerFood();
 			$this->registerBrewingStand();
 			$this->registerRecipe((new ShapedRecipe(Item::get(Item::CLAY_BLOCK, 0, 1),
@@ -1631,6 +1633,38 @@ class CraftingManager{
 			$this->registerShapelessRecipe($recipe);
 		}elseif($recipe instanceof FurnaceRecipe){
 			$this->registerFurnaceRecipe($recipe);
+		}
+	}
+
+	/**
+	 * 下界合金线(回移植):4 碎片 + 4 金锭 -> 合金锭;钻石装备 + 合金锭 -> 下界合金装备。
+	 * 无锻造台,借无序合成实现升级,附魔/耐久不保留(与 JavaCrafting 一致)。
+	 * 碎片来源(远古残骸熔炼)等方块载体包落地后在此补 FurnaceRecipe;
+	 * 注意 CraftingDataPacket 熔炉条目写原始 input id,残骸须有 PE 替身或过滤该条目。
+	 * recipes.json 同步收录了相同配方供 recipes-from-json 模式使用。
+	 */
+	protected function registerNetherite(){
+		$ingot = new ShapelessRecipe(Item::get(Item::NETHERITE_INGOT, 0, 1));
+		$ingot->addIngredient(Item::get(Item::NETHERITE_SCRAP, 0, 4));
+		$ingot->addIngredient(Item::get(Item::GOLD_INGOT, 0, 4));
+		$this->registerRecipe($ingot);
+
+		$upgrades = [
+			Item::DIAMOND_SWORD => Item::NETHERITE_SWORD,
+			Item::DIAMOND_SHOVEL => Item::NETHERITE_SHOVEL,
+			Item::DIAMOND_PICKAXE => Item::NETHERITE_PICKAXE,
+			Item::DIAMOND_AXE => Item::NETHERITE_AXE,
+			Item::DIAMOND_HOE => Item::NETHERITE_HOE,
+			Item::DIAMOND_HELMET => Item::NETHERITE_HELMET,
+			Item::DIAMOND_CHESTPLATE => Item::NETHERITE_CHESTPLATE,
+			Item::DIAMOND_LEGGINGS => Item::NETHERITE_LEGGINGS,
+			Item::DIAMOND_BOOTS => Item::NETHERITE_BOOTS,
+		];
+		foreach($upgrades as $diamond => $netherite){
+			$recipe = new ShapelessRecipe(Item::get($netherite, 0, 1));
+			$recipe->addIngredient(Item::get($diamond, null, 1)); //任意耐久
+			$recipe->addIngredient(Item::get(Item::NETHERITE_INGOT, 0, 1));
+			$this->registerRecipe($recipe);
 		}
 	}
 }

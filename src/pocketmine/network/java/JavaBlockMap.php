@@ -1754,6 +1754,13 @@ class JavaBlockMap{
 		444 => "spruce_boat", 445 => "birch_boat", 446 => "jungle_boat",
 		447 => "acacia_boat", 448 => "dark_oak_boat",
 		457 => "beetroot", 458 => "beetroot_seeds", 459 => "beetroot_soup",
+		//回移植物品 canonical 内部 id(Item::PE_SUBSTITUTES):Java 端真身,
+		//javaNameToPeItem 反查自动得到 canonical id 写回容器
+		1001 => "netherite_ingot", 1002 => "netherite_scrap",
+		1003 => "netherite_sword", 1004 => "netherite_shovel",
+		1005 => "netherite_pickaxe", 1006 => "netherite_axe", 1007 => "netherite_hoe",
+		1008 => "netherite_helmet", 1009 => "netherite_chestplate",
+		1010 => "netherite_leggings", 1011 => "netherite_boots",
 	];
 
 	/** 染料 351:meta → 1.19.2 拆分后的物品名(rose_red→red_dye,cactus_green→green_dye) */

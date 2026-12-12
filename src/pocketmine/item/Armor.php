@@ -33,6 +33,10 @@ abstract class Armor extends Item{
 	const TIER_CHAIN = 3;
 	const TIER_IRON = 4;
 	const TIER_DIAMOND = 5;
+	//TODO: 下界合金韧性(3/件)与击退抗性(0.1/件)暂无属性通道:
+	//EntityDamageEvent 只有 points*0.04 的护甲减伤,Living::knockBack 不读装备。
+	//补通道时在此档位上加 getArmorToughness()/getKnockbackResistance() 并接入两处。
+	const TIER_NETHERITE = 6;
 
 	const TYPE_HELMET = 1;
 	const TYPE_CHESTPLATE = 2;

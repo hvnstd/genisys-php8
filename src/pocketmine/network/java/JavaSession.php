@@ -4977,16 +4977,20 @@ class JavaSession implements ChunkLoader{
 	private function getJavaAttackDamage() : float{
 		$item = $this->inventory[36 + $this->heldSlot] ?? null;
 		$name = $item === null ? "" : (JavaBlockMap::itemIdToName($item[0]) ?? "");
+		if(strpos($name, "netherite_sword") !== false) return 8.0;
 		if(strpos($name, "diamond_sword") !== false) return 7.0;
 		if(strpos($name, "iron_sword") !== false) return 6.0;
 		if(strpos($name, "stone_sword") !== false) return 5.0;
 		if(strpos($name, "sword") !== false) return 4.0;
+		if(strpos($name, "netherite_axe") !== false) return 7.0;
 		if(strpos($name, "diamond_axe") !== false) return 6.0;
 		if(strpos($name, "iron_axe") !== false) return 5.0;
 		if(strpos($name, "_axe") !== false) return 3.0;
+		if(strpos($name, "netherite_pickaxe") !== false) return 6.0;
 		if(strpos($name, "diamond_pickaxe") !== false) return 5.0;
 		if(strpos($name, "iron_pickaxe") !== false) return 4.0;
 		if(strpos($name, "_pickaxe") !== false) return 2.0;
+		if(strpos($name, "netherite_shovel") !== false) return 5.0;
 		if(strpos($name, "diamond_shovel") !== false) return 4.0;
 		if(strpos($name, "iron_shovel") !== false) return 3.0;
 		if(strpos($name, "_shovel") !== false) return 1.0;
