@@ -30,8 +30,7 @@ jobs:
       - name: PHP version
         run: php -v
 
-      # src/ only: src.bak/, src.bak-shim/ and pm5/ are reference
-      # snapshots, not live code.
+      # src/ only: pm5/ is a reference snapshot, not live code.
       - name: Lint src/
         run: |
           count=0

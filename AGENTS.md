@@ -30,8 +30,7 @@ BigBrother 对照确认仍值得后续补的协议行为(不阻塞基本生存):
 - `src/synapse/` — Synapse 多服桥接客户端
 - `bin/php/` — **唯一运行时:PHP 8.5.0 ZTS x64**(PM5 官方构建,2025-12,vs22),自带 **pmmpthread 6.3.0**、yaml、sockets、sqlite3、curl、openssl、mbstring,真线程;`php.ini` 已设 `error_reporting=E_ALL & ~E_DEPRECATED`(弃用通知不刷屏)。旧的 8.6 NTS 与 8.3 ZTS 已按用户要求移除
 - `src/pocketmine/compat/` — 并发兼容层:`pmmpthread-adapter.php`(真线程:全局 Threaded/Volatile/Collectable/Thread/Worker/ThreadedLogger 家族 + PTHREADS_* 常量桥 + autoload 桥)与 `pthreads-shim.php`(NTS 单线程模拟,已无对应运行时,保留备用)、`yaml-polyfill.php`(Spyc,zts85 自带 yaml 用不到)
-- `src.bak/` — 兼容移植前的 0.14.x 原始快照(对照用)
-- `src.bak-shim/` — NTS shim 移植完成态快照(pmmpthread 迁移前的回滚点)
+- ~~`src.bak/` / `src.bak-shim/`~~ — 已于 2026-12-12 移除(原为兼容移植前原始快照与 NTS shim 完成态快照);需要对照时从 git 历史取:`git show 853318b:src.bak/...`
 - `tools-port/` — 移植用的批量修复/扫描脚本(scan、fix-braces、fix-backticks、fix-nullable、fix-rtc、fix-shifts 系)
 - `tests/ci.sh` — 唯一的测试脚本:全量 `php -l` lint + 启动冒烟测试(向进程 stdin 喂 `version/ms/stop`,期望产出 phar);bash/Linux 向,Windows 上手动等价执行
 
@@ -53,7 +52,7 @@ Get-ChildItem -Recurse -Filter *.php src | ForEach-Object { bin\php\php.exe -l $
 
 ### PHP 8.6 兼容移植(已完成,启动验证通过)
 
-原 0.14.x 是 PHP 7 + pthreads 3.x 代码,为在 8.6.0RC4(NTS,无线程扩展)上启动做了整层移植,改动前快照在 `src.bak/`,批量修复脚本在 `tools-port/`(scan / fix-braces / fix-backticks / fix-nullable / fix-nullable-undo):
+原 0.14.x 是 PHP 7 + pthreads 3.x 代码,为在 8.6.0RC4(NTS,无线程扩展)上启动做了整层移植,改动前快照原在 `src.bak/`(已移除,见 git 历史 853318b),批量修复脚本在 `tools-port/`(scan / fix-braces / fix-backticks / fix-nullable / fix-nullable-undo):
 
 - `src/pocketmine/compat/pthreads-shim.php` — **单线程模拟层**(全局类 `\Threaded/\Volatile/\Thread/\Worker/\Collectable/ThreadedLogger 层级` + PTHREADS_* 常量):线程协调原语全部退化为空操作;`Worker::stack()` 同步执行 AsyncTask(区块生成等变同步);`Threaded` 遍历语义 = 对象属性 + 容器数据(getIterator 用 Closure::bind 拿全量属性)
 - `src/pocketmine/compat/yaml-polyfill.php` + `Spyc.php` — 无 yaml 扩展时提供 `yaml_parse/yaml_emit` 系函数与 `YAML_*` 常量
