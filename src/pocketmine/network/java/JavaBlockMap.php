@@ -1860,8 +1860,8 @@ class JavaBlockMap{
 		switch($peItemId){
 			case 263: //coal:meta1=木炭
 				return $peMeta === 1 ? "charcoal" : "coal";
-			case 322: //golden_apple:meta1=附魔金苹果(GoldenApple.php)
-				return $peMeta === 1 ? "enchanted_golden_apple" : "golden_apple";
+			case 322: //golden_apple:meta1=附魔金苹果,meta2=不死图腾载体(TotemOfUndying.php)
+				return $peMeta === 1 ? "enchanted_golden_apple" : ($peMeta === 2 ? "totem_of_undying" : "golden_apple");
 			case 349: //raw fish:0鳕鱼,1鲑鱼,2热带鱼,3河豚(Fish.php)
 				return [0 => "cod", 1 => "salmon", 2 => "tropical_fish", 3 => "pufferfish"][$peMeta] ?? "cod";
 			case 350: //cooked fish:meta1=熟鲑鱼
@@ -1900,7 +1900,7 @@ class JavaBlockMap{
 		15 => "minecraft:efficiency", 16 => "minecraft:silk_touch", 17 => "minecraft:unbreaking",
 		18 => "minecraft:fortune", 19 => "minecraft:power", 20 => "minecraft:punch",
 		21 => "minecraft:flame", 22 => "minecraft:infinity", 23 => "minecraft:luck_of_the_sea",
-		24 => "minecraft:lure",
+		24 => "minecraft:lure", 26 => "minecraft:mending",
 	];
 
 	/**
@@ -1942,7 +1942,7 @@ class JavaBlockMap{
 		//meta 变体反查(与 peItemName 对称)
 		static $metaVariants = [
 			"charcoal" => [263, 1],
-			"enchanted_golden_apple" => [322, 1],
+			"enchanted_golden_apple" => [322, 1], "totem_of_undying" => [322, 2],
 			"salmon" => [349, 1], "tropical_fish" => [349, 2], "pufferfish" => [349, 3],
 			"cooked_salmon" => [350, 1],
 			"wither_skeleton_skull" => [397, 1], "zombie_head" => [397, 2],

@@ -97,6 +97,8 @@ class Enchantment{
 	const TYPE_BOW_INFINITY = 22;
 	const TYPE_FISHING_FORTUNE = 23;
 	const TYPE_FISHING_LURE = 24;
+	//25 = 冰霜行者(未实现,预留与原版数值 id 对齐)
+	const TYPE_MENDING = 26; //经验修补(回移植;原版数值 id 26,宝藏附魔,附魔台不出)
 
 	const RARITY_COMMON = 0;
 	const RARITY_UNCOMMON = 1;
@@ -166,6 +168,7 @@ class Enchantment{
 		self::$enchantments[self::TYPE_BOW_INFINITY] = new Enchantment(self::TYPE_BOW_INFINITY, "%enchantment.bow.infinity", self::RARITY_UNCOMMON, self::ACTIVATION_EQUIP, self::SLOT_BOW);
 		self::$enchantments[self::TYPE_FISHING_FORTUNE] = new Enchantment(self::TYPE_FISHING_FORTUNE, "%enchantment.fishing.fortune", self::RARITY_UNCOMMON, self::ACTIVATION_EQUIP, self::SLOT_FISHING_ROD);
 		self::$enchantments[self::TYPE_FISHING_LURE] = new Enchantment(self::TYPE_FISHING_LURE, "%enchantment.fishing.lure", self::RARITY_UNCOMMON, self::ACTIVATION_EQUIP, self::SLOT_FISHING_ROD);
+		self::$enchantments[self::TYPE_MENDING] = new Enchantment(self::TYPE_MENDING, "%enchantment.mending", self::RARITY_RARE, self::ACTIVATION_EQUIP, self::SLOT_ALL);
 
 	}
 
@@ -301,6 +304,8 @@ class Enchantment{
 			case self::TYPE_FISHING_FORTUNE:
 			case self::TYPE_FISHING_LURE:
 				return 3;
+			case self::TYPE_MENDING:
+				return 1;
 		}
 		return 999;
 	}

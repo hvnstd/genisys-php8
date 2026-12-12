@@ -98,6 +98,8 @@ use pocketmine\inventory\ShapelessRecipe;
 use pocketmine\inventory\SimpleTransactionGroup;
 use pocketmine\item\FoodSource;
 use pocketmine\item\Item;
+use pocketmine\item\TotemOfUndying;
+use pocketmine\item\enchantment\Enchantment;
 use pocketmine\item\Potion;
 use pocketmine\level\ChunkLoader;
 use pocketmine\level\format\FullChunk;
@@ -404,12 +406,57 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 	public function addExperience(int $exp){
 		$this->server->getPluginManager()->callEvent($ev = new PlayerExperienceChangeEvent($this, $exp, 0, PlayerExperienceChangeEvent::ADD_EXPERIENCE));
 		if(!$ev->isCancelled()){
-			$this->exp = $this->exp + $ev->getExp();
+			//经验修补:经验先修装备耐久(每点经验修 2 点耐久,原版规则),剩余才进经验条
+			$gain = $ev->getExp();
+			if($gain > 0){
+				$gain -= $this->repairWithMending($gain);
+			}
+			$this->exp = $this->exp + $gain;
 			$this->calcExpLevel();
 			$this->updateExperience();
 			return true;
 		}
 		return false;
+	}
+
+	/**
+	 * 经验修补:从 $exp 点经验里扣修装备的部分,返回实际消耗的经验点数。
+	 * 候选 = 盔甲 4 件 + 主手(PE 无副手);只修带修补附魔且有损耗的。
+	 * 原版是随机挑一件,这里循环随机挑直到经验用完或全部修满。
+	 */
+	private function repairWithMending(int $exp) : int{
+		$used = 0;
+		while($exp > 0){
+			$candidates = [];
+			foreach($this->inventory->getArmorContents() as $index => $item){
+				if($item !== null and $item->getId() !== Item::AIR
+					and $item->getEnchantmentLevel(Enchantment::TYPE_MENDING) > 0
+					and $item->getDamage() > 0 and $item->getMaxDurability() !== false){
+					$candidates[] = ["armor", $index, $item];
+				}
+			}
+			$hand = $this->inventory->getItemInHand();
+			if($hand->getId() !== Item::AIR
+				and $hand->getEnchantmentLevel(Enchantment::TYPE_MENDING) > 0
+				and $hand->getDamage() > 0 and $hand->getMaxDurability() !== false){
+				$candidates[] = ["hand", -1, $hand];
+			}
+			if($candidates === []){
+				break;
+			}
+			[$where, $index, $item] = $candidates[mt_rand(0, count($candidates) - 1)];
+			$repair = min($item->getDamage(), $exp * 2);
+			$cost = (int)ceil($repair / 2);
+			$item->setDamage($item->getDamage() - $repair);
+			if($where === "armor"){
+				$this->inventory->setArmorItem($index, $item);
+			}else{
+				$this->inventory->setItemInHand($item);
+			}
+			$exp -= $cost;
+			$used += $cost;
+		}
+		return $used;
 	}
 
 	public function addExpLevel(int $level){
@@ -4381,8 +4428,48 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 		$this->setFood($this->getFood() - $amount);
 	}
 
+	/**
+	 * 消耗主手图腾并触发保命效果:血量置 1、清全部效果,
+	 * 再生 II 45s / 吸收 II 5s / 抗火 40s(Java 1.19 原版数值)。
+	 * PE 端表现降级:粒子爆发 + 提示消息(0.14 无图腾动画/音效)。
+	 */
+	private function consumeTotem(){
+		$hand = $this->inventory->getItemInHand();
+		if($hand->getCount() > 1){
+			$hand->setCount($hand->getCount() - 1);
+			$this->inventory->setItemInHand($hand);
+		}else{
+			$this->inventory->setItemInHand(Item::get(Item::AIR, 0, 0));
+		}
+		$this->setHealth(1);
+		$this->removeAllEffects();
+		$this->addEffect(Effect::getEffect(Effect::REGENERATION)->setDuration(900)->setAmplifier(1));
+		$this->addEffect(Effect::getEffect(Effect::ABSORPTION)->setDuration(100)->setAmplifier(1));
+		$this->addEffect(Effect::getEffect(Effect::FIRE_RESISTANCE)->setDuration(800));
+		$this->extinguish();
+		for($i = 0; $i < 30; $i++){
+			$this->level->addParticle(new \pocketmine\level\particle\EnchantParticle(new Vector3(
+				$this->x + mt_rand(-10, 10) / 10,
+				$this->y + mt_rand(0, 20) / 10,
+				$this->z + mt_rand(-10, 10) / 10
+			)));
+		}
+		$this->sendMessage(TextFormat::GOLD . "不死图腾保住了你的命!");
+	}
+
 	public function attack($damage, EntityDamageEvent $source){
 		if(!$this->isAlive()){
+			return false;
+		}
+
+		//不死图腾:致命伤害拦截(虚空/自杀不救,与原版一致;创造模式本就不掉血)
+		if(!$this->isCreative()
+			and $source->getCause() !== EntityDamageEvent::CAUSE_VOID
+			and $source->getCause() !== EntityDamageEvent::CAUSE_SUICIDE
+			and $source->getFinalDamage() >= $this->getHealth()
+			and TotemOfUndying::isTotem($this->inventory->getItemInHand())){
+			$this->consumeTotem();
+			$source->setCancelled();
 			return false;
 		}
 
