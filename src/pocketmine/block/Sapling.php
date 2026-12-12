@@ -46,6 +46,10 @@ class Sapling extends Flowable{
 	}
 
 	public function getName() : string{
+		$carrier = BlockCarrier::displayName($this->id, $this->meta);
+		if($carrier !== null){
+			return $carrier;
+		}
 		static $names = [
 			0 => "Oak Sapling",
 			1 => "Spruce Sapling",
@@ -72,6 +76,9 @@ class Sapling extends Flowable{
 	}
 
 	public function onActivate(Item $item, ?Player $player = null){
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			return false; //繁殖体/杜鹃不走原木树生成(简化:不骨粉催熟)
+		}
 		if($item->getId() === Item::DYE and $item->getDamage() === 0x0F){ //Bonemeal
 			//TODO: change log type
 			Tree::growTree($this->getLevel(), $this->x, $this->y, $this->z, new Random(mt_rand()), $this->meta & 0x07);

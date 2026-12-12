@@ -27,6 +27,7 @@ class FenceGateBirch extends FenceGate{
 	protected $id = self::FENCE_GATE_BIRCH;
 
 	public function getName() : string{
-		return "Birch Fence Gate";
+		$shape = BlockCarrier::shapeCarrierName($this->id, $this->meta);
+		return $shape !== null ? BlockCarrier::SHAPE_CARRIERS[$shape][1] : "Birch Fence Gate";
 	}
 }

@@ -75,6 +75,31 @@ class JavaCrafting{
 				"result" => ["netherite_" . $piece, 1]];
 		}
 
+		//木材/植物装饰族(与 CraftingManager::registerDecorWood 同步)
+		foreach([["crimson_stem", "crimson_planks"], ["warped_stem", "warped_planks"],
+			["crimson_hyphae", "crimson_planks"], ["warped_hyphae", "warped_planks"],
+			["mangrove_log", "mangrove_planks"], ["mangrove_wood", "mangrove_planks"],
+			["stripped_crimson_stem", "crimson_planks"], ["stripped_warped_stem", "warped_planks"],
+			["stripped_mangrove_log", "mangrove_planks"], ["stripped_mangrove_wood", "mangrove_planks"]] as $pair){
+			$defs[] = ["shapeless" => true, "pattern" => ["L"], "key" => ["L" => [$pair[0]]], "result" => [$pair[1], 4]];
+		}
+		foreach(["crimson", "warped", "mangrove"] as $wood){
+			$defs[] = ["pattern" => ["X  ", "XX ", "XXX"], "key" => ["X" => [$wood . "_planks"]], "result" => [$wood . "_stairs", 4]];
+			$defs[] = ["pattern" => ["XXX"], "key" => ["X" => [$wood . "_planks"]], "result" => [$wood . "_slab", 6]];
+			$defs[] = ["pattern" => ["XSX", "XSX"], "key" => ["X" => [$wood . "_planks"], "S" => $stick], "result" => [$wood . "_fence", 3]];
+			$defs[] = ["pattern" => ["SXS", "SXS"], "key" => ["X" => [$wood . "_planks"], "S" => $stick], "result" => [$wood . "_fence_gate", 1]];
+		}
+		$defs[] = ["shapeless" => true, "pattern" => ["BB", "WW"], "key" => ["B" => ["nether_bricks"], "W" => ["nether_wart"]], "result" => ["red_nether_bricks", 1]];
+		$defs[] = ["pattern" => ["X  ", "XX ", "XXX"], "key" => ["X" => ["red_nether_bricks"]], "result" => ["red_nether_brick_stairs", 4]];
+		$defs[] = ["shapeless" => true, "pattern" => ["C", "S", "O"], "key" => ["C" => ["coal", "charcoal"], "S" => $stick, "O" => ["soul_sand", "soul_soil"]], "result" => ["soul_torch", 4]];
+		$defs[] = ["shapeless" => true, "pattern" => ["I", "T"], "key" => ["I" => ["iron_ingot"], "T" => ["torch"]], "result" => ["lantern", 1]];
+		$defs[] = ["shapeless" => true, "pattern" => ["I", "T"], "key" => ["I" => ["iron_ingot"], "T" => ["soul_torch"]], "result" => ["soul_lantern", 1]];
+		$defs[] = ["pattern" => [" S ", "SCS", "LLL"], "key" => ["S" => $stick, "C" => ["coal", "charcoal"], "L" => array_merge($logs, ["crimson_stem", "warped_stem", "mangrove_log"])], "result" => ["campfire", 1]];
+		$defs[] = ["pattern" => [" S ", "SCS", "LLL"], "key" => ["S" => $stick, "C" => ["soul_sand", "soul_soil"], "L" => array_merge($logs, ["crimson_stem", "warped_stem", "mangrove_log"])], "result" => ["soul_campfire", 1]];
+		$defs[] = ["pattern" => ["XXX", "XXX", "XXX"], "key" => ["X" => ["bone_meal"]], "result" => ["bone_block", 1]];
+		$defs[] = ["pattern" => ["B B", "BSB", "B B"], "key" => ["B" => ["bamboo"], "S" => ["string"]], "result" => ["scaffolding", 6]];
+		$defs[] = ["shapeless" => true, "pattern" => ["BB"], "key" => ["B" => ["bamboo"]], "result" => ["stick", 1]];
+
 		$out = [];
 		foreach($defs as $def){
 			$compiled = self::compile($def);

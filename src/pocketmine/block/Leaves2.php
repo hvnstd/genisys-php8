@@ -37,6 +37,10 @@ class Leaves2 extends Leaves{
 	}
 
 	public function getName() : string{
+		$carrier = BlockCarrier::displayName($this->id, $this->meta);
+		if($carrier !== null){
+			return $carrier;
+		}
 		static $names = [
 			self::ACACIA => "Acacia Leaves",
 			self::DARK_OAK => "Dark Oak Leaves",

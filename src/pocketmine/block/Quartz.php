@@ -49,7 +49,7 @@ class Quartz extends Solid{
 			2 => "Quartz Pillar",
 			3 => "Quartz Pillar",
 		];
-		return $names[$this->meta & 0x03];
+		return BlockCarrier::displayName($this->id, $this->meta) ?? $names[$this->meta & 0x03];
 	}
 
 	public function getToolType(){
@@ -59,7 +59,7 @@ class Quartz extends Solid{
 	public function getDrops(Item $item) : array {
 		if($item->isPickaxe() >= 1){
 			return [
-				[Item::QUARTZ_BLOCK, $this->meta & 0x03, 1],
+				[Item::QUARTZ_BLOCK, BlockCarrier::isCarrier($this->id, $this->meta) ? $this->meta : $this->meta & 0x03, 1],
 			];
 		}else{
 			return [];

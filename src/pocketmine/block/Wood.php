@@ -44,6 +44,10 @@ class Wood extends Solid{
 	}
 
 	public function getName() : string{
+		$carrier = BlockCarrier::displayName($this->id, $this->meta);
+		if($carrier !== null){
+			return $carrier;
+		}
 		static $names = [
 			self::OAK => "Oak Wood",
 			self::SPRUCE => "Spruce Wood",
@@ -71,7 +75,9 @@ class Wood extends Solid{
 			5 => 0b0100,
 		];
 
-		$this->meta = ($this->meta & 0x03) | $faces[$face];
+		if(!BlockCarrier::isCarrier($this->id, $this->meta)){
+			$this->meta = ($this->meta & 0x03) | $faces[$face];
+		}
 		$this->getLevel()->setBlock($block, $this, true, true);
 
 		return true;
@@ -79,7 +85,7 @@ class Wood extends Solid{
 
 	public function getDrops(Item $item) : array {
 		return [
-			[$this->id, $this->meta & 0x03, 1],
+			[$this->id, BlockCarrier::isCarrier($this->id, $this->meta) ? $this->meta : $this->meta & 0x03, 1],
 		];
 	}
 

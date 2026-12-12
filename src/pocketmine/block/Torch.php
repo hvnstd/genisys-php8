@@ -34,11 +34,11 @@ class Torch extends Flowable{
 	}
 
 	public function getLightLevel(){
-		return 15;
+		return $this->meta >= 6 ? 10 : 15; //灵魂火把/灯笼取 10
 	}
 
 	public function getName() : string{
-		return "Torch";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Torch";
 	}
 
 
@@ -73,6 +73,10 @@ class Torch extends Flowable{
 	}
 
 	public function place(Item $item, Block $block, Block $target, $face, $fx, $fy, $fz, ?Player $player = null){
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){ //灵魂火把/灯笼保 meta 放置
+			$this->getLevel()->setBlock($block, $this, true, true);
+			return true;
+		}
 		$below = $this->getSide(0);
 
 		if($target->isTransparent() === false and $face !== 0){
@@ -104,7 +108,7 @@ class Torch extends Flowable{
 
 	public function getDrops(Item $item) : array {
 		return [
-			[$this->id, 0, 1],
+			[$this->id, BlockCarrier::isCarrier($this->id, $this->meta) ? ($this->meta >= 7 && $this->meta <= 10 ? 6 : $this->meta) : 0, 1],
 		];
 	}
 }

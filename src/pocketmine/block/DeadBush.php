@@ -34,11 +34,18 @@ class DeadBush extends Flowable{
 	}
 
 	public function getName() : string{
-		return "Dead Bush";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Dead Bush";
 	}
 
 	public function place(Item $item, Block $block, Block $target, $face, $fx, $fy, $fz, ?Player $player = null){
 		$down = $this->getSide(0);
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){ //竹子:泥土/草/沙/竹子之上
+			if(in_array($down->getId(), [Block::GRASS, Block::DIRT, Block::SAND, Block::DEAD_BUSH, Block::PODZOL], true)){
+				$this->getLevel()->setBlock($block, $this, true);
+				return true;
+			}
+			return false;
+		}
 		if($down->getId() === Block::SAND or $down->getId() === Block::PODZOL or
 			$down->getId() === Block::HARDENED_CLAY or $down->getId() === Block::STAINED_CLAY){
 			$this->getLevel()->setBlock($block, $this, true);
@@ -48,6 +55,21 @@ class DeadBush extends Flowable{
 	}
 
 	public function onUpdate($type){
+		if($type === Level::BLOCK_UPDATE_RANDOM and $this->meta === 1){ //竹子向上生长,上限约 12 格
+			$height = 1;
+			for($y = 1; $y < 13; ++$y){
+				if($this->getLevel()->getBlock(new \pocketmine\math\Vector3($this->x, $this->y - $y, $this->z))->getId() === self::DEAD_BUSH){
+					++$height;
+				}else{
+					break;
+				}
+			}
+			$above = $this->getSide(1);
+			if($height < 12 and $above->getId() === self::AIR and mt_rand(1, 3) === 1){
+				$this->getLevel()->setBlock($above, new DeadBush(1), true);
+			}
+			return Level::BLOCK_UPDATE_RANDOM;
+		}
 		if($type === Level::BLOCK_UPDATE_NORMAL){
 			if($this->getSide(0)->isTransparent() === true){
 				$this->getLevel()->useBreakOn($this);
@@ -61,6 +83,9 @@ class DeadBush extends Flowable{
 
 
 	public function getDrops(Item $item) : array {
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			return [[$this->id, 1, 1]]; //竹笋掉竹子
+		}
 		if($item->isShears()){
 			return [
 				[Item::DEAD_BUSH, 0, 1],

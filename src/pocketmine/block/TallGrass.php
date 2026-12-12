@@ -39,6 +39,10 @@ class TallGrass extends Flowable{
 	}
 
 	public function getName() : string{
+		$carrier = BlockCarrier::displayName($this->id, $this->meta);
+		if($carrier !== null){
+			return $carrier;
+		}
 		static $names = [
 			0 => "Dead Shrub",
 			1 => "Tall Grass",
@@ -58,6 +62,13 @@ class TallGrass extends Flowable{
 
 	public function place(Item $item, Block $block, Block $target, $face, $fx, $fy, $fz, ?Player $player = null){
 		$down = $this->getSide(0);
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			if(in_array($down->getId(), [self::NETHERRACK, self::SOUL_SAND], true)){
+				$this->getLevel()->setBlock($block, $this, true);
+				return true;
+			}
+			return false;
+		}
 		if($down->getId() === self::GRASS){
 			$this->getLevel()->setBlock($block, $this, true);
 
@@ -86,6 +97,9 @@ class TallGrass extends Flowable{
 	}
 
 	public function getDrops(Item $item) : array {
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			return $item->isShears() ? [[$this->id, $this->meta, 1]] : [];
+		}
 		if(mt_rand(0, 15) === 0){
 			return [
 				[Item::WHEAT_SEEDS, 0, 1]

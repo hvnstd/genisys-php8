@@ -37,7 +37,7 @@ class Ladder extends Transparent{
 	}
 
 	public function getName() : string{
-		return "Ladder";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Ladder";
 	}
 
 	public function hasEntityCollision(){

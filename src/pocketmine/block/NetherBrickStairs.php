@@ -29,7 +29,8 @@ class NetherBrickStairs extends Stair{
 	protected $id = self::NETHER_BRICKS_STAIRS;
 
 	public function getName() : string{
-		return "Nether Bricks Stairs";
+		$shape = BlockCarrier::shapeCarrierName($this->id, $this->meta);
+		return $shape !== null ? BlockCarrier::SHAPE_CARRIERS[$shape][1] : "Nether Bricks Stairs";
 	}
 
 	public function getHardness() {

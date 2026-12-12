@@ -29,7 +29,7 @@ class RedSandstoneSlab extends Slab{
 	protected $id = Block::RED_SANDSTONE_SLAB;
 
 	public function getName() : string{
-		return "Red Sandstone Slab";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Red Sandstone Slab";
 	}
 
 	public function place(Item $item, Block $block, Block $target, $face, $fx, $fy, $fz, ?Player $player = null){
