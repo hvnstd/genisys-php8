@@ -279,6 +279,18 @@ class JavaSession implements ChunkLoader{
 	private $sleeping = false;
 	private $allowFlight = false;
 	private $onGround = true;
+	/** @var bool 客户端 abilities 上报的飞行状态(仅 allowFlight/创造时可信) */
+	private $flying = false;
+	/** @var float 水平移动预算(令牌桶,格):按当前姿态速度上限随时间补充,防固定余量被高频包刷爆 */
+	private $moveBudget = 2.0;
+	/** @var float 向上移动预算(令牌桶,格):跳跃高度约 1.25,桶上限留余量 */
+	private $upBudget = 1.6;
+	/** @var float|null 离地时刻(空中合理性校验);null=在地面/水中/攀爬/飞行 */
+	private $airborneSince = null;
+	/** @var float 离地时脚部 y */
+	private $airborneBaseY = 0.0;
+	/** @var float 本次离地达到的最高 y */
+	private $airborneMaxY = 0.0;
 	/** @var bool 玩家数据已加载(防 startGame 重入覆盖) */
 	private $playerDataLoaded = false;
 	/** @var array|null 存档位置候选 [x,y,z],startGame 校验区块后采用 */
@@ -340,7 +352,7 @@ class JavaSession implements ChunkLoader{
 		$pk->pitch = $this->pitch;
 		$pk->item = Item::get(0, 0, 0);
 		$pk->metadata = [
-			Entity::DATA_FLAGS => [Entity::DATA_TYPE_BYTE, 0],
+			Entity::DATA_FLAGS => [Entity::DATA_TYPE_BYTE, $this->pePoseFlags()],
 			Entity::DATA_NAMETAG => [Entity::DATA_TYPE_STRING, $this->username],
 			Entity::DATA_SHOW_NAMETAG => [Entity::DATA_TYPE_BYTE, 1],
 		];
@@ -394,7 +406,7 @@ class JavaSession implements ChunkLoader{
 		$pk->pitch = $this->pitch;
 		$pk->item = Item::get(0, 0, 0);
 		$pk->metadata = [
-			Entity::DATA_FLAGS => [Entity::DATA_TYPE_BYTE, 0],
+			Entity::DATA_FLAGS => [Entity::DATA_TYPE_BYTE, $this->pePoseFlags()],
 			Entity::DATA_NAMETAG => [Entity::DATA_TYPE_STRING, $this->username],
 			Entity::DATA_SHOW_NAMETAG => [Entity::DATA_TYPE_BYTE, 1],
 		];
@@ -704,6 +716,127 @@ class JavaSession implements ChunkLoader{
 	}
 
 	/**
+	 * PE 侧姿态 flags(DATA_FLAGS 字节):潜行/疾跑位,供 AddPlayer 与 SetEntityData 共用
+	 */
+	private function pePoseFlags() : int{
+		$flags = 0;
+		if($this->sneaking){
+			$flags |= 1 << Entity::DATA_FLAG_SNEAKING;
+		}
+		if($this->sprinting){
+			$flags |= 1 << Entity::DATA_FLAG_SPRINTING;
+		}
+		return $flags;
+	}
+
+	/**
+	 * 潜行/疾跑姿态变化广播给 PE 玩家(此前标志只写不读,PE 端看不到姿态)
+	 */
+	private function broadcastPePose(){
+		if($this->peEntityId === 0){
+			return;
+		}
+		$pk = new \pocketmine\network\protocol\SetEntityDataPacket();
+		$pk->eid = $this->peEntityId;
+		$pk->metadata = [
+			Entity::DATA_FLAGS => [Entity::DATA_TYPE_BYTE, $this->pePoseFlags()],
+		];
+		Server::broadcastPacket(Server::getInstance()->getOnlinePlayers(), $pk);
+	}
+
+	/**
+	 * 把某 Java 玩家的潜行/疾跑姿态发给本客户端(entity_metadata index0 flags + index6 pose)。
+	 * 1.19.2 flags 位:潜行 0x02 / 疾跑 0x08;pose:standing=0 / sneaking=5,metadata type pose=18。
+	 */
+	private function sendJavaPose(JavaSession $from){
+		$m = new JavaBinaryStream();
+		$m->writeVarInt($from->getEntityId());
+		$m->writeByte(0); //index 0: entity flags
+		$m->writeVarInt(0); //type: byte
+		$m->writeByte(($from->sneaking ? 0x02 : 0) | ($from->sprinting ? 0x08 : 0));
+		$m->writeByte(6); //index 6: pose
+		$m->writeVarInt(18); //type: pose
+		$m->writeVarInt($from->sneaking ? 5 : 0);
+		$m->writeByte(0xff); //metadata 结束标记
+		$this->sendPacket(0x50, $m->getBuffer()); //entity_metadata
+	}
+
+	/**
+	 * 安全取方块 id:越界/区块未加载返回 0(空气),不触发生成
+	 */
+	private function blockIdAtSafe($level, float $x, float $y, float $z) : int{
+		$by = (int)floor($y);
+		if($level === null or $by < 0 or $by > 127){
+			return 0;
+		}
+		$bx = (int)floor($x);
+		$bz = (int)floor($z);
+		if(!$level->isChunkLoaded($bx >> 4, $bz >> 4)){
+			return 0;
+		}
+		return $level->getBlockIdAt($bx, $by, $bz);
+	}
+
+	/**
+	 * 玩家 AABB(宽 0.6,高 $height)放在 ($x,$y,$z) 是否不与方块碰撞箱相交。
+	 * 用方块自身 boundingBox(台阶/楼梯/门等半高形状按其盒子算),液体/蛛网不挡。
+	 * 区块未加载的格子跳过(无法验证时不误杀)。
+	 */
+	private function fitsAt($level, float $x, float $y, float $z, float $height) : bool{
+		if($level === null){
+			return true;
+		}
+		$half = 0.29; //真实半宽 0.3,留 0.01 容差防贴墙浮点误判
+		$bb = new \pocketmine\math\AxisAlignedBB($x - $half, $y, $z - $half, $x + $half, $y + $height - 0.02, $z + $half);
+		$x0 = (int)floor($x - $half); $x1 = (int)floor($x + $half);
+		$y0 = (int)floor($y); $y1 = (int)floor($y + $height - 0.02);
+		$z0 = (int)floor($z - $half); $z1 = (int)floor($z + $half);
+		for($bx = $x0; $bx <= $x1; ++$bx){
+			for($bz = $z0; $bz <= $z1; ++$bz){
+				if(!$level->isChunkLoaded($bx >> 4, $bz >> 4)){
+					continue;
+				}
+				for($by = $y0; $by <= $y1; ++$by){
+					if($by < 0 or $by > 127){
+						continue;
+					}
+					$id = $level->getBlockIdAt($bx, $by, $bz);
+					if($id === 0 or $id === 8 or $id === 9 or $id === 10 or $id === 11 or $id === 30){
+						continue; //空气/水/岩浆/蛛网不构成碰撞
+					}
+					//无碰撞或矮于半格的功能/装饰方块:核心未重写其 boundingBox(默认整格),
+					//若按整格算,站在地毯/雪层/压力板/轨道上会被误判相交。排除它们只
+					//轻微弱化爬行校验(通道仍被周围实心块挡住),不影响高度公平性。
+					static $noCollide = [6 => 1, 27 => 1, 28 => 1, 31 => 1, 32 => 1, 37 => 1, 38 => 1,
+						39 => 1, 40 => 1, 50 => 1, 55 => 1, 59 => 1, 63 => 1, 66 => 1, 68 => 1, 69 => 1,
+						70 => 1, 72 => 1, 75 => 1, 76 => 1, 77 => 1, 78 => 1, 83 => 1, 93 => 1, 94 => 1,
+						104 => 1, 105 => 1, 115 => 1, 116 => 1, 117 => 1, 118 => 1, 127 => 1, 131 => 1,
+						132 => 1, 140 => 1, 141 => 1, 142 => 1, 143 => 1, 144 => 1, 145 => 1, 147 => 1,
+						148 => 1, 149 => 1, 150 => 1, 151 => 1, 154 => 1, 157 => 1, 175 => 1, 244 => 1];
+					if(isset($noCollide[$id])){
+						continue;
+					}
+					$box = $level->getBlock(new Vector3($bx, $by, $bz))->getBoundingBox();
+					if($box !== null and $bb->intersectsWith($box)){
+						return false;
+					}
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * 移动违规统一处理:不更新权威位置,回拉客户端(容忍延迟,不踢出)。
+	 * lastPositionTime 一并刷新,防违规包靠攒 elapsed 换取更大跳距。
+	 */
+	private function rejectMove(float $now) : bool{
+		$this->lastPositionTime = $now;
+		$this->sendPositionCorrection();
+		return false;
+	}
+
+	/**
 	 * 客户端位置更新:脚下落伤害
 	 */
 	private function handlePosition(float $x, float $y, float $z, bool $onGround) : bool{
@@ -714,17 +847,105 @@ class JavaSession implements ChunkLoader{
 			return false;
 		}
 		$now = microtime(true);
-		if($this->spawned and $this->ridingEid === null and $this->lastPositionTime > 0.0){
+		if($this->spawned and $this->ridingEid === null and !$this->dead and $this->lastPositionTime > 0.0){
 			$dx = $x - $this->position[0];
 			$dy = $y - $this->position[1];
 			$dz = $z - $this->position[2];
 			$dist = sqrt($dx * $dx + $dy * $dy + $dz * $dz);
-			//宽松阈值:16 格瞬时余量 + 80 格/秒(覆盖疾跑/创造飞行/鞘翅/高速下落),
-			//只拦明显传送作弊;elapsed 上限 2 秒防长时间无包后一次跳很远
-			$elapsed = min(2.0, max(0.0, $now - $this->lastPositionTime));
-			if($dist > 16.0 + $elapsed * 80.0){
-				$this->sendPositionCorrection();
-				return false;
+			//外层粗拦:16 格瞬时余量 + 80 格/秒,只拦明显传送作弊;elapsed 上限 2 秒
+			$elapsedRaw = max(0.0, $now - $this->lastPositionTime);
+			if($dist > 16.0 + min(2.0, $elapsedRaw) * 80.0){
+				return $this->rejectMove($now);
+			}
+			//长时间无包(卡顿/切后台/服务端传送后):只做粗拦,细校验状态重置,防误杀
+			if($elapsedRaw > 2.0){
+				$this->moveBudget = 2.0;
+				$this->upBudget = 1.6;
+				$this->airborneSince = null;
+			}else{
+				$level = Server::getInstance()->getDefaultLevel();
+				$feetId = $this->blockIdAtSafe($level, $x, $y + 0.1, $z);
+				$waistId = $this->blockIdAtSafe($level, $x, $y + 0.9, $z);
+				$inWater = ($feetId === 8 or $feetId === 9 or $waistId === 8 or $waistId === 9);
+				$climbing = ($feetId === 65 or $feetId === 106 or $waistId === 65 or $waistId === 106); //梯子/藤蔓
+				$flyingNow = $this->flying and ($this->gamemode === 1 or $this->allowFlight);
+				$elapsed = min(1.0, $elapsedRaw);
+
+				//---- 水平速度:按姿态限速(令牌桶)。上限约为原版 1.5 倍,容忍延迟与速度药水;
+				//     原版参考:潜行 1.3 / 步行 4.3 / 疾跑 5.6(跳跑约 7.1)/ 疾跑游泳 3.9 / 创造飞行疾跑约 21.8
+				if($flyingNow){
+					$hCap = 45.0;
+				}elseif($inWater){
+					$hCap = $this->sneaking ? 3.0 : 5.5; //游泳加速封顶,PE 端水中速度不占劣势
+				}elseif($this->sneaking){
+					$hCap = 2.8; //潜行必须慢:此前潜行标志不参与校验,可潜行姿态全速跑
+				}elseif($this->sprinting){
+					$hCap = 9.0;
+				}else{
+					$hCap = 7.0;
+				}
+				$this->moveBudget = min($hCap * 0.5 + 1.5, $this->moveBudget + $hCap * $elapsed);
+				$hDist = sqrt($dx * $dx + $dz * $dz);
+				if($hDist > $this->moveBudget){
+					return $this->rejectMove($now);
+				}
+				$this->moveBudget -= $hDist;
+
+				//---- 垂直速度:上升用令牌桶(跳跃初速约 8.5 格/秒、总高约 1.25);
+				//     下落只拦超终端速度(约 78 格/秒)的瞬移
+				if($flyingNow){
+					$upRate = 45.0; $upMax = 22.0;
+				}elseif($inWater or $climbing){
+					$upRate = 4.0; $upMax = 2.0; //水中上浮/攀爬约 2.4 格/秒
+				}else{
+					$upRate = 9.0; $upMax = 1.6;
+				}
+				$this->upBudget = min($upMax, $this->upBudget + $upRate * $elapsed);
+				if($dy > 0.0){
+					if($dy > $this->upBudget){
+						return $this->rejectMove($now);
+					}
+					$this->upBudget -= $dy;
+				}elseif($dy < -(85.0 * $elapsed + 4.0)){
+					return $this->rejectMove($now);
+				}
+
+				//---- 空中合理性:离地后总上升超过跳跃极限(粘液块弹跳除外)、或长时间悬停,视为飞行作弊
+				if($onGround or $inWater or $climbing or $flyingNow or $feetId === 30){
+					$this->airborneSince = null;
+				}else{
+					if($this->airborneSince === null){
+						$this->airborneSince = $now;
+						$this->airborneBaseY = $this->position[1];
+						$this->airborneMaxY = $y;
+					}
+					if($y > $this->airborneMaxY){
+						$this->airborneMaxY = $y;
+					}
+					$belowId = $this->blockIdAtSafe($level, $x, $this->airborneBaseY - 0.5, $z);
+					if($belowId === 165){
+						$this->airborneBaseY = $y; //粘液块弹跳:重置基准,允许高弹
+						$this->airborneMaxY = $y;
+					}elseif($this->airborneMaxY - $this->airborneBaseY > 2.6){
+						return $this->rejectMove($now); //二段跳/直飞上升
+					}
+					if($now - $this->airborneSince > 6.0 and $y >= $this->airborneBaseY - 2.0){
+						return $this->rejectMove($now); //悬停(正常下落 6 秒早已落地或远低于起点)
+					}
+				}
+
+				//---- 碰撞箱高度:站立 1.8 / 潜行 1.5。1 格高通道(爬行/游泳姿态 0.6)双端都不许过;
+				//     已在 1.5 净空里被迫潜行时(松开潜行键客户端仍保持姿态)不误杀
+				if(!$this->fitsAt($level, $x, $y, $z, 1.8)){
+					$forcedSneak = !$this->fitsAt($level, $this->position[0], $this->position[1], $this->position[2], 1.8);
+					if((!$this->sneaking and !$forcedSneak) or !$this->fitsAt($level, $x, $y, $z, 1.5)){
+						return $this->rejectMove($now);
+					}
+					if($forcedSneak and !$this->sneaking){
+						$this->sneaking = true; //与客户端被迫潜行姿态对齐,PE 端同步可见
+						$this->broadcastPePose();
+					}
+				}
 			}
 		}
 		$this->lastPositionTime = $now;
@@ -940,7 +1161,7 @@ class JavaSession implements ChunkLoader{
 		$pk->bodyYaw = $this->yaw;
 		$pk->pitch = $this->pitch;
 		$pk->mode = MovePlayerPacket::MODE_NORMAL;
-		$pk->onGround = true;
+		$pk->onGround = $this->onGround;
 		Server::broadcastPacket(Server::getInstance()->getOnlinePlayers(), $pk);
 		$this->interface->broadcastJavaMove($this);
 	}
@@ -3573,10 +3794,17 @@ class JavaSession implements ChunkLoader{
 					if($eid === $this->entityId){
 						switch($actionId){
 							case 0: //start_sneaking
-								$this->sneaking = true;
+								if(!$this->sneaking){
+									$this->sneaking = true;
+									$this->sprinting = false; //原版潜行与疾跑互斥
+									$this->broadcastPePose();
+								}
 								break;
 							case 1: //stop_sneaking
-								$this->sneaking = false;
+								if($this->sneaking){
+									$this->sneaking = false;
+									$this->broadcastPePose();
+								}
 								break;
 							case 2: //stop_sleeping
 								if($this->sleeping){
@@ -3584,10 +3812,16 @@ class JavaSession implements ChunkLoader{
 								}
 								break;
 							case 3: //start_sprinting
-								$this->sprinting = true;
+								if(!$this->sprinting and !$this->sneaking){
+									$this->sprinting = true;
+									$this->broadcastPePose();
+								}
 								break;
 							case 4: //stop_sprinting
-								$this->sprinting = false;
+								if($this->sprinting){
+									$this->sprinting = false;
+									$this->broadcastPePose();
+								}
 								break;
 							case 7: //open_inventory
 								//TODO: 打开物品栏界面
@@ -3653,6 +3887,8 @@ class JavaSession implements ChunkLoader{
 						$this->gamemode = 1; //creative
 					}
 					$this->allowFlight = $allowFlight;
+					//飞行状态供移动校验用;无飞行权限时上报 flying 直接忽略(生存直飞由空中校验回拉)
+					$this->flying = $flying and ($allowFlight or $this->gamemode === 1);
 				}catch(\Throwable $e){
 				}
 				break;
@@ -4868,6 +5104,7 @@ class JavaSession implements ChunkLoader{
 		}
 		$this->javaPlayerPos[$other->getSessionId()] = [
 			$other->position[0], $other->position[1], $other->position[2], $other->yaw, $other->pitch,
+			($other->sneaking ? 2 : 0) | ($other->sprinting ? 1 : 0), //姿态键,变化时发 metadata
 		];
 		if($withList){
 			$p = new JavaBinaryStream();
@@ -4891,6 +5128,9 @@ class JavaSession implements ChunkLoader{
 		$p->writeUByte((int)round($other->yaw * 256 / 360) & 0xff);
 		$p->writeUByte((int)round($other->pitch * 256 / 360) & 0xff);
 		$this->sendPacket(0x02, $p->getBuffer()); //named_entity_spawn
+		if($other->sneaking or $other->sprinting){
+			$this->sendJavaPose($other); //补发当前姿态,免得新观察者看到站立模型
+		}
 	}
 
 	/**
@@ -4921,8 +5161,12 @@ class JavaSession implements ChunkLoader{
 			return;
 		}
 		$last = $this->javaPlayerPos[$sid];
-		$cur = [$from->position[0], $from->position[1], $from->position[2], $from->yaw, $from->pitch];
+		$poseKey = ($from->sneaking ? 2 : 0) | ($from->sprinting ? 1 : 0);
+		$cur = [$from->position[0], $from->position[1], $from->position[2], $from->yaw, $from->pitch, $poseKey];
 		$this->javaPlayerPos[$sid] = $cur;
+		if(($last[5] ?? 0) !== $poseKey){
+			$this->sendJavaPose($from); //姿态变化:Java 观察者同步潜行/疾跑模型
+		}
 		$dx = ($cur[0] - $last[0]) * 4096;
 		$dy = ($cur[1] - $last[1]) * 4096;
 		$dz = ($cur[2] - $last[2]) * 4096;
