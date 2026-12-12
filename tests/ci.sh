@@ -173,6 +173,56 @@ if [ "$phar_found" -ne 1 ]; then
     exit 1
 fi
 
+# Boot health assertions: reached Done, Java listener up, no crash lines.
+if ! grep -q "Done (" "$TMP_DIR/server.log"; then
+    echo "[ci] Smoke FAILED: server never reached Done (see log above)." >&2
+    exit 1
+fi
+if ! grep -q "Java Edition (1.19.2) listener enabled" "$TMP_DIR/server.log"; then
+    echo "[ci] Smoke FAILED: Java listener did not start (see log above)." >&2
+    exit 1
+fi
+if grep -qE "\[(CRITICAL|EMERGENCY)\]" "$TMP_DIR/server.log"; then
+    echo "[ci] Smoke FAILED: CRITICAL/EMERGENCY lines in boot log:" >&2
+    grep -E "\[(CRITICAL|EMERGENCY)\]" "$TMP_DIR/server.log" >&2
+    exit 1
+fi
+
+# Corrupt-config resilience: a broken pocketmine.yml must not stop the
+# boot; the original is backed up (*.broken-*) and defaults are used.
+echo "[ci] Smoke-testing corrupt pocketmine.yml recovery ..."
+printf 'this is not a config map at all\n' > "$TMP_DIR/data/pocketmine.yml"
+printf 'stop\n' > "$TMP_DIR/input2.txt"
+"$PHP_BIN" src/pocketmine/PocketMine.php --no-wizard \
+    --data="$TMP_DIR/data" --plugins="$TMP_DIR/plugins" \
+    < "$TMP_DIR/input2.txt" > "$TMP_DIR/server2.log" 2>&1 &
+server_pid=$!
+elapsed=0
+while kill -0 "$server_pid" 2>/dev/null; do
+    if [ "$elapsed" -ge "$SMOKE_TIMEOUT" ]; then
+        kill -KILL "$server_pid" 2>/dev/null
+        echo "[ci] Smoke FAILED: corrupt-config boot timed out." >&2
+        exit 1
+    fi
+    sleep 1
+    elapsed=$((elapsed + 1))
+done
+wait "$server_pid"
+if [ "$?" -ne 0 ] || ! grep -q "Done (" "$TMP_DIR/server2.log"; then
+    echo "[ci] Smoke FAILED: server did not boot with corrupt pocketmine.yml." >&2
+    tail -n 30 "$TMP_DIR/server2.log" >&2
+    exit 1
+fi
+backup_found=0
+for backup in "$TMP_DIR"/data/pocketmine.yml.broken-*; do
+    [ -f "$backup" ] && backup_found=1
+done
+if [ "$backup_found" -ne 1 ]; then
+    echo "[ci] Smoke FAILED: corrupt pocketmine.yml was not backed up." >&2
+    exit 1
+fi
+echo "[ci] Corrupt-config recovery OK (backup created, defaults used)."
+
 echo "[ci] Smoke OK: server booted, packaged and stopped cleanly."
 echo "[ci] SUMMARY: lint OK ($lint_count files), offline tests $test_pass passed / $test_fail failed, smoke OK."
 exit 0

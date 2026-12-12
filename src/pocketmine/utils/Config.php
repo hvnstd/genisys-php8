@@ -154,6 +154,13 @@ class Config{
 						return false;
 				}
 				if(!is_array($this->config)){
+					//Corrupt/unparseable config: never silently discard it.
+					//Back the original up, warn loudly, fall back to defaults.
+					if(trim((string) $content) !== ""){
+						$backup = $this->file . ".broken-" . date("Ymd-His");
+						@copy($this->file, $backup);
+						error_log("[Genisys] WARNING: config file " . $this->file . " could not be parsed; original backed up to $backup and defaults are being used. Fix or delete the file to silence this.");
+					}
 					$this->config = $default;
 				}
 				if($this->fillDefaults($default, $this->config) > 0){

@@ -1854,24 +1854,22 @@ class Server{
 		$this->logger = $logger;
 		$this->filePath = $filePath;
 		try{
-			if(!file_exists($dataPath . "worlds/")){
-				mkdir($dataPath . "worlds/", 0777);
+			foreach([$dataPath . "worlds/", $dataPath . "players/", $pluginPath, $dataPath . "crashdumps/"] as $dir){
+				if(!is_dir($dir) and !@mkdir($dir, 0777, true) and !is_dir($dir)){
+					throw new \RuntimeException("Cannot create required directory: $dir (check permissions)");
+				}
+				if(!is_writable($dir)){
+					throw new \RuntimeException("Required directory is not writable: $dir");
+				}
 			}
 
-			if(!file_exists($dataPath . "players/")){
-				mkdir($dataPath . "players/", 0777);
+			$dataReal = realpath($dataPath);
+			$pluginReal = realpath($pluginPath);
+			if($dataReal === false or $pluginReal === false){
+				throw new \RuntimeException("Data/plugin path does not exist: data=$dataPath plugins=$pluginPath");
 			}
-
-			if(!file_exists($pluginPath)){
-				mkdir($pluginPath, 0777);
-			}
-
-			if(!file_exists($dataPath . "crashdumps/")){
-				mkdir($dataPath . "crashdumps/", 0777);
-			}
-
-			$this->dataPath = realpath($dataPath) . DIRECTORY_SEPARATOR;
-			$this->pluginPath = realpath($pluginPath) . DIRECTORY_SEPARATOR;
+			$this->dataPath = $dataReal . DIRECTORY_SEPARATOR;
+			$this->pluginPath = $pluginReal . DIRECTORY_SEPARATOR;
 
 			$this->console = new CommandReader($logger);
 
@@ -2080,6 +2078,28 @@ class Server{
 			register_shutdown_function([$this, "crashDump"]);
 
 			$this->queryRegenerateTask = new QueryRegenerateEvent($this, 5);
+
+			//Port preflight: fail loudly here instead of a half-started
+			//server whose PE/Java listeners silently never bound.
+			$bindIp = $this->getIp() === "" ? "0.0.0.0" : $this->getIp();
+			$probe = @socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
+			if($probe !== false){
+				if(!@socket_bind($probe, $bindIp, $this->getPort())){
+					$this->logger->critical("PE UDP port {$bindIp}:{$this->getPort()} is already in use or not bindable: " . socket_strerror(socket_last_error($probe)) . " (another server running? change server-port in server.properties)");
+				}
+				socket_close($probe);
+			}
+			$javaPortProbe = (int) $this->getProperty("java-port", 25565);
+			if($javaPortProbe > 0){
+				$probe = @socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+				if($probe !== false){
+					socket_set_option($probe, SOL_SOCKET, SO_REUSEADDR, 1);
+					if(!@socket_bind($probe, $bindIp, $javaPortProbe)){
+						$this->logger->critical("Java TCP port {$bindIp}:$javaPortProbe is already in use or not bindable: " . socket_strerror(socket_last_error($probe)) . " (change java-port in pocketmine.yml, or set it to 0 to disable the Java listener)");
+					}
+					socket_close($probe);
+				}
+			}
 
 			$this->network->registerInterface(new RakLibInterface($this));
 
@@ -2586,7 +2606,9 @@ private function lookupAddress($address) {
 			}
 
 			$this->getLogger()->debug("Disabling all plugins");
-			$this->pluginManager->disablePlugins();
+			if(isset($this->pluginManager)){
+				$this->pluginManager->disablePlugins();
+			}
 
 			foreach($this->players as $player){
 				$player->close($player->getLeaveMessage(), $this->getProperty("settings.shutdown-message", "Server closed"));
@@ -2614,18 +2636,24 @@ private function lookupAddress($address) {
 			}
 
 			$this->getLogger()->debug("Stopping all tasks");
-			$this->scheduler->cancelAllTasks();
-			$this->scheduler->mainThreadHeartbeat(PHP_INT_MAX);
+			if(isset($this->scheduler)){
+				$this->scheduler->cancelAllTasks();
+				$this->scheduler->mainThreadHeartbeat(PHP_INT_MAX);
+			}
 
 			$this->getLogger()->debug("Saving properties");
-			$this->properties->save();
+			if(isset($this->properties)){
+				$this->properties->save();
+			}
 
 			$this->getLogger()->debug("Closing console");
-			$this->console->shutdown();
-			$this->console->notify();
+			if(isset($this->console)){
+				$this->console->shutdown();
+				$this->console->notify();
+			}
 
 			$this->getLogger()->debug("Stopping network interfaces");
-			foreach($this->network->getInterfaces() as $interface){
+			foreach(isset($this->network) ? $this->network->getInterfaces() : [] as $interface){
 				$interface->shutdown();
 				$this->network->unregisterInterface($interface);
 			}

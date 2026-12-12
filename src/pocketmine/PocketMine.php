@@ -89,12 +89,15 @@ namespace pocketmine {
 	if(\Phar::running(true) !== ""){
 		@define('pocketmine\PATH', \Phar::running(true) . "/");
 	}else{
-		@define('pocketmine\PATH', \getcwd() . DIRECTORY_SEPARATOR);
+		//Code path is where this file lives (repo root = two levels up),
+		//not the cwd: the server must start from any working directory.
+		//Writable state (DATA/PLUGIN_PATH below) still defaults to cwd.
+		@define('pocketmine\PATH', dirname(__DIR__, 2) . DIRECTORY_SEPARATOR);
 	}
 
-	if(version_compare("7.0", PHP_VERSION) > 0){
-		echo "[CRITICAL] You must use PHP >= 7.0" . PHP_EOL;
-		echo "[CRITICAL] Please use the installer provided on the homepage." . PHP_EOL;
+	if(version_compare(PHP_VERSION, "8.1") < 0){
+		echo "[CRITICAL] Genisys requires PHP >= 8.1 (8.3-8.5 recommended), you have " . PHP_VERSION . PHP_EOL;
+		echo "[CRITICAL] See docs/running.md for the supported runtimes." . PHP_EOL;
 		exit(1);
 	}
 
@@ -130,7 +133,6 @@ namespace pocketmine {
 
 	gc_enable();
 	error_reporting(E_ALL & ~E_DEPRECATED); //8.6 移植:零星弃用通知不刷屏,真正的错误照常显示
-	echo "[diag] error_reporting=" . error_reporting() . "\n";
 	ini_set("allow_url_fopen", 1);
 	ini_set("display_errors", 1);
 	ini_set("display_startup_errors", 1);
@@ -148,8 +150,16 @@ namespace pocketmine {
 
 	define('pocketmine\ANSI', Terminal::hasFormattingCodes());
 
-	if(!file_exists(\pocketmine\DATA)){
-		mkdir(\pocketmine\DATA, 0777, true);
+	foreach([\pocketmine\DATA, \pocketmine\PLUGIN_PATH] as $dir){
+		if(!is_dir($dir) and !@mkdir($dir, 0777, true) and !is_dir($dir)){
+			echo "[CRITICAL] Cannot create directory: $dir" . PHP_EOL;
+			exit(1);
+		}
+		if(!is_writable($dir)){
+			echo "[CRITICAL] Directory is not writable: $dir" . PHP_EOL;
+			echo "[CRITICAL] Fix permissions or point --data/--plugins at a writable location." . PHP_EOL;
+			exit(1);
+		}
 	}
 
 	//Logger has a dependency on timezone, so we'll set it to UTC until we can get the actual timezone.
@@ -446,6 +456,16 @@ namespace pocketmine {
 
 	if(!extension_loaded("zlib")){
 		$logger->critical("Unable to find the Zlib extension.");
+		++$errors;
+	}
+
+	if(!extension_loaded("mbstring")){
+		$logger->critical("Unable to find the mbstring extension (required by the Java Edition layer).");
+		++$errors;
+	}
+
+	if(!extension_loaded("json")){
+		$logger->critical("Unable to find the JSON extension.");
 		++$errors;
 	}
 

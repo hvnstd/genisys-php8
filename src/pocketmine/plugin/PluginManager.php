@@ -314,17 +314,9 @@ class PluginManager{
 								continue;
 							}
 
-							$compatible = $this->isApiCompatible($description->getCompatibleApis(), $this->server->getApiVersion());
-
-							$compatiblegeniapi = $this->isGeniApiCompatible($description->getCompatibleGeniApis(), $this->server->getGeniApiVersion());
-
-							if($compatible === false){
-								$this->server->getLogger()->error($this->server->getLanguage()->translateString("pocketmine.plugin.loadError", [$name, "%pocketmine.plugin.incompatibleAPI"]));
-								continue;
-							}
-
-							if($compatiblegeniapi === false){
-								$this->server->getLogger()->error("Could not load plugin '{$description->getName()}': Incompatible GeniAPI version");
+							//Single source for compatibility errors: logs declared vs
+							//provided API versions so authors can fix plugin.yml.
+							if(!$this->checkPluginCompatibility($description)){
 								continue;
 							}
 
