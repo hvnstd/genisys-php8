@@ -793,6 +793,8 @@ class JavaSession implements ChunkLoader{
 	private $creeperFuse = [];
 	/** @var int 怪物 AI 节流 */
 	private $mobTick = 0;
+	/** @var array Boss 血条 spl_object_id(entity) => uuid hex(凋灵,本包自带最小实现) */
+	private $bossBars = [];
 
 	/**
 	 * Java 玩家环境伤害:岩浆/火/仙人掌/溺水/窒息(PE 世界的方块对 Java 生效)
@@ -861,6 +863,67 @@ class JavaSession implements ChunkLoader{
 		}
 	}
 
+	/** Java 玩家是否穿任意金装备(猪灵中立判定) */
+	private function wearsGoldJava() : bool{
+		static $gold = ["golden_helmet" => true, "golden_chestplate" => true, "golden_leggings" => true, "golden_boots" => true];
+		for($slot = 5; $slot <= 8; ++$slot){
+			$item = $this->inventory[$slot] ?? null;
+			if($item !== null and isset($gold[JavaBlockMap::itemIdToName($item[0]) ?? ""])){
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Boss 血条最小实现(boss_bar 0x0a):64 格内凋灵 add/update health,离开/死亡 remove。
+	 * 末地包若落地通用 boss bar,此处可并入。
+	 */
+	private function tickBossBars(){
+		$seen = [];
+		foreach($this->peEntities as $info){
+			$entity = $info[0];
+			if($entity->closed or !($entity instanceof \pocketmine\entity\Wither) or !$entity->isAlive()){
+				continue;
+			}
+			$dist = sqrt(($entity->x - $this->position[0]) ** 2 + ($entity->y - $this->position[1]) ** 2 + ($entity->z - $this->position[2]) ** 2);
+			if($dist > 64){
+				continue;
+			}
+			$hid = spl_object_id($entity);
+			$seen[$hid] = true;
+			$health = max(0.0, min(1.0, $entity->getHealth() / max(1, $entity->getMaxHealth())));
+			if(!isset($this->bossBars[$hid])){
+				$uuid = md5("genisys-wither-" . $entity->getId());
+				$this->bossBars[$hid] = $uuid;
+				$b = new JavaBinaryStream();
+				$b->writeUUID($uuid);
+				$b->writeVarInt(0); //add
+				$b->writeString(json_encode(["text" => "Wither"], JSON_UNESCAPED_UNICODE));
+				$b->writeFloat($health);
+				$b->writeVarInt(5); //color purple
+				$b->writeVarInt(0); //division none
+				$b->writeByte(0); //flags
+				$this->sendPacket(0x0a, $b->getBuffer());
+			}else{
+				$b = new JavaBinaryStream();
+				$b->writeUUID($this->bossBars[$hid]);
+				$b->writeVarInt(2); //update health
+				$b->writeFloat($health);
+				$this->sendPacket(0x0a, $b->getBuffer());
+			}
+		}
+		foreach($this->bossBars as $hid => $uuid){
+			if(!isset($seen[$hid])){
+				unset($this->bossBars[$hid]);
+				$b = new JavaBinaryStream();
+				$b->writeUUID($uuid);
+				$b->writeVarInt(1); //remove
+				$this->sendPacket(0x0a, $b->getBuffer());
+			}
+		}
+	}
+
 	/**
 	 * PE 怪物对 Java 玩家的敌意:近战咬/骷髅射箭/苦力怕爆炸
 	 */
@@ -868,6 +931,7 @@ class JavaSession implements ChunkLoader{
 		if(++$this->mobTick % 20 !== 0){
 			return;
 		}
+		$this->tickBossBars();
 		$level = $this->level();
 		if($level === null){
 			return;
@@ -899,7 +963,15 @@ class JavaSession implements ChunkLoader{
 				}
 				continue;
 			}
-			static $melee = ["ender_dragon" => 10.0, "zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0, "phantom" => 6.0, "drowned" => 3.0]; //javaName => 伤害
+			static $melee = ["ender_dragon" => 10.0, "zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0, "phantom" => 6.0, "drowned" => 3.0, "piglin_brute" => 8.0, "hoglin" => 6.0, "wither" => 12.0]; //javaName => 伤害
+			if($javaName === "piglin"){ //猪灵中立:穿金装备且未记仇不攻击
+				$angry = $entity instanceof \pocketmine\entity\Piglin and microtime(true) < $entity->angryUntil;
+				if($angry or !$this->wearsGoldJava()){
+					$melee["piglin"] = 5.0;
+				}else{
+					unset($melee["piglin"]);
+				}
+			}
 			//closed 实体的冷却表清理(spl_object_id 复用防错配)
 			if($entity->closed){
 				unset($this->mobAttackCd[$hid], $this->creeperFuse[$hid]);

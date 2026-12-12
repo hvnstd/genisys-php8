@@ -78,6 +78,12 @@ namespace{
 			"pocketmine\\entity\\ArmorStand" => "armor_stand",
 			"pocketmine\\entity\\ItemFrame" => "item_frame",
 			"pocketmine\\entity\\Phantom" => "phantom",
+			"pocketmine\\entity\\Piglin" => "piglin",
+			"pocketmine\\entity\\PiglinBrute" => "piglin_brute",
+			"pocketmine\\entity\\Hoglin" => "hoglin",
+			"pocketmine\\entity\\Strider" => "strider",
+			"pocketmine\\entity\\Wither" => "wither",
+			"pocketmine\\entity\\WitherSkull" => "wither_skull",
 		];
 		$expected = $variants[$class] ?? (JavaEntityMap::PE_NETWORK[$networkId] ?? null);
 		check("$class($networkId) 类键=" . (JavaEntityMap::CLASS_MAP[$class] ?? "null") . " 期望=" . ($expected ?? "null"),
@@ -86,6 +92,8 @@ namespace{
 	}
 	check("扫描到 50 个带 NETWORK_ID 常量的实体类(变体继承父类 id)", $scanned === 50);
 	check("CLASS_MAP 共 55 条", count(JavaEntityMap::CLASS_MAP) === 55);
+	check("扫描到 45 个带 NETWORK_ID 常量的实体类(变体继承父类 id)", $scanned === 45);
+	check("CLASS_MAP 共 53 条", count(JavaEntityMap::CLASS_MAP) === 53);
 	check("PE_NETWORK 共 44 条(含女巫死映射 45)", count(JavaEntityMap::PE_NETWORK) === 44
 		and JavaEntityMap::PE_NETWORK[45] === "witch");
 

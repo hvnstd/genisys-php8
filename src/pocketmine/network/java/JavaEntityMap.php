@@ -96,6 +96,12 @@ class JavaEntityMap{
 		"pocketmine\\entity\\Phantom" => "phantom",
 		"pocketmine\\entity\\Drowned" => "drowned",
 		"pocketmine\\entity\\WanderingTrader" => "wandering_trader",
+		"pocketmine\\entity\\Piglin" => "piglin",
+		"pocketmine\\entity\\PiglinBrute" => "piglin_brute",
+		"pocketmine\\entity\\Hoglin" => "hoglin",
+		"pocketmine\\entity\\Strider" => "strider",
+		"pocketmine\\entity\\Wither" => "wither",
+		"pocketmine\\entity\\WitherSkull" => "wither_skull",
 	];
 
 	/** PE 0.14 NETWORK_ID => Java 1.19.2 entity type 名(兜底表 + 刷怪蛋 meta 对照) */
