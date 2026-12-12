@@ -31,6 +31,8 @@ use pocketmine\math\Vector3;
  *    台阶借红砂岩台阶(182)空闲 type 1-7 与木台阶(158)空闲 type 6,type=meta&7、上下=bit3;
  *    墙借石墙(139)空闲 meta 2-9
  *
+ *  - 标靶:砖块(45) meta 2 = target(行为在 block/Bricks.php,强度静态表)
+ *
  * 预留(未分配,供后续装饰族使用,分配前先真机探活):
  *  - 泥土(3) meta 6-15、木板(5) meta 6-15、沙子(12) meta 3-15
  *  - 砂岩(24) meta 3-15、砖块(45) meta 3-15、石墙(139) meta 10-15
@@ -80,6 +82,7 @@ class BlockCarrier{
 		}
 		self::$byName = [];
 		self::$byCarrier = [];
+		self::add("target", 45 /*BRICKS_BLOCK*/, 2, "Target");
 		foreach(self::COLORS as $i => $color){
 			//混凝土:圆石 meta 1-15(色 0-14)+ 砖块 meta 1(黑)
 			if($i < 15){

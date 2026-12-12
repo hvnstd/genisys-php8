@@ -79,6 +79,7 @@ class RedstoneSource extends Flowable{
 		if($block->getId() == Block::UNPOWERED_REPEATER){
 			if($this->equals($block->getSide($block->getDirection()))) $block->activate();
 		}
+		self::notifyRedstone($block);
 	}
 
 	public function activateBlock(Block $block){
@@ -112,6 +113,7 @@ class RedstoneSource extends Flowable{
 		if($block->getId() == Block::POWERED_REPEATER){
 			if($this->equals($block->getSide($block->getDirection()))) $block->deactivate();
 		}
+		self::notifyRedstone($block);
 	}
 
 	public function activate(array $ignore = []){
@@ -251,5 +253,34 @@ class RedstoneSource extends Flowable{
 	public function getStrength(){
 		if($this->isActivated()) return $this->maxStrength;
 		return 0;
+	}
+
+	/**
+	 * 某方块当前受到的最大红石强度(活塞/漏斗锁定/比较器等共用)。
+	 * 邻居电源按 isActivated(目标) 判定方向性(中继器/比较器/观察者/标靶)。
+	 */
+	public static function powerAt(Block $block) : int{
+		$strength = 0;
+		foreach([Vector3::SIDE_DOWN, Vector3::SIDE_UP, Vector3::SIDE_NORTH, Vector3::SIDE_SOUTH, Vector3::SIDE_WEST, Vector3::SIDE_EAST] as $side){
+			$neighbor = $block->getSide($side);
+			if($neighbor->getId() === self::REDSTONE_WIRE){
+				$strength = max($strength, $neighbor->getDamage() & 0xf);
+			}elseif($neighbor instanceof RedstoneSource and $neighbor->isActivated($block)){
+				$strength = max($strength, $neighbor->getStrength());
+			}elseif($neighbor->getId() === self::BRICKS_BLOCK){
+				//标靶载体(砖块 meta 2/3)
+				$strength = max($strength, Bricks::targetStrength($neighbor));
+			}
+		}
+		return $strength;
+	}
+
+	/** 通知新红石方块功率可能变化(线不走 setBlock 更新时靠这里) */
+	public static function notifyRedstone(Block $block){
+		if($block instanceof Piston){
+			$block->checkPowerState();
+		}elseif($block instanceof Hopper or $block instanceof Comparator){
+			$block->onUpdate(Level::BLOCK_UPDATE_NORMAL);
+		}
 	}
 }
