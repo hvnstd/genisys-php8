@@ -10,8 +10,8 @@
 #   CI_SKIP_SMOKE      Set to 1 to run lint only (no server boot).
 #
 # Notes:
-#   - pm5/ is a reference snapshot, not live code, and is
-#     intentionally NOT linted here.
+#   - Only src/ is live code; the former src.bak/, src.bak-shim/ and
+#     pm5/ reference trees were removed on 2026-12-12.
 #   - The smoke server runs with --data/--plugins pointing at a fresh
 #     temporary directory (both options are supported by
 #     src/pocketmine/PocketMine.php), so it never touches the repo's

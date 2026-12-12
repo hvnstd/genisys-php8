@@ -30,7 +30,7 @@ BigBrother 对照确认仍值得后续补的协议行为(不阻塞基本生存):
 - `src/synapse/` — Synapse 多服桥接客户端
 - `bin/php/` — **唯一运行时:PHP 8.5.0 ZTS x64**(PM5 官方构建,2025-12,vs22),自带 **pmmpthread 6.3.0**、yaml、sockets、sqlite3、curl、openssl、mbstring,真线程;`php.ini` 已设 `error_reporting=E_ALL & ~E_DEPRECATED`(弃用通知不刷屏)。旧的 8.6 NTS 与 8.3 ZTS 已按用户要求移除
 - `src/pocketmine/compat/` — 并发兼容层:`pmmpthread-adapter.php`(真线程:全局 Threaded/Volatile/Collectable/Thread/Worker/ThreadedLogger 家族 + PTHREADS_* 常量桥 + autoload 桥)与 `pthreads-shim.php`(NTS 单线程模拟,已无对应运行时,保留备用)、`yaml-polyfill.php`(Spyc,zts85 自带 yaml 用不到)
-- ~~`src.bak/` / `src.bak-shim/`~~ — 已于 2026-12-12 移除(原为兼容移植前原始快照与 NTS shim 完成态快照);需要对照时从 git 历史取:`git show 853318b:src.bak/...`
+- ~~`src.bak/` / `src.bak-shim/` / `pm5/`~~ — 三棵对照/参考树已于 2026-12-12 移除,仓库只剩 `src/` 活代码;bak 快照需要时从 git 历史取:`git show 853318b:src.bak/...`;PM5 设计对照见 `docs/pm5-reference.md`(按文档从上游重新获取,不要再整棵塞回仓库)
 - `tools-port/` — 移植用的批量修复/扫描脚本(scan、fix-braces、fix-backticks、fix-nullable、fix-rtc、fix-shifts 系)
 - `tests/ci.sh` — 唯一的测试脚本:全量 `php -l` lint + 启动冒烟测试(向进程 stdin 喂 `version/ms/stop`,期望产出 phar);bash/Linux 向,Windows 上手动等价执行
 
