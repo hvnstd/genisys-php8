@@ -75,6 +75,13 @@ class JavaCrafting{
 				"result" => ["netherite_" . $piece, 1]];
 		}
 
+		//盾牌/弩(回移植;三叉戟无配方)
+		$defs[] = ["pattern" => ["WIW", "WWW", " W "],
+			"key" => ["W" => $planks, "I" => ["iron_ingot"]], "result" => ["shield", 1]];
+		$defs[] = ["pattern" => ["SIS", "THT", " S "],
+			"key" => ["S" => $stick, "I" => ["iron_ingot"], "T" => ["string"], "H" => ["tripwire_hook"]],
+			"result" => ["crossbow", 1]];
+
 		$out = [];
 		foreach($defs as $def){
 			$compiled = self::compile($def);

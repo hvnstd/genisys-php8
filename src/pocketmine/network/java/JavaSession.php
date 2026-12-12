@@ -119,6 +119,18 @@ class JavaSession implements ChunkLoader{
 	private $inventory = [];
 	/** @var int 当前手持快捷栏位 0-8 */
 	private $heldSlot = 0;
+	/** @var float 举盾开始时刻(microtime),0=未举盾 */
+	private $blockingSince = 0.0;
+	/** @var int 举盾手 0=主手 1=副手 */
+	private $blockingHand = 0;
+	/** @var float 盾牌被斧破盾的冷却结束时刻 */
+	private $shieldCooldownUntil = 0.0;
+	/** @var float 蓄力开始时刻(弓/弩/三叉戟),0=未蓄力 */
+	private $useStartTime = 0.0;
+	/** @var int 蓄力手 0=主手 1=副手 */
+	private $useHand = 0;
+	/** @var string 蓄力物品名 bow|crossbow|trident */
+	private $useItemName = "";
 	/** @var bool 世界 join/spawn 包序列发完后才允许 tickWorld 补区块 */
 	private $worldReady = false;
 	/** @var array 已发送区块 "x,z" => true(真实)/1(空占位) */
@@ -429,23 +441,20 @@ class JavaSession implements ChunkLoader{
 	 * PE 玩家攻击本 Java 玩家:扣血 + PE 侧受击动画 + Java 客户端血条同步
 	 */
 	public function onPeAttack(\pocketmine\Player $attacker){
-		if($this->peEntityId === 0){
+		if($this->peEntityId === 0 or $this->dead){
 			return;
 		}
-		$this->javaHealth = max(0.0, $this->javaHealth - 1.5);
-
-		//PE 侧受击动画
+		$held = $attacker->getInventory()->getItemInHand();
+		static $table = [268 => 4, 283 => 4, 272 => 5, 267 => 6, 276 => 7, 1003 => 8,
+			271 => 3, 286 => 3, 275 => 3, 258 => 5, 279 => 6, 1006 => 7, 1014 => 9];
+		$amount = (float)($table[$held->getId()] ?? 1);
+		$isAxe = in_array($held->getId(), [271, 286, 275, 258, 279, 1006], true);
+		$this->damage($amount, "被 " . $attacker->getName() . " 击杀了", "generic",
+			[$attacker->x, $attacker->y, $attacker->z], $isAxe);
 		$pk = new \pocketmine\network\protocol\EntityEventPacket();
 		$pk->eid = $this->peEntityId;
 		$pk->event = \pocketmine\network\protocol\EntityEventPacket::HURT_ANIMATION;
 		Server::broadcastPacket(Server::getInstance()->getOnlinePlayers(), $pk);
-
-		if($this->javaHealth <= 0.0){
-			$this->die("你被 " . $attacker->getName() . " 击杀了", $attacker->getId());
-			return;
-		}
-
-		$this->sendHealth();
 	}
 
 	/**
@@ -611,7 +620,7 @@ class JavaSession implements ChunkLoader{
 				$cd = $this->mobAttackCd[$hid] ?? 0;
 				if($now - $cd >= 1.0){
 					$this->mobAttackCd[$hid] = $now;
-					$this->damage($melee[$javaName], "被怪物杀死了");
+					$this->damage($melee[$javaName], "被怪物杀死了", "generic", [$entity->x, $entity->y, $entity->z]);
 				}
 				continue;
 			}
@@ -619,7 +628,7 @@ class JavaSession implements ChunkLoader{
 				$cd = $this->mobAttackCd[$hid] ?? 0;
 				if($now - $cd >= 2.0){
 					$this->mobAttackCd[$hid] = $now;
-					$this->damage(2.0, "被骷髅射死了", "projectile");
+					$this->damage(2.0, "被骷髅射死了", "projectile", [$entity->x, $entity->y, $entity->z]);
 					//骷髅挥臂音效
 					$this->playBlockSoundAt($entity->x, $entity->y, $entity->z, "minecraft:entity.skeleton.shoot");
 				}
@@ -660,7 +669,7 @@ class JavaSession implements ChunkLoader{
 		$reach = $radius * 2;
 		if($dist < $reach){
 			$dmg = max(1.0, round($radius * 7 * (1 - $dist / $reach)));
-			$this->damage($dmg, "被炸死了", "explosion");
+			$this->damage($dmg, "被炸死了", "explosion", [$x, $y, $z]);
 		}
 	}
 
@@ -1082,7 +1091,7 @@ class JavaSession implements ChunkLoader{
 	 * 保护附魔实际生效:EPF 总和(保护每级 1,专项每级 2)封顶 20,减伤 EPF/25;
 	 * 摔落只吃摔落保护,饥饿不吃保护(原版)
 	 */
-	public function damage(float $amount, string $reason = "死了", string $cause = "generic"){
+	public function damage(float $amount, string $reason = "死了", string $cause = "generic", ?array $attackerPos = null, bool $isAxe = false){
 		if($this->dead or $amount <= 0){
 			return;
 		}
@@ -1100,6 +1109,31 @@ class JavaSession implements ChunkLoader{
 			if($epf > 0){
 				$amount *= 1.0 - min(20, $epf) / 25.0;
 			}
+		}
+		//盾牌格挡:正面近战/投射物/爆炸全额抵消(原版),扣盾耐久;斧命中破盾 5 秒
+		if($this->isBlocking() and ($cause === "generic" or $cause === "projectile" or $cause === "explosion")
+			and $this->isFrontal($attackerPos)){
+			$slot = $this->handSlot($this->blockingHand);
+			$shield = $this->inventory[$slot];
+			$tag = $shield[2] ?? [];
+			$tag["damage"] = (int)($tag["damage"] ?? 0) + max(1, (int)ceil($amount));
+			if($tag["damage"] >= 336){
+				$this->inventory[$slot] = null;
+				$this->stopBlocking();
+			}else{
+				$shield[2] = $tag;
+				$this->inventory[$slot] = $shield;
+			}
+			if($isAxe){
+				$this->shieldCooldownUntil = microtime(true) + 5.0;
+				$this->stopBlocking();
+				$this->playBlockSoundAt($this->position[0], $this->position[1], $this->position[2], "minecraft:item.shield.break");
+			}else{
+				$this->playBlockSoundAt($this->position[0], $this->position[1], $this->position[2], "minecraft:item.shield.block");
+			}
+			$this->sendInventory();
+			$this->broadcastEquipment();
+			return;
 		}
 		//不死图腾:致命伤害拦截(在保护附魔减伤之后判定;主手/副手持有 totem_of_undying;虚空伤害不走此入口)
 		if($amount >= $this->javaHealth and $this->consumeJavaTotem()){
@@ -1170,14 +1204,202 @@ class JavaSession implements ChunkLoader{
 		$this->sendPacket(0x39, $body->getBuffer());
 	}
 
-	/**
-	 * 使用手持物品:当前只支持食物
-	 */
-	private function handleUseItem(int $hand){
-		if($this->dead or $hand !== 0){
+	/** 手 -> 背包槽:0=主手(36+heldSlot) 1=副手(45) */
+	private function handSlot(int $hand) : int{
+		return $hand === 1 ? 45 : 36 + $this->heldSlot;
+	}
+
+	/** 是否正在有效格挡(举盾满 5 tick 且盾还在该手、未被破盾) */
+	public function isBlocking() : bool{
+		if($this->blockingSince <= 0.0 or microtime(true) - $this->blockingSince < 0.25){
+			return false;
+		}
+		$item = $this->inventory[$this->handSlot($this->blockingHand)] ?? null;
+		return $item !== null and JavaBlockMap::itemIdToName($item[0]) === "shield";
+	}
+
+	/** 攻击者是否在正面半球(盾牌只挡正面) */
+	private function isFrontal(?array $attackerPos) : bool{
+		if($attackerPos === null){
+			return true; //无来源信息(爆炸中心/怪物)默认可挡
+		}
+		$dx = $attackerPos[0] - $this->position[0];
+		$dz = $attackerPos[2] - $this->position[2];
+		$len = sqrt($dx * $dx + $dz * $dz);
+		if($len < 0.001){
+			return true;
+		}
+		//Java yaw:0=南(+Z) 90=西(-X);朝向向量 (-sin, cos)
+		$fx = -sin($this->yaw / 180 * M_PI);
+		$fz = cos($this->yaw / 180 * M_PI);
+		return ($dx * $fx + $dz * $fz) / $len > 0.0;
+	}
+
+	private function stopBlocking(){
+		if($this->blockingSince > 0.0){
+			$this->blockingSince = 0.0;
+			$this->broadcastHandActive();
+		}
+	}
+
+	/** 广播装备(主手/副手/盔甲)给其他 Java 会话 + PE 主手 */
+	public function broadcastEquipment(){
+		foreach(Server::getInstance()->getInterfaces() as $interface){
+			if($interface instanceof JavaInterface){
+				$interface->broadcastJavaEquipment($this);
+			}
+		}
+		if($this->peEntityId !== 0){
+			$held = $this->inventory[36 + $this->heldSlot] ?? null;
+			$pk = new \pocketmine\network\protocol\MobEquipmentPacket();
+			$pk->eid = $this->peEntityId;
+			$pk->item = $held === null ? Item::get(0, 0, 0) : self::javaToPeItem($held);
+			$pk->slot = $this->heldSlot;
+			$pk->selectedSlot = $this->heldSlot;
+			Server::broadcastPacket(Server::getInstance()->getOnlinePlayers(), $pk);
+		}
+	}
+
+	/** 把某 Java 玩家的装备发给本客户端(entity_equipment 0x53) */
+	public function sendEquipmentOf(JavaSession $other){
+		$map = [0 => 36 + $other->heldSlot, 1 => 45, 2 => 8, 3 => 7, 4 => 6, 5 => 5];
+		foreach($map as $equipSlot => $invSlot){
+			$b = new JavaBinaryStream();
+			$b->writeVarInt($other->getEntityId());
+			$b->writeVarInt($equipSlot);
+			$this->writeSlot($b, $other->inventory[$invSlot] ?? null);
+			$this->sendPacket(0x53, $b->getBuffer());
+		}
+	}
+
+	private function broadcastHandActive(){
+		foreach(Server::getInstance()->getInterfaces() as $interface){
+			if($interface instanceof JavaInterface){
+				$interface->broadcastJavaHandActive($this);
+			}
+		}
+	}
+
+	/** 把某 Java 玩家的 hand-active(举盾/拉弓)发给本客户端:metadata index 8 */
+	public function sendHandActiveOf(JavaSession $other){
+		$flags = 0;
+		if($other->blockingSince > 0.0){
+			$flags = 1 | ($other->blockingHand === 1 ? 2 : 0);
+		}elseif($other->useStartTime > 0.0){
+			$flags = 1 | ($other->useHand === 1 ? 2 : 0);
+		}
+		$m = new JavaBinaryStream();
+		$m->writeVarInt($other->getEntityId());
+		$m->writeVarInt(8); //LivingEntity flags
+		$m->writeVarInt(0); //type byte
+		$m->writeByte($flags);
+		$m->writeByte(0xff);
+		$this->sendPacket(0x50, $m->getBuffer()); //entity_metadata
+	}
+
+	/** 找一支箭并消耗(副手优先,其次快捷栏/主背包);创造模式不消耗 */
+	private function consumeArrow() : bool{
+		if($this->gamemode === 1){
+			return true;
+		}
+		$arrowId = JavaBlockMap::blockItemId("arrow");
+		if($arrowId === null){
+			return false;
+		}
+		foreach(array_merge([45], range(36, 44), range(9, 35)) as $slot){
+			$item = $this->inventory[$slot] ?? null;
+			if($item !== null and $item[0] === $arrowId and $item[1] > 0){
+				$item[1]--;
+				$this->inventory[$slot] = $item[1] > 0 ? $item : null;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private function hasArrow() : bool{
+		if($this->gamemode === 1){
+			return true;
+		}
+		$arrowId = JavaBlockMap::blockItemId("arrow");
+		foreach($this->inventory as $item){
+			if($item !== null and $item[0] === $arrowId and $item[1] > 0){
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** 扣手持工具耐久(tag.damage),超上限则损坏移除 */
+	private function damageHeldTool(int $slot, int $maxDurability){
+		if($this->gamemode === 1){
 			return;
 		}
-		$slot = 36 + $this->heldSlot;
+		$item = $this->inventory[$slot] ?? null;
+		if($item === null){
+			return;
+		}
+		$tag = $item[2] ?? [];
+		$tag["damage"] = (int)($tag["damage"] ?? 0) + 1;
+		if($tag["damage"] >= $maxDurability){
+			$this->inventory[$slot] = null;
+		}else{
+			$item[2] = $tag;
+			$this->inventory[$slot] = $item;
+		}
+	}
+
+	/** 按朝向发射投射物实体到 PE 世界(箭/三叉戟共用) */
+	private function launchProjectile(string $entityName, float $speed, $sourceItem = null, $returnCallback = null){
+		$level = Server::getInstance()->getDefaultLevel();
+		if($level === null){
+			return null;
+		}
+		$chunk = $level->getChunk((int)$this->position[0] >> 4, (int)$this->position[2] >> 4, true);
+		if($chunk === null){
+			return null;
+		}
+		$mx = -sin($this->yaw / 180 * M_PI) * cos($this->pitch / 180 * M_PI);
+		$my = -sin($this->pitch / 180 * M_PI);
+		$mz = cos($this->yaw / 180 * M_PI) * cos($this->pitch / 180 * M_PI);
+		$nbt = new \pocketmine\nbt\tag\CompoundTag("", [
+			"Pos" => new \pocketmine\nbt\tag\ListTag("Pos", [
+				new \pocketmine\nbt\tag\DoubleTag("", $this->position[0]),
+				new \pocketmine\nbt\tag\DoubleTag("", $this->position[1] + 1.62),
+				new \pocketmine\nbt\tag\DoubleTag("", $this->position[2]),
+			]),
+			"Motion" => new \pocketmine\nbt\tag\ListTag("Motion", [
+				new \pocketmine\nbt\tag\DoubleTag("", $mx),
+				new \pocketmine\nbt\tag\DoubleTag("", $my),
+				new \pocketmine\nbt\tag\DoubleTag("", $mz),
+			]),
+			"Rotation" => new \pocketmine\nbt\tag\ListTag("Rotation", [
+				new \pocketmine\nbt\tag\FloatTag("", $this->yaw),
+				new \pocketmine\nbt\tag\FloatTag("", $this->pitch),
+			]),
+		]);
+		$entity = \pocketmine\entity\Entity::createEntity($entityName, $chunk, $nbt, null);
+		if($entity === null){
+			return null;
+		}
+		$entity->setMotion($entity->getMotion()->multiply($speed));
+		if($entity instanceof \pocketmine\entity\Trident){
+			$entity->sourceItem = $sourceItem;
+			$entity->returnCallback = $returnCallback;
+		}
+		$entity->spawnToAll();
+		return $entity;
+	}
+
+	/**
+	 * 使用手持物品(use_item):食物/举盾/弓弩三叉戟蓄力。hand 0=主手 1=副手。
+	 * 副手食物/火把与主手同等可用(火把放置走 block_place hand=1)。
+	 */
+	private function handleUseItem(int $hand){
+		if($this->dead or ($hand !== 0 and $hand !== 1)){
+			return;
+		}
+		$slot = $this->handSlot($hand);
 		$item = $this->inventory[$slot] ?? null;
 		if($item === null){
 			return;
@@ -1186,7 +1408,41 @@ class JavaSession implements ChunkLoader{
 		if($name === null){
 			return;
 		}
-		//常见食物 -> 饥饿恢复值
+		if($name === "shield"){
+			if(microtime(true) < $this->shieldCooldownUntil){
+				return; //被斧破盾冷却中
+			}
+			$this->blockingSince = microtime(true);
+			$this->blockingHand = $hand;
+			$this->broadcastHandActive();
+			return;
+		}
+		if($name === "crossbow" and !empty($item[2]["charged"])){
+			//已装填:发射
+			$tag = $item[2];
+			unset($tag["charged"]);
+			if($tag === []){
+				unset($item[2]);
+			}else{
+				$item[2] = $tag;
+			}
+			$this->inventory[$slot] = $item;
+			if($this->consumeArrow()){
+				$this->launchProjectile("Arrow", 3.15);
+				$this->damageHeldTool($slot, 465);
+				$this->playBlockSoundAt($this->position[0], $this->position[1], $this->position[2], "minecraft:item.crossbow.shoot");
+			}
+			$this->sendInventory();
+			$this->broadcastEquipment();
+			return;
+		}
+		if($name === "bow" or $name === "crossbow" or $name === "trident"){
+			$this->useStartTime = microtime(true);
+			$this->useHand = $hand;
+			$this->useItemName = $name;
+			$this->broadcastHandActive();
+			return;
+		}
 		static $foods = [
 			"apple" => 4, "golden_apple" => 4, "bread" => 5, "porkchop" => 3,
 			"cooked_porkchop" => 8, "cod" => 2, "cooked_cod" => 5, "salmon" => 2,
@@ -1204,8 +1460,65 @@ class JavaSession implements ChunkLoader{
 		$this->saturation = min(20.0, $this->saturation + $value * 0.6);
 		$item[1]--;
 		$this->inventory[$slot] = $item[1] > 0 ? $item : null;
-		$this->sendInventory($slot);
+		$this->sendInventory();
 		$this->sendHealth();
+		$this->broadcastEquipment();
+	}
+
+	/** 松开使用键(block_dig status 5):放下盾/放箭/弩装填完成/掷三叉戟 */
+	private function handleReleaseUseItem(){
+		$this->stopBlocking();
+		if($this->useStartTime <= 0.0){
+			return;
+		}
+		$duration = microtime(true) - $this->useStartTime;
+		$name = $this->useItemName;
+		$slot = $this->handSlot($this->useHand);
+		$this->useStartTime = 0.0;
+		$this->useItemName = "";
+		$this->broadcastHandActive();
+		$item = $this->inventory[$slot] ?? null;
+		if($item === null or JavaBlockMap::itemIdToName($item[0]) !== $name){
+			return; //蓄力中换手/物品没了,取消
+		}
+		if($name === "bow"){
+			$p = $duration;
+			$f = min((($p ** 2) + $p * 2) / 3, 1) * 2;
+			if($f >= 0.1 and $this->consumeArrow()){
+				$this->launchProjectile("Arrow", $f);
+				$this->damageHeldTool($slot, 385);
+				$this->sendInventory();
+				$this->broadcastEquipment();
+			}
+		}elseif($name === "crossbow"){
+			if($duration >= 1.25 and $this->hasArrow()){
+				$tag = $item[2] ?? [];
+				$tag["charged"] = 1;
+				$item[2] = $tag;
+				$this->inventory[$slot] = $item;
+				$this->playBlockSoundAt($this->position[0], $this->position[1], $this->position[2], "minecraft:item.crossbow.loading_end");
+				$this->sendInventory();
+			}
+		}elseif($name === "trident"){
+			if($duration >= 0.5){
+				$peItem = self::javaToPeItem($item);
+				$peItem->setDamage((int)($item[2]["damage"] ?? 0) + 1);
+				$self = $this;
+				$launched = $this->launchProjectile("Trident", 2.5, $peItem, function($returned) use ($self){
+					$java = self::javaItemOf($returned);
+					if($java !== null){
+						$self->addToInventory($java);
+						$self->sendInventory();
+						$self->broadcastEquipment();
+					}
+				});
+				if($launched !== null and $this->gamemode !== 1){
+					$this->inventory[$slot] = null;
+					$this->sendInventory();
+					$this->broadcastEquipment();
+				}
+			}
+		}
 	}
 
 	/**
@@ -1545,7 +1858,7 @@ class JavaSession implements ChunkLoader{
 	/**
 	 * 放置方块:按手持物品;从物品栏扣除
 	 */
-	private function handlePlace(int $x, int $y, int $z, int $direction, int $sequence, float $fx = 0.5, float $fy = 0.5, float $fz = 0.5){
+	private function handlePlace(int $x, int $y, int $z, int $direction, int $sequence, float $fx = 0.5, float $fy = 0.5, float $fz = 0.5, int $hand = 0){
 		$level = Server::getInstance()->getDefaultLevel();
 		if($level === null or $direction < 0 or $direction > 5){
 			$this->sendDigAck($x, $y, $z, 0, $sequence, false);
@@ -1571,8 +1884,8 @@ class JavaSession implements ChunkLoader{
 			return;
 		}
 
-		//手持物品
-		$slot = 36 + $this->heldSlot;
+		//手持物品(主手/副手,副手火把等可放置)
+		$slot = $this->handSlot($hand);
 		$item = $this->inventory[$slot] ?? null;
 		if($item === null){
 			$this->sendDigAck($x, $y, $z, $level->getBlockIdAt($x, $y, $z), $sequence, false);
@@ -1868,7 +2181,8 @@ class JavaSession implements ChunkLoader{
 			if($slot >= 1 && $slot <= 4){
 				return $this->craftGrid[$slot - 1] ?? null;
 			}
-			if($slot >= 9 && $slot <= 44){
+			if($slot >= 5 && $slot <= 45){
+				//5-8 盔甲,9-35 主背包,36-44 快捷栏,45 副手(与 inventory 下标一致)
 				return $this->inventory[$slot] ?? null;
 			}
 		}
@@ -1960,7 +2274,7 @@ class JavaSession implements ChunkLoader{
 		}else{
 			if($slot >= 1 && $slot <= 4){
 				$this->craftGrid[$slot - 1] = $item;
-			}elseif($slot >= 9 && $slot <= 44){
+			}elseif($slot >= 5 && $slot <= 45){
 				$this->inventory[$slot] = $item;
 			}
 		}
@@ -2250,7 +2564,13 @@ class JavaSession implements ChunkLoader{
 						$nbt->ench = $lt;
 					}
 				}
-				if(!empty($tag["name"])){
+				if(!empty($tag["charged"])){
+			$nbt["Charged"] = JavaNbt::b(1);
+			$nbt["ChargedProjectiles"] = JavaNbt::lst(JavaNbt::T_COMPOUND, [
+				["id" => JavaNbt::str("minecraft:arrow"), "Count" => JavaNbt::b(1)],
+			]);
+		}
+		if(!empty($tag["name"])){
 					$nbt->display = new \pocketmine\nbt\tag\CompoundTag("display", [
 						new \pocketmine\nbt\tag\StringTag("Name", (string)$tag["name"]), //0.14 纯文本
 					]);
@@ -2683,6 +3003,7 @@ class JavaSession implements ChunkLoader{
 		$this->enchantOfferSig = null; //强制重掷(已附魔 → costs 归零)
 		++$this->windowStateId;
 		$this->sendWindowItems();
+		$this->broadcastEquipment();
 	}
 
 	/**
@@ -3076,9 +3397,17 @@ class JavaSession implements ChunkLoader{
 			$this->finishWindowClick();
 			return;
 		}
-		//玩家背包窗口的盔甲槽(5-8)/副手(45)/熔炉进度等未实现槽位:忽略点击,防 carried 丢失
-		if($this->windowId === 0 and (($slot >= 5 and $slot <= 8) or $slot === 45)){
-			return;
+		//盔甲槽(5-8)只接受对应部位装备;副手(45)任意物品可放
+		if($this->windowId === 0 and $slot >= 5 and $slot <= 8 and $this->carriedItem !== null){
+			$carriedName = JavaBlockMap::itemIdToName($this->carriedItem[0]) ?? "";
+			$want = [5 => "_helmet", 6 => "_chestplate", 7 => "_leggings", 8 => "_boots"][$slot];
+			$okArmor = substr($carriedName, -strlen($want)) === $want
+				or ($slot === 5 and ($carriedName === "carved_pumpkin" or substr($carriedName, -5) === "_head" or substr($carriedName, -6) === "_skull"))
+				or ($slot === 6 and $carriedName === "elytra");
+			if(!$okArmor){
+				$this->finishWindowClick();
+				return;
+			}
 		}
 
 		if($this->windowId === 6 and $slot === 2){
@@ -3569,7 +3898,7 @@ class JavaSession implements ChunkLoader{
 		$body->writeByte($item[1]);
 		//可选 NBT:$item[2] = ["ench" => [[javaId, lvl], ...], "name" => "..."](铁砧改名/附魔台)
 		$tag = $item[2] ?? null;
-		if($tag === null or (empty($tag["ench"]) and empty($tag["name"]) and empty($tag["damage"]))){
+		if($tag === null or (empty($tag["ench"]) and empty($tag["name"]) and empty($tag["damage"]) and empty($tag["charged"]))){
 			$body->writeByte(0); //optionalNbt 的无NBT标记(TAG_End)
 			return;
 		}
@@ -4030,7 +4359,19 @@ class JavaSession implements ChunkLoader{
 					list($x, $y, $z) = $s->readPosition();
 					$face = $s->readByte();
 					$sequence = $s->readVarInt();
-					if($status === 2){ //Finished Digging:客户端在生存模式本地计算 hardness,完成后才发 2
+					if($status === 5){ //release use item:放下盾/放箭/弩装填/掷三叉戟
+						$this->handleReleaseUseItem();
+						$this->sendDigAck($x, $y, $z, 0, $sequence, true);
+					}elseif($status === 6){ //swap item in hand(F 键主副手互换)
+						$main = 36 + $this->heldSlot;
+						$tmp = $this->inventory[$main] ?? null;
+						$this->inventory[$main] = $this->inventory[45] ?? null;
+						$this->inventory[45] = $tmp;
+						$this->stopBlocking();
+						$this->sendInventory();
+						$this->broadcastEquipment();
+						$this->sendDigAck($x, $y, $z, 0, $sequence, true);
+					}elseif($status === 2){ //Finished Digging:客户端在生存模式本地计算 hardness,完成后才发 2
 						$this->handleDig($x, $y, $z, $face, $sequence);
 					}else{
 						//started(0)/cancelled(1):不直接破坏,只确认 sequence
@@ -4130,7 +4471,7 @@ class JavaSession implements ChunkLoader{
 							break;
 
 					}
-						$this->handlePlace($x, $y, $z, $direction, $sequence, $cursorX, $cursorY, $cursorZ);
+						$this->handlePlace($x, $y, $z, $direction, $sequence, $cursorX, $cursorY, $cursorZ, $hand);
 				}catch(\Throwable $e){
 					Server::getInstance()->getLogger()->debug("[Java] place error: " . $e->getMessage());
 				}
@@ -4168,8 +4509,10 @@ class JavaSession implements ChunkLoader{
 				try{
 					$s = new JavaBinaryStream($payload);
 					$slot = $s->readShort();
-					if($slot >= 0 and $slot <= 8){
+					if($slot >= 0 and $slot <= 8 and $slot !== $this->heldSlot){
 						$this->heldSlot = $slot;
+						$this->stopBlocking();
+						$this->broadcastEquipment();
 					}
 				}catch(\Throwable $e){
 				}
@@ -5560,6 +5903,8 @@ class JavaSession implements ChunkLoader{
 		if($other->sneaking or $other->sprinting){
 			$this->sendJavaPose($other); //补发当前姿态,免得新观察者看到站立模型
 		}
+		$this->sendEquipmentOf($other);
+		$this->sendHandActiveOf($other);
 	}
 
 	/**
@@ -5813,7 +6158,9 @@ class JavaSession implements ChunkLoader{
 					$interface->broadcastJavaAnimation($this);
 				}
 			}
-			$target->damage($this->computeJavaAttackDamage($target), "被 " . $this->username . " 击杀了");
+			$heldName = JavaBlockMap::itemIdToName(($this->inventory[36 + $this->heldSlot][0] ?? 0)) ?? "";
+			$target->damage($this->computeJavaAttackDamage($target), "被 " . $this->username . " 击杀了", "generic",
+				$this->position, substr($heldName, -4) === "_axe");
 			return;
 		}
 		//PE 玩家:找实体 id 对应玩家
@@ -5832,6 +6179,9 @@ class JavaSession implements ChunkLoader{
 					$event = new \pocketmine\event\entity\EntityDamageEvent(
 						$pePlayer, \pocketmine\event\entity\EntityDamageEvent::CAUSE_ENTITY_ATTACK, $dmg
 					);
+					$event->javaAttackerPos = $this->position;
+					$heldName = JavaBlockMap::itemIdToName(($this->inventory[36 + $this->heldSlot][0] ?? 0)) ?? "";
+					$event->javaAttackerAxe = substr($heldName, -4) === "_axe";
 					$pePlayer->attack($dmg, $event);
 					$this->applyHitEnchants($pePlayer);
 					return;

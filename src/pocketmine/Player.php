@@ -28,6 +28,8 @@ use pocketmine\block\PressurePlate;
 use pocketmine\command\CommandSender;
 use pocketmine\entity\Animal;
 use pocketmine\entity\Arrow;
+use pocketmine\entity\Trident as TridentEntity;
+use pocketmine\event\entity\EntityDamageByChildEntityEvent;
 use pocketmine\entity\Attribute;
 use pocketmine\entity\AttributeMap;
 use pocketmine\entity\Boat;
@@ -237,6 +239,8 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 	protected $iusername;
 	protected $displayName;
 	protected $startAction = -1;
+	/** @var int 盾牌被斧破盾的冷却结束 tick */
+	protected $shieldCooldownUntilTick = 0;
 	/** @var Vector3 */
 	protected $sleeping = null;
 	protected $clientID = null;
@@ -2830,7 +2834,40 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 						break;
 					}
 
-					if($item->getId() === Item::FISHING_ROD){
+					if($item->getId() === Item::CROSSBOW and $item->hasCompoundTag()
+						and isset($item->getNamedTag()->charged)){
+						//已装填弩:右键发射(箭在装填时未消耗,发射时扣)
+						$nbt = $item->getNamedTag();
+						unset($nbt->charged);
+						$item->setNamedTag($nbt);
+						if(!$this->isSurvival() or $this->inventory->contains(Item::get(Item::ARROW, 0, 1))){
+							$enbt = new CompoundTag("", [
+								"Pos" => new ListTag("Pos", [
+									new DoubleTag("", $this->x),
+									new DoubleTag("", $this->y + $this->getEyeHeight()),
+									new DoubleTag("", $this->z)
+								]),
+								"Motion" => new ListTag("Motion", [
+									new DoubleTag("", -sin($this->yaw / 180 * M_PI) * cos($this->pitch / 180 * M_PI)),
+									new DoubleTag("", -sin($this->pitch / 180 * M_PI)),
+									new DoubleTag("", cos($this->yaw / 180 * M_PI) * cos($this->pitch / 180 * M_PI))
+								]),
+								"Rotation" => new ListTag("Rotation", [
+									new FloatTag("", $this->yaw),
+									new FloatTag("", $this->pitch)
+								])
+							]);
+							$arrow = Entity::createEntity("Arrow", $this->chunk, $enbt, $this, true);
+							$arrow->setMotion($arrow->getMotion()->multiply(3.15));
+							if($this->isSurvival()){
+								$this->inventory->removeItem(Item::get(Item::ARROW, 0, 1));
+								$item->setDamage($item->getDamage() + 1);
+							}
+							$arrow->spawnToAll();
+							$this->level->addSound(new LaunchSound($this), $this->getViewers());
+						}
+						$this->inventory->setItemInHand($item->getDamage() >= 465 ? Item::get(Item::AIR) : $item);
+					}elseif($item->getId() === Item::FISHING_ROD){
 						if($this->isFishing()){
 							$this->server->getPluginManager()->callEvent($ev = new PlayerUseFishingRodEvent($this, PlayerUseFishingRodEvent::ACTION_STOP_FISHING));
 						}else{
@@ -3114,6 +3151,49 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 									}
 								}
 							}
+						}elseif($this->inventory->getItemInHand()->getId() === Item::CROSSBOW){
+							//弩蓄力满 1.25s(25 tick)装填,状态存物品 NBT charged
+							$diff = $this->server->getTick() - $this->startAction;
+							$crossbow = $this->inventory->getItemInHand();
+							if($diff >= 25 and (!$this->isSurvival() or $this->inventory->contains(Item::get(Item::ARROW, 0, 1)))){
+								$nbt = $crossbow->hasCompoundTag() ? $crossbow->getNamedTag() : new CompoundTag("", []);
+								$nbt->charged = new \pocketmine\nbt\tag\ByteTag("charged", 1);
+								$crossbow->setNamedTag($nbt);
+								$this->inventory->setItemInHand($crossbow);
+							}
+						}elseif($this->inventory->getItemInHand()->getId() === Item::TRIDENT){
+							//三叉戟蓄力满 0.5s(10 tick)投掷,命中后忠诚回收
+							$diff = $this->server->getTick() - $this->startAction;
+							if($diff >= 10){
+								$tridentItem = clone $this->inventory->getItemInHand();
+								$tridentItem->setDamage($tridentItem->getDamage() + 1);
+								$nbt = new CompoundTag("", [
+									"Pos" => new ListTag("Pos", [
+										new DoubleTag("", $this->x),
+										new DoubleTag("", $this->y + $this->getEyeHeight()),
+										new DoubleTag("", $this->z)
+									]),
+									"Motion" => new ListTag("Motion", [
+										new DoubleTag("", -sin($this->yaw / 180 * M_PI) * cos($this->pitch / 180 * M_PI)),
+										new DoubleTag("", -sin($this->pitch / 180 * M_PI)),
+										new DoubleTag("", cos($this->yaw / 180 * M_PI) * cos($this->pitch / 180 * M_PI))
+									]),
+									"Rotation" => new ListTag("Rotation", [
+										new FloatTag("", $this->yaw),
+										new FloatTag("", $this->pitch)
+									])
+								]);
+								$entity = Entity::createEntity("Trident", $this->chunk, $nbt, $this);
+								if($entity instanceof TridentEntity){
+									$entity->sourceItem = $tridentItem;
+									$entity->setMotion($entity->getMotion()->multiply(2.5));
+									$entity->spawnToAll();
+									$this->level->addSound(new LaunchSound($this), $this->getViewers());
+									if($this->isSurvival()){
+										$this->inventory->setItemInHand(Item::get(Item::AIR));
+									}
+								}
+							}
 						}elseif($this->inventory->getItemInHand()->getId() === Item::BUCKET and $this->inventory->getItemInHand()->getDamage() === 1){ //Milk!
 							$this->server->getPluginManager()->callEvent($ev = new PlayerItemConsumeEvent($this, $this->inventory->getItemInHand()));
 							if($ev->isCancelled()){
@@ -3346,6 +3426,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 						Item::IRON_SWORD => 6,
 						Item::DIAMOND_SWORD => 7,
 						Item::NETHERITE_SWORD => 8,
+						Item::TRIDENT => 9,
 
 						Item::WOODEN_AXE => 3,
 						Item::GOLD_AXE => 3,
@@ -4460,6 +4541,67 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 	public function attack($damage, EntityDamageEvent $source){
 		if(!$this->isAlive()){
 			return false;
+		}
+
+		//盾牌格挡(PE 主手举盾降级,无副手):正面近战/投射物/爆炸全额抵消,
+		//扣盾耐久;斧命中破盾 5 秒;投射物反弹。举盾满 5 tick 才生效(原版)。
+		$heldItem = $this->inventory->getItemInHand();
+		if($heldItem->getId() === Item::SHIELD
+			and $this->getDataFlag(self::DATA_FLAGS, self::DATA_FLAG_ACTION)
+			and $this->startAction > -1 and ($this->server->getTick() - $this->startAction) >= 5
+			and $this->server->getTick() >= $this->shieldCooldownUntilTick
+			and in_array($source->getCause(), [EntityDamageEvent::CAUSE_ENTITY_ATTACK,
+				EntityDamageEvent::CAUSE_PROJECTILE, EntityDamageEvent::CAUSE_BLOCK_EXPLOSION,
+				EntityDamageEvent::CAUSE_ENTITY_EXPLOSION], true)){
+			$attackerPos = null;
+			$isAxe = false;
+			$projectile = null;
+			if($source instanceof EntityDamageByChildEntityEvent){
+				$projectile = $source->getChild();
+				$attackerPos = $projectile;
+				$damager = $source->getDamager();
+				if($damager instanceof Player){
+					$isAxe = in_array($damager->getInventory()->getItemInHand()->getId(),
+						[Item::WOODEN_AXE, Item::GOLD_AXE, Item::STONE_AXE, Item::IRON_AXE, Item::DIAMOND_AXE, Item::NETHERITE_AXE], true);
+				}
+			}elseif($source instanceof EntityDamageByEntityEvent){
+				$damager = $source->getDamager();
+				$attackerPos = $damager;
+				if($damager instanceof Player){
+					$isAxe = in_array($damager->getInventory()->getItemInHand()->getId(),
+						[Item::WOODEN_AXE, Item::GOLD_AXE, Item::STONE_AXE, Item::IRON_AXE, Item::DIAMOND_AXE, Item::NETHERITE_AXE], true);
+				}
+			}elseif($source->javaAttackerPos !== null){
+				$attackerPos = new Vector3($source->javaAttackerPos[0], $source->javaAttackerPos[1], $source->javaAttackerPos[2]);
+				$isAxe = $source->javaAttackerAxe;
+			}
+			$frontal = true;
+			if($attackerPos !== null){
+				$dx = $attackerPos->x - $this->x;
+				$dz = $attackerPos->z - $this->z;
+				$len = sqrt($dx * $dx + $dz * $dz);
+				if($len > 0.001){
+					$fx = -sin($this->yaw / 180 * M_PI);
+					$fz = cos($this->yaw / 180 * M_PI);
+					$frontal = ($dx * $fx + $dz * $fz) / $len > 0.0;
+				}
+			}
+			if($frontal){
+				if(!$this->isCreative()){
+					$heldItem->setDamage($heldItem->getDamage() + max(1, (int)ceil($source->getFinalDamage())));
+					$this->inventory->setItemInHand($heldItem->getDamage() >= 336 ? Item::get(Item::AIR) : $heldItem);
+				}
+				if($isAxe){
+					$this->shieldCooldownUntilTick = $this->server->getTick() + 100;
+					$this->setDataFlag(self::DATA_FLAGS, self::DATA_FLAG_ACTION, false);
+				}
+				if($projectile instanceof Projectile){
+					$projectile->setMotion($projectile->getMotion()->multiply(-0.5));
+					$projectile->hadCollision = false;
+				}
+				$source->setCancelled();
+				return false;
+			}
 		}
 
 		//不死图腾:致命伤害拦截(虚空/自杀不救,与原版一致;创造模式本就不掉血)

@@ -113,6 +113,7 @@ class CraftingManager{
 			$this->registerWeapons();
 			$this->registerArmor();
 			$this->registerNetherite();
+			$this->registerShieldCrossbow();
 			$this->registerFood();
 			$this->registerBrewingStand();
 			$this->registerRecipe((new ShapedRecipe(Item::get(Item::CLAY_BLOCK, 0, 1),
@@ -1681,5 +1682,22 @@ class CraftingManager{
 		$unpack = new ShapelessRecipe(Item::get(Item::NETHERITE_INGOT, 0, 9));
 		$unpack->addIngredient(Item::get(Item::IRON_BLOCK, 1, 1));
 		$this->registerRecipe($unpack);
+	}
+	/** 盾牌/弩配方(回移植 canonical 1012/1013;三叉戟无配方) */
+	protected function registerShieldCrossbow(){
+		$this->registerRecipe((new ShapedRecipe(Item::get(Item::SHIELD, 0, 1),
+			"WIW",
+			"WWW",
+			" W "
+		))->setIngredient("W", Item::get(Item::WOODEN_PLANKS, null, 1))
+		  ->setIngredient("I", Item::get(Item::IRON_INGOT, 0, 1)));
+		$this->registerRecipe((new ShapedRecipe(Item::get(Item::CROSSBOW, 0, 1),
+			"SIS",
+			"THT",
+			" S "
+		))->setIngredient("S", Item::get(Item::STICK, 0, 1))
+		  ->setIngredient("I", Item::get(Item::IRON_INGOT, 0, 1))
+		  ->setIngredient("T", Item::get(Item::STRING, 0, 1))
+		  ->setIngredient("H", Item::get(Item::TRIPWIRE_HOOK, 0, 1)));
 	}
 }
