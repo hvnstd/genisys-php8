@@ -122,6 +122,9 @@ class Block extends Position implements Metadatable{
 	const DIAMOND_BLOCK = 57;
 	const CRAFTING_TABLE = 58;
 	const WORKBENCH = 58;
+	//回移植载体(借空闲 meta,PE 看替身/Java 看真身,详见各载体类):
+	//OBSIDIAN meta 1 = 远古残骸,IRON_BLOCK meta 1 = 下界合金块,
+	//WORKBENCH meta 1 = 锻造台。Java 映射在 JavaBlockMap::META。
 	const WHEAT_BLOCK = 59;
 	const FARMLAND = 60;
 	const FURNACE = 61;

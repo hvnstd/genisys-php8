@@ -343,6 +343,17 @@ class JavaBlockMap{
 		139 => [ //石墙
 			0 => "cobblestone_wall", 1 => "mossy_cobblestone_wall",
 		],
+		//回移植载体:借空闲 meta,PE 看替身贴图,Java 看真身
+		//(服务端行为分支在 block/Obsidian.php、Iron.php、Workbench.php)
+		49 => [ //黑曜石载体
+			0 => "obsidian", 1 => "ancient_debris",
+		],
+		42 => [ //铁块载体
+			0 => "iron_block", 1 => "netherite_block",
+		],
+		58 => [ //工作台载体
+			0 => "crafting_table", 1 => "smithing_table",
+		],
 	];
 
 	/** 楼梯:peId => Java 名 */
