@@ -46,10 +46,14 @@ class StoneWall extends Transparent{
 	}
 
 	public function getHardness() {
-		return 2;
+		return BlockCarrier::hardness($this->id, $this->meta) ?? 2;
 	}
 
 	public function getName() : string{
+		$shape = BlockCarrier::shapeByBlock($this->id, $this->meta);
+		if($shape !== null){
+			return $shape[1]; //meta2-9 石材装饰墙载体
+		}
 		if($this->meta === 0x01){
 			return "Mossy Cobblestone Wall";
 		}

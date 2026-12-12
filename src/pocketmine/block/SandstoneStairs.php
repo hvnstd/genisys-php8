@@ -33,7 +33,7 @@ class SandstoneStairs extends Stair{
 	}
 
 	public function getHardness() {
-		return 0.8;
+		return BlockCarrier::hardness($this->id, $this->meta) ?? 0.8;
 	}
 
 	public function getToolType(){
@@ -41,7 +41,8 @@ class SandstoneStairs extends Stair{
 	}
 
 	public function getName() : string{
-		return "Sandstone Stairs";
+		$shape = BlockCarrier::shapeByBlock($this->id, $this->meta);
+		return $shape !== null ? $shape[1] : "Sandstone Stairs";
 	}
 
 }

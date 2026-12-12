@@ -113,6 +113,7 @@ class CraftingManager{
 			$this->registerWeapons();
 			$this->registerArmor();
 			$this->registerNetherite();
+			$this->registerStoneDecor();
 			$this->registerFood();
 			$this->registerBrewingStand();
 			$this->registerRecipe((new ShapedRecipe(Item::get(Item::CLAY_BLOCK, 0, 1),
@@ -1681,5 +1682,55 @@ class CraftingManager{
 		$unpack = new ShapelessRecipe(Item::get(Item::NETHERITE_INGOT, 0, 9));
 		$unpack->addIngredient(Item::get(Item::IRON_BLOCK, 1, 1));
 		$this->registerRecipe($unpack);
+	}
+
+	/**
+	 * 石材装饰整族(第二批回移植,载体方块见 BlockCarrier):
+	 * 抛光/砖/瓦 2x2、楼梯 6→4、台阶 3→6、墙 6→6、雕纹=2 台阶竖叠,
+	 * 裂纹/平滑玄武岩/深板岩本体走熔炼。recipes.json 与 JavaCrafting 同步收录。
+	 */
+	protected function registerStoneDecor(){
+		$item = function(string $name, int $count = 1){
+			$c = BlockCarrier::carrierFor($name);
+			return Item::get($c[0], $c[1], $count);
+		};
+		$shaped = function(string $result, int $count, string $ingredient, array $pattern) use ($item){
+			$recipe = new ShapedRecipe($item($result, $count), ...$pattern);
+			$recipe->setIngredient("X", $item($ingredient));
+			$this->registerRecipe($recipe);
+		};
+		foreach([
+			["cobbled_deepslate", "polished_deepslate"], ["polished_deepslate", "deepslate_bricks"],
+			["deepslate_bricks", "deepslate_tiles"], ["blackstone", "polished_blackstone"],
+			["polished_blackstone", "polished_blackstone_bricks"], ["packed_mud", "mud_bricks"],
+			["basalt", "polished_basalt"],
+		] as $pair){
+			$shaped($pair[1], 4, $pair[0], ["XX", "XX"]);
+		}
+		$shaped("chiseled_deepslate", 1, "deepslate_brick_slab", ["X", "X"]);
+		$shaped("chiseled_polished_blackstone", 1, "polished_blackstone_brick_slab", ["X", "X"]);
+		$shaped("moss_carpet", 3, "moss_block", ["XX"]);
+		$packed = new ShapelessRecipe($item("packed_mud"));
+		$packed->addIngredient($item("mud"));
+		$packed->addIngredient(Item::get(Item::WHEAT, 0, 1));
+		$this->registerRecipe($packed);
+		foreach([
+			["cobbled_deepslate", "cobbled_deepslate"], ["polished_deepslate", "polished_deepslate"],
+			["deepslate_bricks", "deepslate_brick"], ["deepslate_tiles", "deepslate_tile"],
+			["blackstone", "blackstone"], ["polished_blackstone", "polished_blackstone"],
+			["polished_blackstone_bricks", "polished_blackstone_brick"], ["mud_bricks", "mud_brick"],
+		] as $family){
+			$shaped($family[1] . "_stairs", 4, $family[0], ["X  ", "XX ", "XXX"]);
+			$shaped($family[1] . "_slab", 6, $family[0], ["XXX"]);
+			$shaped($family[1] . "_wall", 6, $family[0], ["XXX", "XXX"]);
+		}
+		foreach([
+			["cobbled_deepslate", "deepslate"], ["deepslate_bricks", "cracked_deepslate_bricks"],
+			["deepslate_tiles", "cracked_deepslate_tiles"],
+			["polished_blackstone_bricks", "cracked_polished_blackstone_bricks"],
+			["basalt", "smooth_basalt"],
+		] as $pair){
+			$this->registerFurnaceRecipe(new FurnaceRecipe($item($pair[1]), $item($pair[0])));
+		}
 	}
 }

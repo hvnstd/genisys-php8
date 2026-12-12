@@ -33,20 +33,21 @@ class WoodStairs extends Stair{
 	}
 
 	public function getName() : string{
-		return "Wood Stairs";
+		$shape = BlockCarrier::shapeByBlock($this->id, $this->meta);
+		return $shape !== null ? $shape[1] : "Wood Stairs"; //meta bit3 抛光黑石砖楼梯载体
 	}
 
 	public function getToolType(){
-		return Tool::TYPE_AXE;
+		return ($this->meta & 0x08) !== 0 ? Tool::TYPE_PICKAXE : Tool::TYPE_AXE;
 	}
 
 	public function getDrops(Item $item) : array {
 		return [
-			[$this->id, 0, 1],
+			[$this->id, $this->meta & 0x08, 1],
 		];
 	}
 
 	public function getHardness() {
-		return 2;
+		return BlockCarrier::hardness($this->id, $this->meta) ?? 2;
 	}
 }

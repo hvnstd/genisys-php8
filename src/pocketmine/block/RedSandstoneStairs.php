@@ -26,6 +26,7 @@ class RedSandstoneStairs extends SandstoneStairs{
 	protected $id = Block::RED_SANDSTONE_STAIRS;
 
 	public function getName() : string{
-		return "Red Sandstone Stairs";
+		$shape = BlockCarrier::shapeByBlock($this->id, $this->meta);
+		return $shape !== null ? $shape[1] : "Red Sandstone Stairs";
 	}
 }

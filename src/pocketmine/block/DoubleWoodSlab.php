@@ -51,6 +51,9 @@ class DoubleWoodSlab extends Solid{
 			6 => "",
 			7 => ""
 		];
+		if(($this->meta & 0x07) === 6){
+			return "Double Mud Brick Slab"; //泥砖台阶载体
+		}
 		return "Double " . $names[$this->meta & 0x07] . " Wooden Slab";
 	}
 

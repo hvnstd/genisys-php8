@@ -38,7 +38,7 @@ class StoneBricks extends Solid{
 	}
 
 	public function getHardness() {
-		return 1.5;
+		return BlockCarrier::hardness($this->id, $this->meta) ?? 1.5; //meta4-15 黑石/玄武岩等载体
 	}
 
 	public function getToolType(){
@@ -46,6 +46,10 @@ class StoneBricks extends Solid{
 	}
 
 	public function getName() : string{
+		$carrier = BlockCarrier::displayName($this->id, $this->meta);
+		if($carrier !== null){
+			return $carrier;
+		}
 		static $names = [
 			0 => "Stone Bricks",
 			1 => "Mossy Stone Bricks",
@@ -58,7 +62,7 @@ class StoneBricks extends Solid{
 	public function getDrops(Item $item) : array {
 		if($item->isPickaxe() >= 1){
 			return [
-				[Item::STONE_BRICKS, $this->meta & 0x03, 1],
+				[Item::STONE_BRICKS, $this->meta, 1], //载体 meta4-15 掉自身
 			];
 		}else{
 			return [];

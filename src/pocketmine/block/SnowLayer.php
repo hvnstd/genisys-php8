@@ -35,11 +35,11 @@ class SnowLayer extends Flowable{
 	}
 
 	public function getName() : string{
-		return "Snow Layer";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Snow Layer"; //meta8 苔藓地毯载体
 	}
 
 	public function canBeReplaced(){
-		return true;
+		return !BlockCarrier::isCarrier($this->id, $this->meta); //苔藓地毯不可被放置替换
 	}
 
 	public function getHardness() {
@@ -75,6 +75,9 @@ class SnowLayer extends Flowable{
 	}
 
 	public function getDrops(Item $item) : array {
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			return [[$this->id, $this->meta, 1]]; //苔藓地毯掉自身
+		}
 		if($item->isShovel() !== false){
 			return [
 				[Item::SNOWBALL, 0, 1],

@@ -30,16 +30,16 @@ class RedstoneOre extends Solid{
 
 	protected $id = self::REDSTONE_ORE;
 
-	public function __construct(){
-
+	public function __construct($meta = 0){
+		$this->meta = $meta; //meta1 深层矿石载体,见 BlockCarrier
 	}
 
 	public function getName() : string{
-		return "Redstone Ore";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Redstone Ore";
 	}
 
 	public function getHardness() {
-		return 3;
+		return BlockCarrier::hardness($this->id, $this->meta) ?? 3;
 	}
 
 	public function onUpdate($type){
@@ -60,7 +60,7 @@ class RedstoneOre extends Solid{
 		if($item->isPickaxe() >= Tool::TIER_IRON){
 			if($item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) > 0){
 				return [
-					[Item::REDSTONE_ORE, 0, 1],
+					[Item::REDSTONE_ORE, $this->meta, 1],
 				];
 			}else{
 				$fortunel = $item->getEnchantmentLevel(Enchantment::TYPE_MINING_FORTUNE);
