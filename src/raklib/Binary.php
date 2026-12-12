@@ -32,7 +32,7 @@ class Binary{
      * @return mixed
      */
     public static function readTriad($str){
-        return unpack("N", "\x00" . $str)[1];
+        return unpack("N", "\x00" . str_pad((string) $str, 3, "\x00"))[1];
     }
 
     /**
@@ -54,7 +54,7 @@ class Binary{
 	 * @return mixed
 	 */
 	public static function readLTriad($str){
-		return unpack("V", $str . "\x00")[1];
+		return unpack("V", str_pad((string) $str, 3, "\x00") . "\x00")[1];
 	}
 
 	/**
@@ -99,7 +99,7 @@ class Binary{
      * @return int
      */
     public static function readByte($c, $signed = true){
-        $b = ord($c[0]);
+        $b = isset($c[0]) ? ord($c[0]) : 0;
 
         if($signed){
             if(PHP_INT_SIZE === 8){
@@ -131,7 +131,7 @@ class Binary{
      * @return int
      */
     public static function readShort($str){
-        return unpack("n", $str)[1];
+        return unpack("n", str_pad((string) $str, 2, "\x00"))[1];
     }
 
 	/**
@@ -143,9 +143,9 @@ class Binary{
 	 */
 	public static function readSignedShort($str){
 		if(PHP_INT_SIZE === 8){
-			return unpack("n", $str)[1] << 48 >> 48;
+			return unpack("n", str_pad((string) $str, 2, "\x00"))[1] << 48 >> 48;
 		}else{
-			return unpack("n", $str)[1] << 16 >> 16;
+			return unpack("n", str_pad((string) $str, 2, "\x00"))[1] << 16 >> 16;
 		}
 	}
 
@@ -169,7 +169,7 @@ class Binary{
      * @return int
      */
     public static function readLShort($str, $signed = true){
-        $unpacked = unpack("v", $str)[1];
+        $unpacked = unpack("v", str_pad((string) $str, 2, "\x00"))[1];
 
         if($signed){
             if(PHP_INT_SIZE === 8){
@@ -195,9 +195,9 @@ class Binary{
 
     public static function readInt($str){
         if(PHP_INT_SIZE === 8){
-            return unpack("N", $str)[1] << 32 >> 32;
+            return unpack("N", str_pad((string) $str, 4, "\x00"))[1] << 32 >> 32;
         }else{
-            return unpack("N", $str)[1];
+            return unpack("N", str_pad((string) $str, 4, "\x00"))[1];
         }
     }
 
@@ -207,9 +207,9 @@ class Binary{
 
     public static function readLInt($str){
         if(PHP_INT_SIZE === 8){
-            return unpack("V", $str)[1] << 32 >> 32;
+            return unpack("V", str_pad((string) $str, 4, "\x00"))[1] << 32 >> 32;
         }else{
-            return unpack("V", $str)[1];
+            return unpack("V", str_pad((string) $str, 4, "\x00"))[1];
         }
     }
 
@@ -218,6 +218,7 @@ class Binary{
     }
 
     public static function readFloat($str){
+        $str = str_pad((string) $str, 4, "\x00");
         return ENDIANNESS === self::BIG_ENDIAN ? unpack("f", $str)[1] : unpack("f", strrev($str))[1];
     }
 
@@ -226,6 +227,7 @@ class Binary{
     }
 
     public static function readLFloat($str){
+        $str = str_pad((string) $str, 4, "\x00");
         return ENDIANNESS === self::BIG_ENDIAN ? unpack("f", strrev($str))[1] : unpack("f", $str)[1];
     }
 
@@ -234,6 +236,7 @@ class Binary{
     }
 
     public static function readDouble($str){
+        $str = str_pad((string) $str, 8, "\x00");
         return ENDIANNESS === self::BIG_ENDIAN ? unpack("d", $str)[1] : unpack("d", strrev($str))[1];
     }
 
@@ -242,6 +245,7 @@ class Binary{
     }
 
     public static function readLDouble($str){
+        $str = str_pad((string) $str, 8, "\x00");
         return ENDIANNESS === self::BIG_ENDIAN ? unpack("d", strrev($str))[1] : unpack("d", $str)[1];
     }
 
@@ -250,6 +254,7 @@ class Binary{
     }
 
     public static function readLong($x){
+        $x = str_pad((string) $x, 8, "\x00");
         if(PHP_INT_SIZE === 8){
             list(, $int1, $int2) = unpack("N*", $x);
 

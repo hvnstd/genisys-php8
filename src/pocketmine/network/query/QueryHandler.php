@@ -73,6 +73,9 @@ class QueryHandler{
 	}
 
 	public function handle($address, $port, $packet){
+		if(strlen($packet) < 7){
+			return; //截断 Query 包:静默丢弃,不触发封 IP 的异常路径
+		}
 		$offset = 2;
 		$packetType = ord($packet[$offset++]);
 		$sessionID = Binary::readInt(substr($packet, $offset, 4));
@@ -88,6 +91,9 @@ class QueryHandler{
 				$this->server->getNetwork()->sendPacket($address, $port, $reply);
 				break;
 			case self::STATISTICS: //Stat
+				if(strlen($payload) < 4){
+					break;
+				}
 				$token = Binary::readInt(substr($payload, 0, 4));
 				if($token !== self::getTokenString($this->token, $address) and $token !== self::getTokenString($this->lastToken, $address)){
 					break;

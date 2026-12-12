@@ -55,8 +55,8 @@ class JavaFrameDecoder{
 			if(!$complete){
 				break; //长度前缀还没读齐
 			}
-			if($frameLen < 0){
-				throw new \RuntimeException("Negative framed packet length $frameLen");
+			if($frameLen <= 0){
+				throw new \RuntimeException("Invalid framed packet length $frameLen");
 			}
 			//原版上限 2^21-1;防恶意声明超大帧缓慢喂字节撑爆内存
 			if($frameLen > 2097151){

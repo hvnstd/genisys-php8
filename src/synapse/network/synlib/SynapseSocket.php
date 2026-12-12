@@ -37,6 +37,10 @@ class SynapseSocket{
 	}
 
 	public function connect(){
+		if($this->socket !== null){
+			@socket_close($this->socket); //重连不泄漏旧 socket
+			$this->socket = null;
+		}
 		$this->socket = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
 		if($this->socket === false or !@socket_connect($this->socket, $this->interface, $this->port)){
 			$this->logger->critical("Synapse Client can't connect $this->interface:$this->port");
@@ -53,6 +57,9 @@ class SynapseSocket{
 	}
 
 	public function close(){
-		socket_close($this->socket);
+		if($this->socket !== null){
+			@socket_close($this->socket);
+			$this->socket = null;
+		}
 	}
 }

@@ -167,7 +167,9 @@ class JavaNetServer extends Thread{
 
 		foreach($read as $sock){
 			if($sock === $listen){
-				while(($conn = @socket_accept($listen)) !== false){
+				$accepted = 0;
+				while($accepted < 64 and ($conn = @socket_accept($listen)) !== false){
+					++$accepted;
 					$addr = "unknown";
 					$cport = 0;
 					if(@socket_getpeername($conn, $addr2, $cport2)){
@@ -226,6 +228,14 @@ class JavaNetServer extends Thread{
 			$cmd = (string)$cmd;
 			if($cmd === "Q"){
 				$this->shutdown = true;
+				foreach($this->shimClients as $sock){
+					@socket_close($sock);
+				}
+				$this->shimClients = $this->shimSendBuf = $this->shimClientAddr = $this->shimLastActivity = [];
+				if($this->shimListen !== null){
+					@socket_close($this->shimListen);
+					$this->shimListen = null;
+				}
 				break;
 			}
 			$parts = explode(" ", $cmd, 3);
@@ -320,7 +330,9 @@ class JavaNetServer extends Thread{
 
 			foreach($read as $sock){
 				if($sock === $listen){
-					while(($conn = @socket_accept($listen)) !== false){
+					$accepted = 0;
+				while($accepted < 64 and ($conn = @socket_accept($listen)) !== false){
+					++$accepted;
 						$addr = "unknown";
 						$cport = 0;
 						if(@socket_getpeername($conn, $addr2, $cport2)){

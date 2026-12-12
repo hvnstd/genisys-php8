@@ -192,12 +192,17 @@ class SessionManager{
 			$pid = ord($buffer[0]);
 
 			if($pid == UNCONNECTED_PONG::$ID){
-				return false;
+				return true; //已消费:返回 false 会中断本 tick 剩余包排空,PONG 洪泛可饿死正常流量
 			}
 
 			if(($packet = $this->getPacketFromPool($pid)) !== null){
 				$packet->buffer = $buffer;
-				$this->getSession($source, $port)->handlePacket($packet);
+				try{
+					$this->getSession($source, $port)->handlePacket($packet);
+				}catch(\Throwable $e){
+					//单个畸形包不得崩 RakLib 线程
+					$this->getLogger()->debug("RakLib malformed packet from $source:$port dropped: " . $e->getMessage());
+				}
 				return true;
 			}elseif($pid === UNCONNECTED_PING::$ID){
 				//No need to create a session for just pings
@@ -238,6 +243,7 @@ class SessionManager{
 	}
 
 	protected function streamClose($identifier, $reason){
+		$reason = substr((string) $reason, 0, 255); //长度字段单字节,超长会截断错位
 		$buffer = chr(RakLib::PACKET_CLOSE_SESSION) . chr(strlen($identifier)) . $identifier . chr(strlen($reason)) . $reason;
 		$this->server->pushThreadToMainPacket($buffer);
 	}
@@ -277,7 +283,7 @@ class SessionManager{
 	}
 
 	public function receiveStream(){
-		if(($packet = $this->server->readMainToThreadPacket()) !== null and strlen($packet) > 0){
+		if(($packet = $this->server->readMainToThreadPacket()) !== null and strlen($packet) > 1){
 			$id = ord($packet[0]);
 			$offset = 1;
 			if($id === RakLib::PACKET_ENCAPSULATED){

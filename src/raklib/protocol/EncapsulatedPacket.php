@@ -52,6 +52,12 @@ class EncapsulatedPacket{
     public static function fromBinary($binary, $internal = false, &$offset = null){
 
 	    $packet = new EncapsulatedPacket();
+        $binary = (string) $binary;
+        if($binary === ""){
+            $packet->reliability = 0;
+            $packet->buffer = "";
+            return $packet;
+        }
 
         $flags = ord($binary[0]);
         $packet->reliability = $reliability = ($flags & 0b11100000) >> 5;
@@ -104,7 +110,10 @@ class EncapsulatedPacket{
             $offset += 4;
         }
 
-        $packet->buffer = substr($binary, $offset, $length);
+        //声明长度可大于实际剩余(截断/畸形包):钳制到实际字节,offset 不越过包尾
+        $length = max(0, min($length, strlen($binary) - $offset));
+        $packet->buffer = $length > 0 ? substr($binary, $offset, $length) : "";
+        $packet->length = $length;
         $offset += $length;
 
         return $packet;
