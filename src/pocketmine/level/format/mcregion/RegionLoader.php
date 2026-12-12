@@ -39,11 +39,16 @@ class RegionLoader{
 	protected $x;
 	protected $z;
 	protected $filePath;
+	protected $fileExtension = "mcr";
 	protected $filePointer;
 	protected $lastSector;
 	/** @var LevelProvider */
 	protected $levelProvider;
 	protected $locationTable = [];
+	/** @var bool[] indexes whose on-disk data failed validation; overwriting
+	 * one first quarantines a copy of the whole region file */
+	protected $corruptIndexes = [];
+	protected $quarantined = false;
 
 	public $lastUsed;
 
@@ -51,15 +56,29 @@ class RegionLoader{
 		$this->x = $regionX;
 		$this->z = $regionZ;
 		$this->levelProvider = $level;
-		$this->filePath = $this->levelProvider->getPath() . "region/r.$regionX.$regionZ.mcr";
+		$this->filePath = $this->levelProvider->getPath() . "region/r.$regionX.$regionZ." . $this->fileExtension;
 		$exists = file_exists($this->filePath);
 		if(!$exists){
 			touch($this->filePath);
 		}
-		$this->filePointer = fopen($this->filePath, "r+b");
+		$this->filePointer = @fopen($this->filePath, "r+b");
+		if($this->filePointer === false){
+			throw new ChunkException("Unable to open region file " . $this->filePath);
+		}
 		stream_set_read_buffer($this->filePointer, 1024 * 16); //16KB
 		stream_set_write_buffer($this->filePointer, 1024 * 16); //16KB
-		if(!$exists){
+		$stat = fstat($this->filePointer);
+		$size = $stat === false ? 0 : $stat["size"];
+		if(!$exists or $size === 0){
+			//Missing, or created by touch() and then the process died
+			//before createBlank() ran: no data to lose.
+			$this->createBlank();
+		}elseif($size < 8192){
+			//Truncated location table: whatever bytes remain are the only
+			//copy of something. Quarantine them, then start blank rather
+			//than parsing garbage offsets and writing over the file.
+			MainLogger::getLogger()->error("Region file " . $this->filePath . " is truncated (" . $size . " bytes), quarantining and reinitializing");
+			$this->quarantineRegionFile();
 			$this->createBlank();
 		}else{
 			$this->loadLocationTable();
@@ -72,7 +91,34 @@ class RegionLoader{
 		if(is_resource($this->filePointer)){
 			$this->writeLocationTable();
 			fclose($this->filePointer);
+			$this->filePointer = null;
 		}
+	}
+
+	/**
+	 * Copies the region file aside (once per loader) before corrupt data
+	 * in it gets overwritten, so the original bytes stay recoverable by
+	 * hand. Returns the quarantine path or null.
+	 */
+	protected function quarantineRegionFile(){
+		if($this->quarantined){
+			return null;
+		}
+		$this->quarantined = true;
+		if(is_resource($this->filePointer)){
+			fflush($this->filePointer);
+		}
+		$dest = $this->filePath . ".corrupt-" . date("Ymd-His");
+		if(@copy($this->filePath, $dest)){
+			MainLogger::getLogger()->error("Quarantined region file copy at " . $dest);
+			return $dest;
+		}
+		MainLogger::getLogger()->error("Failed to quarantine region file " . $this->filePath);
+		return null;
+	}
+
+	protected function markCorrupt($index){
+		$this->corruptIndexes[$index] = true;
 	}
 
 	protected function isChunkGenerated($index){
@@ -95,6 +141,7 @@ class RegionLoader{
 		$header = fread($this->filePointer, 4);
 		if($header === false or strlen($header) < 4){
 			MainLogger::getLogger()->error("Corrupted chunk header detected in " . $this->filePath . " at chunk " . $x . "," . $z . " (index " . $index . "): short read, treating chunk as not generated");
+			$this->markCorrupt($index);
 			return null;
 		}
 		$length = Binary::readInt($header);
@@ -105,15 +152,20 @@ class RegionLoader{
 			//memory only (as the old code did) desyncs it from disk and can
 			//point a later save at sectors belonging to another chunk.
 			MainLogger::getLogger()->error("Corrupted chunk header detected in " . $this->filePath . " at chunk " . $x . "," . $z . " (index " . $index . ", length " . $length . "), treating chunk as not generated");
+			$this->markCorrupt($index);
 			return null;
 		}
 
 		if($length > ($this->locationTable[$index][1] << 12)){ //Invalid chunk, bigger than defined number of sectors
-			MainLogger::getLogger()->error("Corrupted bigger chunk detected in " . $this->filePath . " at chunk " . $x . "," . $z . " (index " . $index . ", length " . $length . ", sectors " . $this->locationTable[$index][1] . ")");
-			$this->locationTable[$index][1] = (int) ceil(($length + 4) / 4096);
-			$this->writeLocationIndex($index);
+			//Do NOT expand the sector claim to match (old behaviour): the
+			//extra sectors may belong to the neighbouring chunk, and a
+			//later save would overwrite it. Treat as corrupt instead.
+			MainLogger::getLogger()->error("Corrupted bigger chunk detected in " . $this->filePath . " at chunk " . $x . "," . $z . " (index " . $index . ", length " . $length . ", sectors " . $this->locationTable[$index][1] . "), treating chunk as not generated");
+			$this->markCorrupt($index);
+			return null;
 		}elseif($compression !== self::COMPRESSION_ZLIB and $compression !== self::COMPRESSION_GZIP){
 			MainLogger::getLogger()->error("Invalid compression type in " . $this->filePath . " at chunk " . $x . "," . $z . " (index " . $index . ", type " . $compression . ")");
+			$this->markCorrupt($index);
 			return null;
 		}
 
@@ -121,7 +173,8 @@ class RegionLoader{
 		if($chunk instanceof FullChunk){
 			return $chunk;
 		}else{
-			MainLogger::getLogger()->error("Corrupted chunk detected");
+			MainLogger::getLogger()->error("Corrupted chunk detected in " . $this->filePath . " at chunk " . $x . "," . $z . " (index " . $index . ")");
+			$this->markCorrupt($index);
 			return null;
 		}
 	}
@@ -131,7 +184,8 @@ class RegionLoader{
 	}
 
 	public function chunkExists($x, $z){
-		return $this->isChunkGenerated(self::getChunkOffset($x, $z));
+		$index = self::getChunkOffset($x, $z);
+		return $index >= 0 and $index < 1024 and $this->isChunkGenerated($index);
 	}
 
 	protected function saveChunk($x, $z, $chunkData){
@@ -141,6 +195,12 @@ class RegionLoader{
 		}
 		$sectors = (int) ceil(($length + 4) / 4096);
 		$index = self::getChunkOffset($x, $z);
+		if(isset($this->corruptIndexes[$index])){
+			//This slot held data that failed validation; preserve the
+			//original region bytes before the new chunk replaces them.
+			$this->quarantineRegionFile();
+			unset($this->corruptIndexes[$index]);
+		}
 		$indexChanged = false;
 		if($this->locationTable[$index][1] < $sectors){
 			$this->locationTable[$index][0] = $this->lastSector + 1;
@@ -154,7 +214,10 @@ class RegionLoader{
 		$this->locationTable[$index][2] = time();
 
 		fseek($this->filePointer, $this->locationTable[$index][0] << 12);
-		fwrite($this->filePointer, str_pad(Binary::writeInt($length) . chr(self::COMPRESSION_ZLIB) . $chunkData, $sectors << 12, "\x00", STR_PAD_RIGHT));
+		$payload = str_pad(Binary::writeInt($length) . chr(self::COMPRESSION_ZLIB) . $chunkData, $sectors << 12, "\x00", STR_PAD_RIGHT);
+		if(fwrite($this->filePointer, $payload) !== strlen($payload)){
+			throw new ChunkException("Short write saving chunk " . $x . "," . $z . " to " . $this->filePath . " (disk full?)");
+		}
 		//Flush chunk data before updating the location index, so a crash
 		//cannot leave the index pointing at sectors that never reached disk.
 		fflush($this->filePointer);
@@ -184,12 +247,16 @@ class RegionLoader{
 	}
 
 	public function close(){
-		$this->writeLocationTable();
-		fclose($this->filePointer);
+		if(is_resource($this->filePointer)){
+			$this->writeLocationTable();
+			fclose($this->filePointer);
+			$this->filePointer = null;
+		}
 		$this->levelProvider = null;
 	}
 
 	public function doSlowCleanUp(){
+		$this->quarantineRegionFile(); //cleanup rewrites/removes entries in place
 		for($i = 0; $i < 1024; ++$i){
 			if($this->locationTable[$i][0] === 0 or $this->locationTable[$i][1] === 0){
 				continue;
@@ -237,7 +304,11 @@ class RegionLoader{
 		}
 		$this->writeLocationTable();
 		$n = $this->cleanGarbage();
-		$this->writeLocationTable();
+		if($n >= 0){
+			$this->writeLocationTable();
+		}else{
+			$n = 0;
+		}
 
 		return $n;
 	}
@@ -284,7 +355,9 @@ class RegionLoader{
 				if($old === false or strlen($old) < 4096){
 					MainLogger::getLogger()->error("Region garbage collection on " . $this->filePath . " aborted mid-compaction: short read at sector " . $sector);
 					fflush($this->filePointer);
-					return $shift;
+					//Location table in memory no longer matches the file;
+					//signal the caller NOT to write it back.
+					return -1;
 				}
 				fseek($this->filePointer, ($sector - $shift) << 12);
 				fwrite($this->filePointer, $old, 4096);
@@ -311,10 +384,24 @@ class RegionLoader{
 		fseek($this->filePointer, 0);
 		$this->lastSector = 1;
 
-		$data = unpack("N*", fread($this->filePointer, 4 * 1024 * 2)); //1024 records * 4 bytes * 2 times
+		$raw = fread($this->filePointer, 4 * 1024 * 2); //1024 records * 4 bytes * 2 times
+		if($raw === false){
+			$raw = "";
+		}
+		$data = unpack("N*", str_pad($raw, 8192, "\x00"));
+		$stat = fstat($this->filePointer);
+		$fileSectors = $stat === false ? PHP_INT_MAX : (int) ceil($stat["size"] / 4096);
 		for($i = 0; $i < 1024; ++$i){
 			$index = $data[$i + 1];
 			$this->locationTable[$i] = [$index >> 8, $index & 0xff, $data[1024 + $i + 1]];
+			if($this->locationTable[$i][1] > 0 and ($this->locationTable[$i][0] < 2 or ($this->locationTable[$i][0] + $this->locationTable[$i][1]) > $fileSectors)){
+				//Entry points into the header or past EOF: corrupt. Keep
+				//the bytes quarantinable, treat slot as ungenerated.
+				MainLogger::getLogger()->error("Corrupt location entry in " . $this->filePath . " at index " . $i . " (sector " . $this->locationTable[$i][0] . ", count " . $this->locationTable[$i][1] . ", file sectors " . $fileSectors . ")");
+				$this->markCorrupt($i);
+				$this->locationTable[$i] = [0, 0, $this->locationTable[$i][2]];
+				continue;
+			}
 			if(($this->locationTable[$i][0] + $this->locationTable[$i][1] - 1) > $this->lastSector){
 				$this->lastSector = $this->locationTable[$i][0] + $this->locationTable[$i][1] - 1;
 			}
@@ -322,6 +409,11 @@ class RegionLoader{
 	}
 
 	private function writeLocationTable(){
+		if(!empty($this->corruptIndexes)){
+			//Rewriting the table drops corrupt entries; keep the original
+			//bytes recoverable first.
+			$this->quarantineRegionFile();
+		}
 		$write = [];
 
 		for($i = 0; $i < 1024; ++$i){

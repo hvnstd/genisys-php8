@@ -978,7 +978,7 @@ class Server{
 
 				return $nbt->getData();
 			}catch(\Throwable $e){ //zlib decode error / corrupt data
-				rename($path . "$name.dat", $path . "$name.dat.bak");
+				@rename($path . "$name.dat", $path . "$name.dat.bak." . date("Ymd-His")); //unique: never overwrite a previous quarantine
 				$this->logger->notice($this->getLanguage()->translateString("pocketmine.data.playerCorrupted", [$name]));
 			}
 		}else{

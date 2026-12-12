@@ -83,14 +83,24 @@ class FileWriteTask extends AsyncTask{
 			$written += $result;
 		}
 		fflush($handle);
+		if(function_exists("fsync")){
+			@fsync($handle); //survive OS crash, not just process crash
+		}
 		fclose($handle);
 
 		if(@rename($tmp, $path)){
 			return true;
 		}
-		//Windows rename() refuses to overwrite an existing file.
-		if(file_exists($path) and @unlink($path) and @rename($tmp, $path)){
-			return true;
+		//Windows rename() refuses to overwrite an existing file. Move the
+		//old file aside first so a failed second rename can roll back
+		//instead of leaving no file at all.
+		$old = $path . ".old." . getmypid() . "." . str_replace(".", "", uniqid("", true));
+		if(file_exists($path) and @rename($path, $old)){
+			if(@rename($tmp, $path)){
+				@unlink($old);
+				return true;
+			}
+			@rename($old, $path);
 		}
 		@unlink($tmp);
 		return false;

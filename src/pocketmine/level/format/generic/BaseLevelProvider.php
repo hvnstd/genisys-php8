@@ -47,13 +47,22 @@ abstract class BaseLevelProvider implements LevelProvider{
 		if(!file_exists($this->path)){
 			mkdir($this->path, 0777, true);
 		}
-		$nbt = new NBT(NBT::BIG_ENDIAN);
-		$nbt->readCompressed(file_get_contents($this->getPath() . "level.dat"));
-		$levelData = $nbt->getData();
-		if($levelData->Data instanceof CompoundTag){
-			$this->levelData = $levelData->Data;
-		}else{
-			throw new LevelException("Invalid level.dat");
+		$this->levelData = self::readLevelDataFile($this->getPath() . "level.dat");
+		if($this->levelData === null){
+			//Corrupt/truncated level.dat: quarantine the original bytes
+			//and fall back to the .bak copy kept by saveLevelData(),
+			//instead of failing the world load or (worse) regenerating
+			//over it. Only give up when both copies are unreadable.
+			$bak = $this->getPath() . "level.dat.bak";
+			$recovered = file_exists($bak) ? self::readLevelDataFile($bak) : null;
+			if($recovered === null){
+				throw new LevelException("Invalid level.dat (and no readable level.dat.bak)");
+			}
+			$quarantine = $this->getPath() . "level.dat.corrupt-" . date("Ymd-His");
+			@rename($this->getPath() . "level.dat", $quarantine);
+			@copy($bak, $this->getPath() . "level.dat");
+			$this->level->getServer()->getLogger()->error("level.dat was corrupt, quarantined to " . $quarantine . " and restored from level.dat.bak");
+			$this->levelData = $recovered;
 		}
 
 		if(!isset($this->levelData->generatorName)){
@@ -118,6 +127,21 @@ abstract class BaseLevelProvider implements LevelProvider{
 		return $this->levelData;
 	}
 
+	private static function readLevelDataFile($path){
+		try{
+			$raw = @file_get_contents($path);
+			if($raw === false or $raw === ""){
+				return null;
+			}
+			$nbt = new NBT(NBT::BIG_ENDIAN);
+			$nbt->readCompressed($raw);
+			$levelData = $nbt->getData();
+			return ($levelData !== null and $levelData->Data instanceof CompoundTag) ? $levelData->Data : null;
+		}catch(\Throwable $e){
+			return null;
+		}
+	}
+
 	public function saveLevelData(){
 		$nbt = new NBT(NBT::BIG_ENDIAN);
 		$nbt->setData(new CompoundTag("", [
@@ -126,6 +150,9 @@ abstract class BaseLevelProvider implements LevelProvider{
 		$buffer = $nbt->writeCompressed();
 		if(!FileWriteTask::writeAtomically($this->getPath() . "level.dat", $buffer)){
 			$this->getServer()->getLogger()->error("Failed to save level.dat for level " . $this->getName());
+		}else{
+			//Keep a second copy for corrupt-main recovery above.
+			FileWriteTask::writeAtomically($this->getPath() . "level.dat.bak", $buffer);
 		}
 	}
 

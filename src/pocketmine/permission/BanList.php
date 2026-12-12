@@ -21,6 +21,7 @@
 
 namespace pocketmine\permission;
 
+use pocketmine\scheduler\FileWriteTask;
 use pocketmine\Server;
 use pocketmine\utils\MainLogger;
 
@@ -148,20 +149,18 @@ class BanList{
 
 	public function save($flag = true){
 		$this->removeExpired();
-		$fp = @fopen($this->file, "w");
-		if(is_resource($fp)){
-			if($flag === true){
-				fwrite($fp, "# Updated " . strftime("%x %H:%M", time()) . " by " . Server::getInstance()->getName() . " " . Server::getInstance()->getPocketMineVersion() . "\n");
-				fwrite($fp, "# victim name | ban date | banned by | banned until | reason\n\n");
-			}
-
-			foreach($this->list as $entry){
-				fwrite($fp, $entry->getString() . "\n");
-			}
-			fclose($fp);
-		}else{
+		$content = "";
+		if($flag === true){
+			$content .= "# Updated " . strftime("%x %H:%M", time()) . " by " . Server::getInstance()->getName() . " " . Server::getInstance()->getPocketMineVersion() . "\n";
+			$content .= "# victim name | ban date | banned by | banned until | reason\n\n";
+		}
+		foreach($this->list as $entry){
+			$content .= $entry->getString() . "\n";
+		}
+		//Atomic replace: fopen("w") truncated the list before writing, so
+		//a crash mid-save lost every ban.
+		if(!FileWriteTask::writeAtomically($this->file, $content)){
 			MainLogger::getLogger()->error("Could not save ban list");
 		}
 	}
-
 }

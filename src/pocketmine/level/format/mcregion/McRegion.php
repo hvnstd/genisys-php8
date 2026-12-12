@@ -33,6 +33,7 @@ use pocketmine\nbt\tag\LongTag;
 use pocketmine\nbt\tag\StringTag;
 use pocketmine\tile\Spawnable;
 
+use pocketmine\scheduler\FileWriteTask;
 use pocketmine\utils\BinaryStream;
 use pocketmine\utils\ChunkException;
 
@@ -105,7 +106,7 @@ class McRegion extends BaseLevelProvider{
 			"Data" => $levelData
 		]));
 		$buffer = $nbt->writeCompressed();
-		file_put_contents($path . "level.dat", $buffer);
+		FileWriteTask::writeAtomically(rtrim($path, "/") . "/level.dat", $buffer);
 	}
 
 	public static function getRegionIndex($chunkX, $chunkZ, &$x, &$z){
@@ -237,6 +238,9 @@ class McRegion extends BaseLevelProvider{
 
 	public function saveChunk($x, $z){
 		if($this->isChunkLoaded($x, $z)){
+			//Region may have been garbage-collected while the chunk stayed
+			//loaded; reopen it instead of dereferencing null.
+			$this->loadRegion($x >> 5, $z >> 5);
 			$this->getRegion($x >> 5, $z >> 5)->writeChunk($this->getChunk($x, $z));
 
 			return true;
