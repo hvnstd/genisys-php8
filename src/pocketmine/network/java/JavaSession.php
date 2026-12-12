@@ -495,6 +495,7 @@ class JavaSession implements ChunkLoader{
 	private $creeperFuse = [];
 	/** @var int 怪物 AI 节流 */
 	private $mobTick = 0;
+	private $bossBarShown = null; //当前显示的血条 key(raid/warden),null=无
 
 	/**
 	 * Java 玩家环境伤害:岩浆/火/仙人掌/溺水/窒息(PE 世界的方块对 Java 生效)
@@ -574,6 +575,7 @@ class JavaSession implements ChunkLoader{
 		if($level === null){
 			return;
 		}
+		$this->tickBossBar($level);
 		$px = $this->position[0];
 		$py = $this->position[1];
 		$pz = $this->position[2];
@@ -601,7 +603,7 @@ class JavaSession implements ChunkLoader{
 				}
 				continue;
 			}
-			static $melee = ["zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0]; //javaName => 伤害
+			static $melee = ["zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0, "vindicator" => 13.0, "ravager" => 12.0, "vex" => 9.0, "warden" => 30.0]; //javaName => 伤害
 			//closed 实体的冷却表清理(spl_object_id 复用防错配)
 			if($entity->closed){
 				unset($this->mobAttackCd[$hid], $this->creeperFuse[$hid]);
@@ -624,6 +626,84 @@ class JavaSession implements ChunkLoader{
 					$this->playBlockSoundAt($entity->x, $entity->y, $entity->z, "minecraft:entity.skeleton.shoot");
 				}
 			}
+			//袭击/守卫者远程(简化:瞬时命中,无投射物/光束渲染)
+			static $ranged = ["pillager" => [16, 3.0, 4.0, "被掠夺者射死了"], "evoker" => [8, 3.0, 6.0, "被唤魔者尖牙刺死了"], "guardian" => [16, 3.0, 6.0, "被守卫者激光射死了"], "elder_guardian" => [16, 3.0, 8.0, "被远古守卫者激光射死了"], "warden" => [20, 3.0, 10.0, "被监守者音波震死了"]];
+			if($javaName !== null and isset($ranged[$javaName])){
+				[$range, $interval, $dmg, $reason] = $ranged[$javaName];
+				$inRange = $javaName === "warden" ? ($dist >= 8 and $dist <= $range) : $dist <= $range;
+				$cd = $this->mobAttackCd[$hid] ?? 0;
+				if($inRange and $now - $cd >= $interval){
+					$this->mobAttackCd[$hid] = $now;
+					$this->damage($dmg, $reason, $javaName === "pillager" ? "projectile" : "magic");
+				}
+			}
+		}
+	}
+
+
+	/**
+	 * 袭击/监守者血条(boss_bar 0x0a):附近有袭击显示波次进度,
+	 * 否则附近有监守者显示其血量;都没有则移除。
+	 */
+	private function tickBossBar($level){
+		$key = null;
+		$title = "";
+		$health = 1.0;
+		$raid = \pocketmine\entity\ai\RaidAI::raidNear($level, $this->position[0], $this->position[2]);
+		if($raid !== null){
+			$key = "raid";
+			$title = "袭击 第 " . max(1, $raid[0]) . " / " . $raid[1] . " 波";
+			$health = $raid[1] > 0 ? max(0.0, min(1.0, ($raid[1] - $raid[0] + ($raid[2] > 0 ? 0.5 : 0)) / $raid[1])) : 0;
+		}else{
+			foreach($this->peEntities as $info){
+				$e = $info[0];
+				if($e->closed or !$e->isAlive()){
+					continue;
+				}
+				if(JavaEntityMap::nameForEntity($e) === "warden"){
+					$d = sqrt(($e->x - $this->position[0]) ** 2 + ($e->z - $this->position[2]) ** 2);
+					if($d <= 64){
+						$key = "warden";
+						$title = "监守者";
+						$health = $e->getMaxHealth() > 0 ? max(0.0, min(1.0, $e->getHealth() / $e->getMaxHealth())) : 0;
+						break;
+					}
+				}
+			}
+		}
+		$uuid = "0000000000004000800000000000aa01";
+		if($key === null){
+			if($this->bossBarShown !== null){
+				$b = new JavaBinaryStream();
+				$b->writeUUID($uuid);
+				$b->writeVarInt(1); //remove
+				$this->sendPacket(0x0a, $b->getBuffer());
+				$this->bossBarShown = null;
+			}
+			return;
+		}
+		if($this->bossBarShown !== $key){
+			$b = new JavaBinaryStream();
+			$b->writeUUID($uuid);
+			$b->writeVarInt(0); //add
+			$b->writeString(json_encode(["text" => $title]));
+			$b->writeFloat($health);
+			$b->writeVarInt(1); //color red
+			$b->writeVarInt(0); //dividers none
+			$b->writeByte(0); //flags
+			$this->sendPacket(0x0a, $b->getBuffer());
+			$this->bossBarShown = $key;
+		}else{
+			$b = new JavaBinaryStream();
+			$b->writeUUID($uuid);
+			$b->writeVarInt(2); //update health
+			$b->writeFloat($health);
+			$this->sendPacket(0x0a, $b->getBuffer());
+			$b = new JavaBinaryStream();
+			$b->writeUUID($uuid);
+			$b->writeVarInt(3); //update title
+			$b->writeString(json_encode(["text" => $title]));
+			$this->sendPacket(0x0a, $b->getBuffer());
 		}
 	}
 

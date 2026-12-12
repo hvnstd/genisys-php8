@@ -47,6 +47,14 @@ use pocketmine\entity\Villager;
 use pocketmine\entity\Zombie;
 use pocketmine\entity\ZombieVillager;
 use pocketmine\entity\Witch;
+use pocketmine\entity\Pillager;
+use pocketmine\entity\Vindicator;
+use pocketmine\entity\Evoker;
+use pocketmine\entity\Ravager;
+use pocketmine\entity\Vex;
+use pocketmine\entity\Warden;
+use pocketmine\entity\Guardian;
+use pocketmine\entity\ElderGuardian;
 use pocketmine\entity\WitherSkeleton;
 use pocketmine\entity\Stray;
 use pocketmine\entity\Husk;
@@ -1724,6 +1732,7 @@ class Server{
 			"zombie" => $this->getAdvancedProperty("ai.zombie", 1),
 			"skeleton" => $this->getAdvancedProperty("ai.skeleton", true),
 			"witch" => $this->getAdvancedProperty("ai.witch", true),
+			"raid" => $this->getAdvancedProperty("ai.raid", true),
 			"pig" => $this->getAdvancedProperty("ai.pig", true),
 			"sheep" => $this->getAdvancedProperty("ai.sheep", true),
 			"creeper" => $this->getAdvancedProperty("ai.creeper", true),
@@ -3213,11 +3222,17 @@ private function lookupAddress($address) {
 		Entity::registerEntity(FallingSand::class);
 		Entity::registerEntity(PrimedTNT::class);
 		Entity::registerEntity(Snowball::class);
+		Entity::registerEntity(Pillager::class);
+		Entity::registerEntity(Vindicator::class);
+		Entity::registerEntity(Evoker::class);
 		Entity::registerEntity(Villager::class);
 		Entity::registerEntity(Husk::class);
 		Entity::registerEntity(Zombie::class);
+		Entity::registerEntity(ElderGuardian::class);
+		Entity::registerEntity(Guardian::class);
 		Entity::registerEntity(Squid::class);
 		Entity::registerEntity(Chicken::class);
+		Entity::registerEntity(Ravager::class);
 		Entity::registerEntity(Cow::class);
 		Entity::registerEntity(Pig::class);
 		Entity::registerEntity(Sheep::class);
@@ -3236,10 +3251,12 @@ private function lookupAddress($address) {
 		Entity::registerEntity(CaveSpider::class);
 		Entity::registerEntity(Ghast::class);
 		Entity::registerEntity(LavaSlime::class);
+		Entity::registerEntity(Vex::class);
 		Entity::registerEntity(Bat::class);
 		Entity::registerEntity(Blaze::class);
 		Entity::registerEntity(Ocelot::class);
 		Entity::registerEntity(SnowGolem::class);
+		Entity::registerEntity(Warden::class);
 		Entity::registerEntity(IronGolem::class);
 		Entity::registerEntity(Lightning::class);
 		Entity::registerEntity(XPOrb::class);

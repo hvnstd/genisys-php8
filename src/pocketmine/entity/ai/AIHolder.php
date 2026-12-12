@@ -55,6 +55,7 @@ class AIHolder{
 	public $SnowGolemAI;
 	public $PigZombieAI;
 	public $WitchAI;
+	public $RaidAI;
 
 	public $zombie = [];
 	public $Creeper = [];
@@ -108,6 +109,7 @@ class AIHolder{
 
 		$this->IronGolemAI = new IronGolemAI($this);
 		$this->WitchAI = new WitchAI($this);
+		$this->RaidAI = new RaidAI($this);
 		//$this->PigZombieAI = new PigZombieAI($this);
 	}
 

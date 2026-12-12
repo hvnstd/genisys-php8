@@ -55,6 +55,8 @@ class Effect{
 	const HEALTH_BOOST = 21;
 	const ABSORPTION = 22;
 	const SATURATION = 23;
+	const BAD_OMEN = 31; //Java id,PE 0.14 无此效果,仅服务端逻辑+Java 同步
+	const HERO_OF_THE_VILLAGE = 32;
 
 	const MAX_DURATION = 2147483648;
 
@@ -90,6 +92,8 @@ class Effect{
 
 		self::$effects[Effect::ABSORPTION] = new Effect(Effect::ABSORPTION, "%potion.absorption", 36, 107, 251);
 		self::$effects[Effect::SATURATION] = new Effect(Effect::SATURATION, "%potion.saturation", 255, 0, 255);
+		self::$effects[Effect::BAD_OMEN] = new Effect(Effect::BAD_OMEN, "%potion.badOmen", 11, 31, 24, true);
+		self::$effects[Effect::HERO_OF_THE_VILLAGE] = new Effect(Effect::HERO_OF_THE_VILLAGE, "%potion.heroOfTheVillage", 68, 255, 68);
 	}
 
 	/**
