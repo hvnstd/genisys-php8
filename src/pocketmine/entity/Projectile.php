@@ -83,6 +83,27 @@ abstract class Projectile extends Entity{
 		$this->namedtag->Age = new ShortTag("Age", $this->age);
 	}
 
+	/** 标靶命中:碰撞点附近找标靶载体,强度按离方块中心距离折算 */
+	protected function checkTargetHit(){
+		$level = $this->getLevel();
+		if($level === null){
+			return;
+		}
+		for($dx = -1; $dx <= 1; ++$dx){
+			for($dy = -1; $dy <= 1; ++$dy){
+				for($dz = -1; $dz <= 1; ++$dz){
+					$block = $level->getBlock(new \pocketmine\math\Vector3(floor($this->x) + $dx, floor($this->y) + $dy, floor($this->z) + $dz));
+					if($block instanceof \pocketmine\block\Bricks and $block->isTarget()){
+						$dist = sqrt(($this->x - ($block->x + 0.5)) ** 2 + ($this->y - ($block->y + 0.5)) ** 2 + ($this->z - ($block->z + 0.5)) ** 2);
+						$strength = max(1, min(15, (int) round(15 - max(0, $dist - 0.5) * 14)));
+						$block->onProjectileHit($strength, $this instanceof Arrow ? 20 : 8);
+						return;
+					}
+				}
+			}
+		}
+	}
+
 	public function onUpdate($currentTick){
 		if($this->closed){
 			return false;
@@ -182,6 +203,7 @@ abstract class Projectile extends Entity{
 
 			if($this->isCollided and !$this->hadCollision){
 				$this->hadCollision = true;
+				$this->checkTargetHit();
 
 				$this->motionX = 0;
 				$this->motionY = 0;

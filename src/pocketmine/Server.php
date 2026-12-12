@@ -115,6 +115,8 @@ use pocketmine\scheduler\SendUsageTask;
 use pocketmine\scheduler\ServerScheduler;
 use pocketmine\tile\BrewingStand;
 use pocketmine\tile\Cauldron;
+use pocketmine\tile\Comparator as TileComparator;
+use pocketmine\tile\Hopper as TileHopper;
 use pocketmine\tile\Chest;
 use pocketmine\tile\Container;
 use pocketmine\tile\Dispenser;
@@ -3273,5 +3275,7 @@ private function lookupAddress($address) {
 		Tile::registerTile(Dropper::class);
 		Tile::registerTile(DLDetector::class);
 		Tile::registerTile(Cauldron::class);
+		Tile::registerTile(TileHopper::class);
+		Tile::registerTile(TileComparator::class);
 	}
 }

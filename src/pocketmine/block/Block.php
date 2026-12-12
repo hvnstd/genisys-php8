@@ -84,7 +84,10 @@ class Block extends Position implements Metadatable{
 
 	const POWERED_RAIL = 27;
 	const DETECTOR_RAIL = 28;
+	const STICKY_PISTON = 29;
 	const COBWEB = 30;
+	const PISTON = 33;
+	const PISTON_HEAD = 34;
 	const TALL_GRASS = 31;
 	const BUSH = 32;
 	const DEAD_BUSH = 32;
@@ -257,7 +260,11 @@ class Block extends Position implements Metadatable{
 
 	const LIGHT_WEIGHTED_PRESSURE_PLATE = 147;
 	const HEAVY_WEIGHTED_PRESSURE_PLATE = 148;
+	const UNPOWERED_COMPARATOR = 149;
+	const POWERED_COMPARATOR = 150;
 	const DAYLIGHT_SENSOR = 151;
+	const HOPPER = 154;
+	const OBSERVER = 218;
 	const DAYLIGHT_SENSOR_INVERTED = 178;
 	const REDSTONE_BLOCK = 152;
 
@@ -585,6 +592,13 @@ self::$list[self::GLITCH_STONE] = GlitchStone::class;
 			self::$list[self::TRIPWIRE_HOOK] = TripwireHook::class;
 			self::$list[self::ITEM_FRAME_BLOCK] = ItemFrame::class;
 			self::$list[self::DISPENSER] = Dispenser::class;
+			self::$list[self::PISTON] = Piston::class;
+			self::$list[self::STICKY_PISTON] = StickyPiston::class;
+			self::$list[self::PISTON_HEAD] = PistonHead::class;
+			self::$list[self::HOPPER] = Hopper::class;
+			self::$list[self::UNPOWERED_COMPARATOR] = Comparator::class;
+			self::$list[self::POWERED_COMPARATOR] = PoweredComparator::class;
+			self::$list[self::OBSERVER] = Observer::class;
 			self::$list[self::DROPPER] = Dropper::class;
 			self::$list[self::POWERED_REPEATER] = PoweredRepeater::class;
 			self::$list[self::UNPOWERED_REPEATER] = UnpoweredRepeater::class;
@@ -1005,10 +1019,10 @@ self::$list[self::GLITCH_STONE] = GlitchStone::class;
 	 */
 	public function getSide($side, $step = 1){
 		if($this->isValid()){
-			return $this->getLevel()->getBlock(Vector3::getSide($side, $step));
+			return $this->getLevel()->getBlock(parent::getSide($side, $step));
 		}
 
-		return Block::get(Item::AIR, 0, Position::fromObject(Vector3::getSide($side, $step)));
+		return Block::get(Item::AIR, 0, Position::fromObject(parent::getSide($side, $step)));
 	}
 
 	/**

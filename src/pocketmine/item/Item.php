@@ -86,6 +86,11 @@ class Item{
 	const LAPIS_BLOCK = 22;
 
 	const DISPENSER = 23;
+	const STICKY_PISTON = 29;
+	const PISTON = 33;
+	const HOPPER = 154;
+	const OBSERVER = 218;
+	const COMPARATOR = 404;
 
 	const SANDSTONE = 24;
 	const NOTEBLOCK = 25;
@@ -787,6 +792,7 @@ class Item{
 			self::$list[self::ITEM_FRAME] = ItemFrame::class;
 			self::$list[self::ENCHANTED_BOOK] = EnchantedBook::class;
 			self::$list[self::REPEATER] = Repeater::class;
+			self::$list[self::COMPARATOR] = Comparator::class;
 			self::$list[self::CAULDRON] = Cauldron::class;
 			self::$list[self::ROTTEN_FLESH] = RottenFlesh::class;
 			self::$list[self::NETHERITE_INGOT] = NetheriteIngot::class;

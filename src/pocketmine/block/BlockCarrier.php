@@ -23,6 +23,8 @@ use pocketmine\math\Vector3;
  *  - 混凝土粉末 16 色:沙砾(13) meta 1-15 = 白..红,沙子(12) meta 2 = 黑
  *    (粉末载体选 Fallable 方块,重力行为现成;沙子 meta 1 是红沙,故用 2)
  *
+ *  - 标靶:砖块(45) meta 2 = target(行为在 block/Bricks.php,强度静态表)
+ *
  * 预留(未分配,供后续装饰族使用,分配前先真机探活):
  *  - 石头(1) meta 7-15、泥土(3) meta 3-15、木板(5) meta 6-15
  *  - 沙子(12) meta 3-15、石砖(98) meta 4-15、砂岩(24) meta 3-15
@@ -57,6 +59,7 @@ class BlockCarrier{
 		}
 		self::$byName = [];
 		self::$byCarrier = [];
+		self::add("target", 45 /*BRICKS_BLOCK*/, 2, "Target");
 		foreach(self::COLORS as $i => $color){
 			//混凝土:圆石 meta 1-15(色 0-14)+ 砖块 meta 1(黑)
 			if($i < 15){

@@ -832,6 +832,41 @@ class JavaBlockMap{
 					"eye" => ($m & 4) !== 0,
 				]);
 
+			//--- 活塞/漏斗/比较器/观察者 ---
+			case 29: case 33:
+				return (int)self::stateId($peId === 29 ? "sticky_piston" : "piston", [
+					"facing" => self::dispenserFace($m & 0x7),
+					"extended" => ($m & 0x8) !== 0,
+				]);
+			case 34:
+				return (int)self::stateId("piston_head", [
+					"facing" => self::dispenserFace($m & 0x7),
+					"type" => ($m & 0x8) !== 0 ? "sticky" : "normal",
+					"short" => false,
+				]);
+			case 154:
+				return (int)self::stateId("hopper", [
+					"facing" => self::dispenserFace($m & 0x7),
+					"enabled" => ($m & 0x8) === 0,
+				]);
+			case 149: case 150:
+				return (int)self::stateId("comparator", [
+					"facing" => self::REPEATER_FACE[$m & 3],
+					"mode" => ($m & 0x4) !== 0 ? "subtract" : "compare",
+					"powered" => $peId === 150,
+				]);
+			case 218:
+				return (int)self::stateId("observer", [
+					"facing" => self::dispenserFace($m & 0x7),
+					"powered" => ($m & 0x8) !== 0,
+				]);
+			case 45:
+				if($m === 2){
+					//标靶载体:power 由服务端静态表决定,区块序列化无坐标上下文,取 0
+					return (int)self::stateId("target", ["power" => 0]);
+				}
+				return self::defaultStateOf("bricks");
+
 			//--- 中继器/拉杆/按钮/绊线钩 ---
 			case 93: case 94:
 				return (int)self::stateId("repeater", [
@@ -1340,6 +1375,18 @@ class JavaBlockMap{
 			case $name === "cauldron" or $name === "water_cauldron":
 				$lvl = $name === "cauldron" ? 0 : (int)($p["level"] ?? 1);
 				return [[0, 0, 0, 118, $lvl]];
+			case $name === "piston" or $name === "sticky_piston":
+				$i = array_search($facing, ["down", "up", "north", "south", "west", "east"], true);
+				return [[0, 0, 0, $name === "sticky_piston" ? 29 : 33, ($i === false ? 2 : (int)$i) | (($p["extended"] ?? false) ? 8 : 0)]];
+			case $name === "hopper":
+				$i = array_search($facing, ["down", "up", "north", "south", "west", "east"], true);
+				return [[0, 0, 0, 154, ($i === false ? 0 : (int)$i) | (($p["enabled"] ?? true) ? 0 : 8)]];
+			case $name === "comparator":
+				$f = array_search($facing, self::REPEATER_FACE, true);
+				return [[0, 0, 0, ($p["powered"] ?? false) ? 150 : 149, ($f === false ? 0 : (int)$f) | (($p["mode"] ?? "compare") === "subtract" ? 4 : 0)]];
+			case $name === "observer":
+				$i = array_search($facing, ["down", "up", "north", "south", "west", "east"], true);
+				return [[0, 0, 0, 218, ($i === false ? 2 : (int)$i) | (($p["powered"] ?? false) ? 8 : 0)]];
 			case $name === "repeater":
 				$f = array_search($facing, self::REPEATER_FACE, true);
 				$delay = max(1, min((int)($p["delay"] ?? 1), 4));
@@ -1757,6 +1804,7 @@ class JavaBlockMap{
 		394 => "poisonous_potato", 395 => "map", 396 => "golden_carrot", 398 => "carrot_on_a_stick",
 		397 => "skeleton_skull", 399 => "nether_star", 400 => "pumpkin_pie",
 		403 => "enchanted_book", 404 => "comparator", 405 => "nether_brick",
+		29 => "sticky_piston", 33 => "piston", 154 => "hopper", 218 => "observer",
 		406 => "quartz", 409 => "prismarine_shard", 410 => "prismarine_crystals",
 		411 => "rabbit", 412 => "cooked_rabbit", 413 => "rabbit_stew", 414 => "rabbit_foot",
 		415 => "rabbit_hide", 416 => "armor_stand", 417 => "iron_horse_armor",

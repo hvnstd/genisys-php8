@@ -113,6 +113,7 @@ class CraftingManager{
 			$this->registerWeapons();
 			$this->registerArmor();
 			$this->registerNetherite();
+			$this->registerRedstone();
 			$this->registerFood();
 			$this->registerBrewingStand();
 			$this->registerRecipe((new ShapedRecipe(Item::get(Item::CLAY_BLOCK, 0, 1),
@@ -1278,6 +1279,49 @@ class CraftingManager{
 			$recipe->addIngredient(Item::get(Item::DYE, 15 - $i, 1)); //染料 meta 与色序反序
 			$this->registerRecipe($recipe);
 		}
+	}
+
+	/** 红石补齐:活塞/粘性活塞/漏斗/比较器/观察者/标靶(recipes.json 同步收录) */
+	protected function registerRedstone(){
+		$this->registerRecipe((new ShapedRecipe(Item::get(Item::PISTON, 0, 1),
+			"PPP",
+			"CIC",
+			"CRC"))
+			->setIngredient("P", Item::get(Item::WOODEN_PLANK, null, 1))
+			->setIngredient("C", Item::get(Item::COBBLESTONE, 0, 1))
+			->setIngredient("I", Item::get(Item::IRON_INGOT, 0, 1))
+			->setIngredient("R", Item::get(Item::REDSTONE, 0, 1)));
+		$sticky = new ShapelessRecipe(Item::get(Item::STICKY_PISTON, 0, 1));
+		$sticky->addIngredient(Item::get(Item::SLIMEBALL, 0, 1));
+		$sticky->addIngredient(Item::get(Item::PISTON, 0, 1));
+		$this->registerRecipe($sticky);
+		$this->registerRecipe((new ShapedRecipe(Item::get(Item::HOPPER, 0, 1),
+			"I I",
+			"IHI",
+			" I "))
+			->setIngredient("I", Item::get(Item::IRON_INGOT, 0, 1))
+			->setIngredient("H", Item::get(Item::CHEST, 0, 1)));
+		$this->registerRecipe((new ShapedRecipe(Item::get(Item::COMPARATOR, 0, 1),
+			" T ",
+			"TQT",
+			"SSS"))
+			->setIngredient("T", Item::get(Item::REDSTONE_TORCH, 0, 1))
+			->setIngredient("Q", Item::get(Item::QUARTZ, 0, 1))
+			->setIngredient("S", Item::get(Item::STONE, 0, 1)));
+		$this->registerRecipe((new ShapedRecipe(Item::get(Item::OBSERVER, 0, 1),
+			"CCC",
+			"RRQ",
+			"CCC"))
+			->setIngredient("C", Item::get(Item::COBBLESTONE, 0, 1))
+			->setIngredient("R", Item::get(Item::REDSTONE, 0, 1))
+			->setIngredient("Q", Item::get(Item::QUARTZ, 0, 1)));
+		//标靶载体:砖块 meta 2
+		$this->registerRecipe((new ShapedRecipe(Item::get(Item::BRICKS_BLOCK, 2, 1),
+			" R ",
+			"RBR",
+			" R "))
+			->setIngredient("R", Item::get(Item::REDSTONE, 0, 1))
+			->setIngredient("B", Item::get(Item::BRICKS_BLOCK, 0, 1)));
 	}
 
 	protected function registerDyes(){

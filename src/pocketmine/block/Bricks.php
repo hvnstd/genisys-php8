@@ -23,6 +23,8 @@ namespace pocketmine\block;
 
 use pocketmine\item\Item;
 use pocketmine\item\Tool;
+use pocketmine\level\Level;
+use pocketmine\math\Vector3;
 
 class Bricks extends Solid{
 
@@ -34,7 +36,68 @@ class Bricks extends Solid{
 	}
 
 	public function getHardness() {
+		if($this->isTarget()){
+			return 0.5; //标靶
+		}
 		return BlockCarrier::isCarrier($this->id, $this->meta) ? 1.8 : 2; //混凝土硬度 1.8
+	}
+
+	//--- 标靶载体(meta 2):弹射物命中输出红石,强度按命中精度 1-15 ---
+	/** @var array hash => [strength, expiryTick] */
+	private static $targetPower = [];
+
+	public function isTarget() : bool{
+		return ($this->meta & 0xf) === 2;
+	}
+
+	public static function targetStrength(Block $block) : int{
+		if($block->getId() !== self::BRICKS_BLOCK or ($block->getDamage() & 0xf) !== 2 or $block->getLevel() === null){
+			return 0;
+		}
+		$key = $block->getLevel()->getId() . ":" . Level::blockHash((int) $block->x, (int) $block->y, (int) $block->z);
+		$entry = self::$targetPower[$key] ?? null;
+		if($entry === null or $block->getLevel()->getServer()->getTick() >= $entry[1]){
+			return 0;
+		}
+		return $entry[0];
+	}
+
+	/** 弹射物命中:durationTicks 箭 20 / 其他 8(原版) */
+	public function onProjectileHit(int $strength, int $durationTicks){
+		if(!$this->isTarget() or $this->getLevel() === null){
+			return;
+		}
+		$key = $this->getLevel()->getId() . ":" . Level::blockHash((int) $this->x, (int) $this->y, (int) $this->z);
+		self::$targetPower[$key] = [max(1, min(15, $strength)), $this->getLevel()->getServer()->getTick() + $durationTicks];
+		$this->getLevel()->scheduleUpdate($this, $durationTicks);
+		$this->notifyNeighbors();
+	}
+
+	public function onUpdate($type){
+		if($type === Level::BLOCK_UPDATE_SCHEDULED and $this->isTarget()){
+			if(self::targetStrength($this) === 0){
+				$this->notifyNeighbors();
+			}
+		}
+		return true;
+	}
+
+	private function notifyNeighbors(){
+		foreach([Vector3::SIDE_DOWN, Vector3::SIDE_UP, Vector3::SIDE_NORTH, Vector3::SIDE_SOUTH, Vector3::SIDE_WEST, Vector3::SIDE_EAST] as $side){
+			$neighbor = $this->getSide($side);
+			if($neighbor->getId() === self::REDSTONE_WIRE){
+				/** @var RedstoneWire $neighbor */
+				$strength = self::targetStrength($this);
+				if($strength > 0){
+					$neighbor->calcSignal($strength, RedstoneWire::ON);
+				}else{
+					$neighbor->calcSignal(0, RedstoneWire::OFF);
+				}
+			}else{
+				RedstoneSource::notifyRedstone($neighbor);
+			}
+		}
+		$this->getLevel()->updateAround($this);
 	}
 
 	public function getResistance(){
