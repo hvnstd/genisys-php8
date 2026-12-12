@@ -29,20 +29,18 @@ abstract class Packet{
     public $sendTime;
 
     protected function get($len){
-        if($len < 0){
-            $this->offset = strlen($this->buffer) - 1;
-
+        $buffer = (string) $this->buffer;
+        if($len === true){
+            return $this->offset >= strlen($buffer) ? "" : substr($buffer, $this->offset);
+        }
+        $len = (int) $len;
+        if($len <= 0 or $this->offset >= strlen($buffer)){
             return "";
-        }elseif($len === true){
-            return substr($this->buffer, $this->offset);
         }
-
-        $buffer = "";
-        for(; $len > 0; --$len, ++$this->offset){
-            $buffer .= $this->buffer[$this->offset];
-        }
-
-        return $buffer;
+        //畸形/截断包:只返回实际剩余字节,不越界读、不刷 warning
+        $result = substr($buffer, $this->offset, $len);
+        $this->offset += strlen($result);
+        return $result;
     }
 
     protected function getLong($signed = true){
@@ -66,6 +64,9 @@ abstract class Packet{
     }
 
     protected function getByte(){
+        if(!isset($this->buffer[$this->offset])){
+            return 0;
+        }
         return ord($this->buffer[$this->offset++]);
     }
 

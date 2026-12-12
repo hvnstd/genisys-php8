@@ -66,7 +66,10 @@ class JavaInterface implements SourceInterface{
 				$this->server->getLogger()->logException($e);
 			}
 		}
-		while(($str = $this->thread->readThreadToMainPacket()) !== null){
+		//每 tick 事件上限:连接/字节洪泛时队列无界排空会饿死主线程,剩余留到下一 tick
+		$events = 0;
+		while($events < 2000 and ($str = $this->thread->readThreadToMainPacket()) !== null){
+			++$events;
 			$work = true;
 			$str = (string)$str;
 			try{

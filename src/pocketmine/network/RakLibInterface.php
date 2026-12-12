@@ -84,10 +84,11 @@ class RakLibInterface implements ServerInstance, AdvancedSourceInterface{
 		}
 		if($this->interface->handlePacket()){
 			$work = true;
-			$lasttime = time();
-			while($this->interface->handlePacket()){
-				$diff = time() - $lasttime;
-				if($diff >= 1) break;
+			//每 tick 排空上限:旧实现最长占主线程 1 秒,包洪泛直接饿死 tick
+			$deadline = microtime(true) + 0.025;
+			$handled = 1;
+			while($handled < 1000 and microtime(true) < $deadline and $this->interface->handlePacket()){
+				++$handled;
 			}
 		}
 
@@ -128,6 +129,9 @@ class RakLibInterface implements ServerInstance, AdvancedSourceInterface{
 	}
 
 	public function openSession($identifier, $address, $port, $clientID){
+		if(isset($this->players[$identifier])){
+			$this->closeSession($identifier, "duplicate session"); //防旧 Player 对象泄漏/双注册
+		}
 		$ev = new PlayerCreationEvent($this, Player::class, Player::class, null, $address, $port);
 		$this->server->getPluginManager()->callEvent($ev);
 		$class = $ev->getPlayerClass();
@@ -237,8 +241,10 @@ class RakLibInterface implements ServerInstance, AdvancedSourceInterface{
 			if($pk === null){
 				$pk = new EncapsulatedPacket();
 				$pk->buffer = chr(0x8e) . $packet->buffer;
-				$packet->reliability = 3;
-				$packet->orderChannel = 0;
+				//旧代码把 reliability/orderChannel 写到 DataPacket 上,EncapsulatedPacket
+				//一直是 null => 非缓存路径发出的全是不可靠包,丢包不重传
+				$pk->reliability = 3;
+				$pk->orderChannel = 0;
 
 				if($needACK === true){
 					$pk->identifierACK = $this->identifiersACK[$identifier]++;
@@ -254,6 +260,9 @@ class RakLibInterface implements ServerInstance, AdvancedSourceInterface{
 	}
 
 	private function getPacket($buffer){
+		if(strlen($buffer) < 2){
+			return null; //截断包:无协议 ID 字节
+		}
 		$pid = ord($buffer[1]);
 
 		if(($data = $this->network->getPacket($pid)) === null){

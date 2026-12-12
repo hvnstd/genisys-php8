@@ -51,7 +51,11 @@ abstract class DataPacket extends Packet{
         parent::decode();
         $this->seqNumber = $this->getLTriad();
 
+        $count = 0;
         while(!$this->feof()){
+            if(++$count > 512){ //单个 UDP 包内子包数上限,防畸形小包刷 CPU
+                break;
+            }
             $offset = 0;
 			$data = substr($this->buffer, $this->offset);
             $packet = EncapsulatedPacket::fromBinary($data, false, $offset);

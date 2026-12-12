@@ -83,6 +83,8 @@ class Session{
 
 	/** @var DataPacket[][] */
 	private $splitPackets = [];
+	/** @var float[] splitID => 首片到达时间(过期清理,防占满 4 槽永不释放) */
+	private $splitTimes = [];
 
 	/** @var int[][] */
 	private $needACK = [];
@@ -107,6 +109,17 @@ class Session{
 		$this->lastUpdate = microtime(true);
 		$this->startTime = microtime(true);
 		$this->isActive = false;
+
+		//发送背压:未确认队列无界增长说明对端不读/不回 ACK,断开慢消费者防内存耗尽
+		if(count($this->recoveryQueue) > 8192){
+			$this->disconnect("send queue overflow");
+			return;
+		}
+		foreach($this->splitTimes as $splitID => $splitTime){
+			if($time - $splitTime > 30){
+				unset($this->splitPackets[$splitID], $this->splitTimes[$splitID]);
+			}
+		}
 		$this->windowStart = -1;
 		$this->windowEnd = self::$WINDOW_SIZE;
 
@@ -309,7 +322,7 @@ class Session{
 	}
 
 	private function handleSplit(EncapsulatedPacket $packet){
-		if($packet->splitCount >= self::MAX_SPLIT_SIZE or $packet->splitIndex >= self::MAX_SPLIT_SIZE or $packet->splitIndex < 0){
+		if($packet->splitCount < 1 or $packet->splitCount >= self::MAX_SPLIT_SIZE or $packet->splitIndex < 0 or $packet->splitIndex >= $packet->splitCount){
 			return;
 		}
 
@@ -319,6 +332,7 @@ class Session{
 				return;
 			}
 			$this->splitPackets[$packet->splitID] = [$packet->splitIndex => $packet];
+			$this->splitTimes[$packet->splitID] = microtime(true);
 		}else{
 			$this->splitPackets[$packet->splitID][$packet->splitIndex] = $packet;
 		}
@@ -331,7 +345,7 @@ class Session{
 			}
 
 			$pk->length = strlen($pk->buffer);
-			unset($this->splitPackets[$packet->splitID]);
+			unset($this->splitPackets[$packet->splitID], $this->splitTimes[$packet->splitID]);
 
 			$this->handleEncapsulatedPacketRoute($pk);
 		}
@@ -392,6 +406,9 @@ class Session{
 			return;
 		}
 
+		if($packet->buffer === "" or $packet->buffer === null){
+			return;
+		}
 		$id = ord($packet->buffer[0]);
 		if($id < 0x80){ //internal data packet
 			if($this->state === self::STATE_CONNECTING_2){
@@ -460,11 +477,14 @@ class Session{
 				$diff = $packet->seqNumber - $this->lastSeqNumber;
 
 				unset($this->NACKQueue[$packet->seqNumber]);
-				$this->ACKQueue[$packet->seqNumber] = $packet->seqNumber;
+				if(count($this->ACKQueue) < 4096){
+					$this->ACKQueue[$packet->seqNumber] = $packet->seqNumber;
+				}
 				$this->receivedWindow[$packet->seqNumber] = $packet->seqNumber;
 
 				if($diff !== 1){
-					for($i = $this->lastSeqNumber + 1; $i < $packet->seqNumber; ++$i){
+					//seq 跳跃可让单包生成 2048 条 NACK,队列封顶防批量畸形包撑爆内存/CPU
+					for($i = $this->lastSeqNumber + 1; $i < $packet->seqNumber and count($this->NACKQueue) < 4096; ++$i){
 						if(!isset($this->receivedWindow[$i])){
 							$this->NACKQueue[$i] = $i;
 						}
@@ -518,7 +538,8 @@ class Session{
 			}elseif($this->state === self::STATE_CONNECTING_1 and $packet instanceof OPEN_CONNECTION_REQUEST_2){
 				$this->id = $packet->clientID;
 				if($packet->serverPort === $this->sessionManager->getPort() or !$this->sessionManager->portChecking){
-					$this->mtuSize = min(abs($packet->mtuSize), 1464); //Max size, do not allow creating large buffers to fill server memory
+					//下限同样重要:mtu 过小会让分片 str_split 长度 <=0 在 PHP8 抛 ValueError 崩 RakLib 线程
+					$this->mtuSize = max(548, min(abs($packet->mtuSize), 1464));
 					$pk = new OPEN_CONNECTION_REPLY_2();
 					$pk->mtuSize = $this->mtuSize;
 					$pk->serverID = $this->sessionManager->getID();
@@ -532,6 +553,9 @@ class Session{
 	}
 
 	public function close(){
+		if($this->sessionManager === null){
+			return; //幂等:重复 close 不再对 null 调 sendPacket
+		}
 		$data = "\x00\x00\x08\x15";
 		$this->addEncapsulatedToQueue(EncapsulatedPacket::fromBinary($data), RakLib::PRIORITY_IMMEDIATE); //CLIENT_DISCONNECT packet 0x15
 		$this->sessionManager = null;

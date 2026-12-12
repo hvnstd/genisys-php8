@@ -81,10 +81,13 @@ abstract class AcknowledgePacket extends Packet{
             if($this->getByte() === 0){
                 $start = $this->getLTriad();
                 $end = $this->getLTriad();
+                if($end < $start){
+                    continue;
+                }
                 if(($end - $start) > 512){
                     $end = $start + 512;
                 }
-                for($c = $start; $c <= $end; ++$c){
+                for($c = $start; $c <= $end and $cnt < 4096; ++$c){
                     $this->packets[$cnt++] = $c;
                 }
             }else{

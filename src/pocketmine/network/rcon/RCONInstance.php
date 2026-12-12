@@ -69,27 +69,91 @@ class RCONInstance extends Thread{
 			. Binary::writeLInt((int) $packetType)
 			. $payload
 			. "\x00\x00"; //Terminate payload and packet
-		return socket_write($client, Binary::writeLInt(strlen($pk)) . $pk);
+		$data = Binary::writeLInt(strlen($pk)) . $pk;
+		//socket_write 可部分写:循环写完,硬错误/超时返回 false
+		$deadline = microtime(true) + 5;
+		while($data !== ""){
+			$n = @socket_write($client, $data);
+			if($n === false){
+				$err = socket_last_error($client);
+				socket_clear_error($client);
+				if(($err === SOCKET_EWOULDBLOCK or $err === SOCKET_EAGAIN) and microtime(true) < $deadline){
+					usleep(1000);
+					continue;
+				}
+				return false;
+			}
+			if($n === 0){
+				if(microtime(true) >= $deadline){
+					return false;
+				}
+				usleep(1000);
+				continue;
+			}
+			$data = (string) substr($data, $n);
+		}
+		return true;
+	}
+
+	/** 精确读 $len 字节(带截止时间);返回 string|false(断开/超时/错误) */
+	private function readExact($client, $len, $deadline){
+		$data = "";
+		while(strlen($data) < $len){
+			if($this->stop === true or microtime(true) >= $deadline){
+				return false;
+			}
+			$chunk = @socket_read($client, $len - strlen($data));
+			if($chunk === false){
+				$err = socket_last_error($client);
+				socket_clear_error($client);
+				if($err === SOCKET_EWOULDBLOCK or $err === SOCKET_EAGAIN){
+					usleep(1000);
+					continue;
+				}
+				return false;
+			}
+			if($chunk === ""){
+				return false; //对端关闭
+			}
+			$data .= $chunk;
+		}
+		return $data;
 	}
 
 	private function readPacket($client, &$size, &$requestID, &$packetType, &$payload){
+		//非阻塞探活:无数据返回 null(稍后再试),有数据则在 5 秒截止内精确读完整包。
+		//旧实现:首读 <4 字节即断开(TCP 分片误杀);随后阻塞读且 payload 多读 10 字节
+		//(size 已含 id+type+payload+2 个 null),标准 RCON 客户端会让线程永久挂死。
 		socket_set_nonblock($client);
 		$d = @socket_read($client, 4);
 		if($this->stop === true){
 			return false;
 		}elseif($d === false){
-			return null;
-		}elseif($d === "" or strlen($d) < 4){
+			$err = socket_last_error($client);
+			socket_clear_error($client);
+			return ($err === SOCKET_EWOULDBLOCK or $err === SOCKET_EAGAIN) ? null : false;
+		}elseif($d === ""){
 			return false;
 		}
-		socket_set_block($client);
+		$deadline = microtime(true) + 5;
+		if(strlen($d) < 4){
+			$rest = $this->readExact($client, 4 - strlen($d), $deadline);
+			if($rest === false){
+				return false;
+			}
+			$d .= $rest;
+		}
 		$size = Binary::readLInt($d);
-		if($size < 0 or $size > 65535){
+		if($size < 10 or $size > 65535){ //最小包:id(4)+type(4)+双 null(2)
 			return false;
 		}
-		$requestID = Binary::readLInt(socket_read($client, 4));
-		$packetType = Binary::readLInt(socket_read($client, 4));
-		$payload = rtrim(socket_read($client, $size + 2)); //Strip two null bytes
+		$body = $this->readExact($client, $size, $deadline);
+		if($body === false){
+			return false;
+		}
+		$requestID = Binary::readLInt(substr($body, 0, 4));
+		$packetType = Binary::readLInt(substr($body, 4, 4));
+		$payload = rtrim(substr($body, 8), "\x00");
 		return true;
 	}
 
@@ -193,7 +257,7 @@ class RCONInstance extends Thread{
 									$status[$n] = -1;
 									continue 2;
 								}
-								if($payload === $this->password){
+								if(hash_equals($this->password, (string) $payload)){
 									socket_getpeername($client, $addr, $port);
 									$this->response = "[INFO] Successful Rcon connection from: /$addr:$port";
 									$this->response = "";
