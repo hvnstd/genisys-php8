@@ -601,7 +601,7 @@ class JavaSession implements ChunkLoader{
 				}
 				continue;
 			}
-			static $melee = ["zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0]; //javaName => 伤害
+			static $melee = ["zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0, "endermite" => 2.0, "polar_bear" => 6.0, "goat" => 2.0]; //javaName => 伤害
 			//closed 实体的冷却表清理(spl_object_id 复用防错配)
 			if($entity->closed){
 				unset($this->mobAttackCd[$hid], $this->creeperFuse[$hid]);

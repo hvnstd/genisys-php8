@@ -55,6 +55,7 @@ class AIHolder{
 	public $SnowGolemAI;
 	public $PigZombieAI;
 	public $WitchAI;
+	public $AmbientAI;
 
 	public $zombie = [];
 	public $Creeper = [];
@@ -108,6 +109,7 @@ class AIHolder{
 
 		$this->IronGolemAI = new IronGolemAI($this);
 		$this->WitchAI = new WitchAI($this);
+		$this->AmbientAI = new AmbientAI($this);
 		//$this->PigZombieAI = new PigZombieAI($this);
 	}
 
@@ -272,6 +274,19 @@ class AIHolder{
 		$zo->setMaxHealth($maxHealth);
 		$zo->setHealth($health);
 		$zo->spawnToAll();
+	}
+
+	/** 通用生成(实体第三批等):按类名短名创建,血量用类内 initEntity 默认 */
+	public function spawnAmbient($className, Position $pos){
+		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		if($chunk === null){
+			return;
+		}
+		$zo = Entity::createEntity($className, $chunk, $this->getNBT());
+		if($zo !== null){
+			$zo->setPosition($pos);
+			$zo->spawnToAll();
+		}
 	}
 
 	/**
@@ -1011,10 +1026,68 @@ class AIHolder{
 								}
 							}
 						}
+						//实体第三批氛围生物:低概率分流生成
+						$this->generateAmbient($level, $pos);
 						break;
 					}
 				}
 			}
+		}
+	}
+
+	/** 实体第三批自然生成:每 45 秒每玩家一次判定,单次最多一只 */
+	public function generateAmbient(Level $level, Position $pos){
+		$counts = [];
+		foreach($level->getEntities() as $zo){
+			$name = (new \ReflectionClass($zo))->getShortName();
+			$counts[$name] = ($counts[$name] ?? 0) + 1;
+		}
+		$pick = function($table) use ($counts){
+			foreach($table as $class => $cfg){
+				if(($counts[$class] ?? 0) < $cfg[1] and mt_rand(1, $cfg[0]) === 1){
+					return $class;
+				}
+			}
+			return null;
+		};
+		$class = null;
+		if($level->getDimension() == Level::DIMENSION_NETHER){
+			$class = $pick(["Endermite" => [30, 2]]);
+		}else{
+			$biomeId = $level->getBiomeId((int) $pos->x, (int) $pos->z);
+			$isDay = $level->getTime() < 13500;
+			$inWater = in_array($level->getBlockIdAt((int) $pos->x, (int) $pos->y, (int) $pos->z), [8, 9], true)
+				or in_array($level->getBlockIdAt((int) $pos->x, (int) $pos->y - 1, (int) $pos->z), [8, 9], true);
+			if($inWater){
+				$class = $pick([
+					"Cod" => [6, 8], "Salmon" => [8, 6], "TropicalFish" => [10, 5],
+					"Pufferfish" => [14, 3], "Dolphin" => [16, 3], "Turtle" => [18, 3],
+					"GlowSquid" => [16, 4], "Axolotl" => [20, 3], "Tadpole" => [12, 5],
+				]);
+			}elseif($isDay){
+				if($biomeId == Biome::ICE_PLAINS){
+					$class = $pick(["PolarBear" => [10, 3], "Goat" => [12, 4], "Fox" => [14, 3]]);
+				}elseif($biomeId == Biome::MOUNTAINS or $biomeId == Biome::SMALL_MOUNTAINS){
+					$class = $pick(["Goat" => [8, 5], "Allay" => [40, 2]]);
+				}elseif($biomeId == Biome::SWAMP){
+					$class = $pick(["Frog" => [8, 5], "Bee" => [14, 4]]);
+				}else{
+					$class = $pick([
+						"Bee" => [12, 5], "Fox" => [16, 3], "Cat" => [18, 3],
+						"Panda" => [24, 2], "Parrot" => [18, 4], "Frog" => [20, 3],
+						"Allay" => [50, 2],
+					]);
+				}
+			}else{
+				$class = $pick(["Endermite" => [40, 2], "Fox" => [20, 3]]);
+			}
+		}
+		if($class === null){
+			return;
+		}
+		$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, 0, EntityGenerateEvent::CAUSE_AI_HOLDER));
+		if(!$ev->isCancelled()){
+			$this->spawnAmbient($class, $ev->getPosition());
 		}
 	}
 
