@@ -175,3 +175,11 @@ worlds:
  #world:
  # seed: 404
  # generator: FLAT:2;7,59x1,3x3,2;1;decoration(treecount=80 grasscount=45)
+
+backup:
+ #Directory for world backups (relative to the data path, or absolute)
+ directory: backups
+ #Scheduled backup interval in minutes, 0 = manual only (/backup create)
+ interval-minutes: 0
+ #Unprotected backups to keep (labelled backups are never auto-deleted)
+ keep: 7

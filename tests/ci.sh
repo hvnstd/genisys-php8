@@ -69,6 +69,7 @@ OFFLINE_TESTS=(
     tools-port/test-java-chunk-single-value.php
     tools-port/test-java-entity-map.php
     tools-port/test-known-bugs.php
+    tools-port/test-world-backup.php
 )
 
 test_pass=0

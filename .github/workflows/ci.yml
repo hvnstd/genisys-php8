@@ -73,7 +73,8 @@ jobs:
             tools-port/test-java-framing-audit.php \
             tools-port/test-java-chunk-single-value.php \
             tools-port/test-java-entity-map.php \
-            tools-port/test-known-bugs.php
+            tools-port/test-known-bugs.php \
+            tools-port/test-world-backup.php
           do
             echo "== $t"
             if php "$t"; then
