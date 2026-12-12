@@ -92,17 +92,17 @@ class BlockCarrier{
 	}
 
 	/** (peId, peMeta) → [javaName, displayName];非载体返回 null */
-	public static function byCarrier(int $peId, int $peMeta) : ?array{
+	public static function byCarrier(int $peId, ?int $peMeta) : ?array{
 		self::build();
 		return self::$byCarrier[$peId . ":" . ($peMeta & 0xf)] ?? null;
 	}
 
-	public static function isCarrier(int $peId, int $peMeta) : bool{
+	public static function isCarrier(int $peId, ?int $peMeta) : bool{
 		return self::byCarrier($peId, $peMeta) !== null;
 	}
 
 	/** 载体显示名(PE 端方块/物品名);非载体返回 null */
-	public static function displayName(int $peId, int $peMeta) : ?string{
+	public static function displayName(int $peId, ?int $peMeta) : ?string{
 		$e = self::byCarrier($peId, $peMeta);
 		return $e === null ? null : $e[1];
 	}
@@ -111,7 +111,7 @@ class BlockCarrier{
 	 * 混凝土粉末遇水硬化的目标载体。
 	 * (peId, peMeta) 是粉末载体时返回对应混凝土的 [peId, peMeta],否则 null。
 	 */
-	public static function hardenedTarget(int $peId, int $peMeta) : ?array{
+	public static function hardenedTarget(int $peId, ?int $peMeta) : ?array{
 		$e = self::byCarrier($peId, $peMeta);
 		if($e === null or substr($e[0], -16) !== "_concrete_powder"){
 			return null;
