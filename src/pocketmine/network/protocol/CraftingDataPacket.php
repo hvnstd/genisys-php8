@@ -76,9 +76,10 @@ class CraftingDataPacket extends DataPacket{
 		$stream->putInt($recipe->getWidth());
 		$stream->putInt($recipe->getHeight());
 
-		for($z = 0; $z < $recipe->getWidth(); ++$z){
-			for($x = 0; $x < $recipe->getHeight(); ++$x){
-				$stream->putSlot($recipe->getIngredient($x, $z));
+		//行优先下发:外层行(y<height),内层列(x<width);旧写法行列界写反,非方形配方会转置且越界变空气
+		for($y = 0; $y < $recipe->getHeight(); ++$y){
+			for($x = 0; $x < $recipe->getWidth(); ++$x){
+				$stream->putSlot($recipe->getIngredient($x, $y));
 			}
 		}
 

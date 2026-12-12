@@ -84,6 +84,9 @@ class Binary{
 	public static function writeMetadata(array $data){
 		$m = "";
 		foreach($data as $bottom => $d){
+			if($d[0] < 0 or $d[0] > 7 or $bottom < 0 or $bottom > 0x1F){
+				continue; //header只有3位type+5位key,越界值会溢出污染后续metadata,宁可丢弃该项
+			}
 			$m .= chr(($d[0] << 5) | ($bottom & 0x1F));
 			switch($d[0]){
 				case Entity::DATA_TYPE_BYTE:
@@ -177,7 +180,7 @@ class Binary{
 					}
 					break;
 				case Entity::DATA_TYPE_LONG:
-					$r = self::readLLong(substr($value, $offset, 4));
+					$r = self::readLLong(substr($value, $offset, 8));
 					$offset += 8;
 					break;
 				default:

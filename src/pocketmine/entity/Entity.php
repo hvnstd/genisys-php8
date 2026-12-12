@@ -80,8 +80,8 @@ abstract class Entity extends Location implements Metadatable{
 	const DATA_TYPE_STRING = 4;
 	const DATA_TYPE_SLOT = 5;
 	const DATA_TYPE_POS = 6;
-	const DATA_TYPE_ROTATION = 7;
-	const DATA_TYPE_LONG = 8;
+	//协议70的metadata类型只有0-7,7即LONG;旧值8写入header时(8<<5)溢出成type 0,线上损坏
+	const DATA_TYPE_LONG = 7;
 
 	const DATA_FLAGS = 0;
 	const DATA_AIR = 1;
