@@ -1,13 +1,16 @@
 #!/bin/bash
 #
-# CI entry point: lint the live source tree (src/ only) and smoke-test a
-# server boot in an isolated data/plugins directory.
+# CI entry point: lint the live source tree (src/ only), run the offline
+# regression tests (tools-port/test-*.php, no server needed), and
+# smoke-test a server boot in an isolated data/plugins directory.
 #
 # Environment:
 #   PHP_BIN            PHP binary to use (default: php from PATH).
 #                      Point this at bin/php/php for the bundled runtime.
 #   CI_SMOKE_TIMEOUT   Seconds to wait for the smoke server (default: 120).
-#   CI_SKIP_SMOKE      Set to 1 to run lint only (no server boot).
+#   CI_SKIP_SMOKE      Set to 1 to skip the server boot smoke test
+#                      (lint + offline tests still run).
+#   CI_SKIP_TESTS      Set to 1 to skip the offline regression tests.
 #
 # Notes:
 #   - Only src/ is live code; the former src.bak/, src.bak-shim/ and
@@ -56,8 +59,45 @@ if [ "$lint_fail" -ne 0 ]; then
 fi
 echo "[ci] Lint OK: $lint_count files."
 
+# ------------------------------------------------------- offline tests ----
+# Regression tests that need only stock PHP (no server, no network).
+# Each must exit non-zero on failure. Keep this list in sync with
+# .github/workflows/ci.yml and tools-port/README.md.
+OFFLINE_TESTS=(
+    tools-port/test-java-codec.php
+    tools-port/test-java-framing-audit.php
+    tools-port/test-java-chunk-single-value.php
+    tools-port/test-java-entity-map.php
+    tools-port/test-known-bugs.php
+)
+
+test_pass=0
+test_fail=0
+failed_tests=""
+if [ "${CI_SKIP_TESTS:-0}" = "1" ]; then
+    echo "[ci] CI_SKIP_TESTS=1, skipping offline regression tests."
+else
+    echo "[ci] Running offline regression tests ..."
+    for test_file in "${OFFLINE_TESTS[@]}"; do
+        echo "[ci] --- $test_file"
+        if "$PHP_BIN" "$test_file"; then
+            test_pass=$((test_pass + 1))
+        else
+            echo "[ci] FAILED: $test_file (exit $?)" >&2
+            test_fail=$((test_fail + 1))
+            failed_tests="$failed_tests $test_file"
+        fi
+    done
+    echo "[ci] Offline tests: $test_pass passed, $test_fail failed (of ${#OFFLINE_TESTS[@]})."
+    if [ "$test_fail" -ne 0 ]; then
+        echo "[ci] SUMMARY: lint OK ($lint_count files), offline tests FAILED:$failed_tests" >&2
+        exit 1
+    fi
+fi
+
 if [ "${CI_SKIP_SMOKE:-0}" = "1" ]; then
     echo "[ci] CI_SKIP_SMOKE=1, skipping server smoke test."
+    echo "[ci] SUMMARY: lint OK ($lint_count files), offline tests $test_pass passed / $test_fail failed, smoke skipped."
     exit 0
 fi
 
@@ -134,4 +174,5 @@ if [ "$phar_found" -ne 1 ]; then
 fi
 
 echo "[ci] Smoke OK: server booted, packaged and stopped cleanly."
+echo "[ci] SUMMARY: lint OK ($lint_count files), offline tests $test_pass passed / $test_fail failed, smoke OK."
 exit 0
