@@ -496,6 +496,8 @@ class Item{
 	const RABBIT_STEW = 413;
 	const RABBIT_FOOT = 414;
 	const RABBIT_HIDE = 415;
+	const ARMOR_STAND = 416;
+	const IRON_HORSE_ARMOR = 417;
 	const SPRUCE_DOOR = 427;
 	const BIRCH_DOOR = 428;
 	const JUNGLE_DOOR = 429;
@@ -968,6 +970,9 @@ class Item{
 			self::addCreativeItem(Item::get(Item::BOOKSHELF, 0));
 			self::addCreativeItem(Item::get(Item::PAINTING, 0));
 			self::addCreativeItem(Item::get(Item::ITEM_FRAME, 0));
+		self::addCreativeItem(Item::get(Item::ARMOR_STAND, 0));
+		self::addCreativeItem(Item::get(Item::IRON_HORSE_ARMOR, 0));
+		self::addCreativeItem(Item::get(Item::SADDLE, 0));
 			self::addCreativeItem(Item::get(Item::WORKBENCH, 0));
 			self::addCreativeItem(Item::get(Item::STONECUTTER, 0));
 			self::addCreativeItem(Item::get(Item::CHEST, 0));

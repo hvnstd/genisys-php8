@@ -532,7 +532,7 @@ $xxx =0;$zzz=0;
 	public function ZombieFire() {
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
 			foreach ($level->getEntities() as $zo){
-				if ($zo::NETWORK_ID == Zombie::NETWORK_ID and !($zo instanceof Husk)) { //尸壳白天不燃烧
+				if ($zo::NETWORK_ID == Zombie::NETWORK_ID and !($zo instanceof Husk) and !($zo instanceof \pocketmine\entity\Drowned)) { //尸壳/溺尸白天不燃烧
 					//var_dump($p->getLevel()->getTime());
 					/* Don't use time directly
 					 * Instead, get remainder of current time divided by 24,000

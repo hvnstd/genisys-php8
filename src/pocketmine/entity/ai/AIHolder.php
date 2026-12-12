@@ -41,6 +41,11 @@ use pocketmine\entity\Witch;
 use pocketmine\entity\WitherSkeleton;
 use pocketmine\entity\Stray;
 use pocketmine\entity\Husk;
+use pocketmine\entity\Horse;
+use pocketmine\entity\Phantom;
+use pocketmine\entity\Drowned;
+use pocketmine\entity\WanderingTrader;
+use pocketmine\entity\AbstractHorse;
 use pocketmine\level\generator\biome\Biome;
 
 class AIHolder{
@@ -55,6 +60,8 @@ class AIHolder{
 	public $SnowGolemAI;
 	public $PigZombieAI;
 	public $WitchAI;
+	public $PhantomAI;
+	public $DrownedAI;
 
 	public $zombie = [];
 	public $Creeper = [];
@@ -67,6 +74,8 @@ class AIHolder{
 	public $snowgolem = [];
 	public $pigzombie = [];
 	public $Witch = [];
+	public $Phantom = [];
+	public $Drowned = [];
 
 
 	public $birth_r = 30;
@@ -108,6 +117,8 @@ class AIHolder{
 
 		$this->IronGolemAI = new IronGolemAI($this);
 		$this->WitchAI = new WitchAI($this);
+		$this->PhantomAI = new PhantomAI($this);
+		$this->DrownedAI = new DrownedAI($this);
 		//$this->PigZombieAI = new PigZombieAI($this);
 	}
 
@@ -272,6 +283,40 @@ class AIHolder{
 		$zo->setMaxHealth($maxHealth);
 		$zo->setHealth($health);
 		$zo->spawnToAll();
+	}
+
+	/** 通用生成:按类名在坐标生成实体(实体第二批共用) */
+	public function spawnEntityClass($class, Position $pos, $maxHealth = null){
+		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		if($chunk === null){
+			return null;
+		}
+		$nbt = $this->getNBT();
+		$zo = new $class($chunk, $nbt);
+		$zo->setPosition($pos);
+		if($maxHealth !== null){
+			$zo->setMaxHealth($maxHealth);
+			$zo->setHealth($maxHealth);
+		}
+		$zo->spawnToAll();
+		return $zo;
+	}
+
+	public function spawnHorse(Position $pos){
+		return $this->spawnEntityClass(Horse::class, $pos);
+	}
+
+	public function spawnPhantom(Position $pos){
+		$pos = new Position($pos->x, min(120, $pos->y + 20), $pos->z, $pos->level);
+		return $this->spawnEntityClass(Phantom::class, $pos);
+	}
+
+	public function spawnDrowned(Position $pos){
+		return $this->spawnEntityClass(Drowned::class, $pos);
+	}
+
+	public function spawnWanderingTrader(Position $pos){
+		return $this->spawnEntityClass(WanderingTrader::class, $pos);
 	}
 
 	/**
@@ -542,7 +587,7 @@ class AIHolder{
 		foreach($this->getServer()->getLevels() as $level){
 			foreach($level->getEntities() as $entity){
 				if($entity instanceof Zombie or $entity instanceof Creeper or $entity instanceof Skeleton or $entity instanceof Cow or $entity instanceof Pig or $entity instanceof Sheep or $entity
-					instanceof Chicken or $entity instanceof Witch or $entity instanceof Mooshroom or $entity instanceof Ocelot or $entity instanceof Wolf or $entity instanceof PigZombie
+					instanceof Chicken or $entity instanceof Witch or $entity instanceof Mooshroom or $entity instanceof Ocelot or $entity instanceof Wolf or $entity instanceof PigZombie or $entity instanceof Phantom or $entity instanceof Drowned or $entity instanceof AbstractHorse or $entity instanceof WanderingTrader
 				){
 					if(count($entity->getViewers()) != 0){
 						if($entity instanceof Zombie or $entity instanceof PigZombie){
@@ -553,6 +598,12 @@ class AIHolder{
 							$array = &$this->Skeleton;
 						}elseif($entity instanceof Witch){
 							$array = &$this->Witch;
+						}elseif($entity instanceof Phantom){
+							$array = &$this->Phantom;
+						}elseif($entity instanceof Drowned){
+							$array = &$this->Drowned;
+						}elseif($entity instanceof AbstractHorse or $entity instanceof WanderingTrader){
+							$array = &$this->Cow;
 						}elseif($entity instanceof Cow or $entity instanceof Mooshroom or $entity instanceof Pig or $entity instanceof Sheep or $entity instanceof Ocelot or $entity instanceof Wolf){
 							$array = &$this->Cow;
 						}elseif($entity instanceof Pig){
@@ -910,6 +961,12 @@ class AIHolder{
 				unset($this->Witch[$eid]);
 			}
 		}
+		if($entity instanceof Phantom and isset($this->Phantom[$entity->getID()])){
+			unset($this->Phantom[$entity->getID()]);
+		}
+		if($entity instanceof Drowned and isset($this->Drowned[$entity->getID()])){
+			unset($this->Drowned[$entity->getID()]);
+		}
 	}
 
 	/**
@@ -1008,6 +1065,40 @@ class AIHolder{
 								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Skeleton::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
 								if(!$ev->isCancelled()){
 									$this->spawnStray($ev->getPosition());
+								}
+							}
+						}
+						//实体第二批自然生成(每45秒每玩家一次判定,低概率+上限)
+						$biomeId2 = $level->getBiomeId((int) $v3->x, (int) $v3->z);
+						$counts = ["horse" => 0, "phantom" => 0, "drowned" => 0, "trader" => 0];
+						foreach($level->getEntities() as $zo){
+							if($zo instanceof AbstractHorse) $counts["horse"]++;
+							if($zo instanceof Phantom) $counts["phantom"]++;
+							if($zo instanceof Drowned) $counts["drowned"]++;
+							if($zo instanceof WanderingTrader) $counts["trader"]++;
+						}
+						if($level->getDimension() != Level::DIMENSION_NETHER){
+							if($level->getTime() < 13500 and $biomeId2 == Biome::PLAINS and $counts["horse"] < 6 and mt_rand(1, 10) == 1){
+								$this->spawnHorse($pos);
+							}elseif($level->getTime() >= 13500 and $counts["phantom"] < 3 and mt_rand(1, 15) == 1){
+								$this->spawnPhantom($pos);
+							}elseif($counts["trader"] < 1 and $level->getTime() < 13500 and mt_rand(1, 200) == 1){
+								$this->spawnWanderingTrader($pos);
+							}
+							//溺尸:生成点附近有水时低概率
+							if($counts["drowned"] < 5 and mt_rand(1, 8) == 1){
+								$nearWater = false;
+								for($dx = -4; $dx <= 4 and !$nearWater; $dx += 2){
+									for($dz = -4; $dz <= 4; $dz += 2){
+										$bid = $level->getBlockIdAt((int) $v3->x + $dx, (int) $v3->y, (int) $v3->z + $dz);
+										if($bid == 8 or $bid == 9){
+											$nearWater = true;
+											break;
+										}
+									}
+								}
+								if($nearWater){
+									$this->spawnDrowned($pos);
 								}
 							}
 						}

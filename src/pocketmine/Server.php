@@ -50,6 +50,14 @@ use pocketmine\entity\Witch;
 use pocketmine\entity\WitherSkeleton;
 use pocketmine\entity\Stray;
 use pocketmine\entity\Husk;
+use pocketmine\entity\Horse;
+use pocketmine\entity\Donkey;
+use pocketmine\entity\Mule;
+use pocketmine\entity\ArmorStand;
+use pocketmine\entity\ItemFrame as ItemFrameEntity;
+use pocketmine\entity\Phantom;
+use pocketmine\entity\Drowned;
+use pocketmine\entity\WanderingTrader;
 use pocketmine\event\HandlerList;
 use pocketmine\event\level\LevelInitEvent;
 use pocketmine\event\level\LevelLoadEvent;
@@ -1724,6 +1732,8 @@ class Server{
 			"zombie" => $this->getAdvancedProperty("ai.zombie", 1),
 			"skeleton" => $this->getAdvancedProperty("ai.skeleton", true),
 			"witch" => $this->getAdvancedProperty("ai.witch", true),
+			"phantom" => $this->getAdvancedProperty("ai.phantom", true),
+			"drowned" => $this->getAdvancedProperty("ai.drowned", true),
 			"pig" => $this->getAdvancedProperty("ai.pig", true),
 			"sheep" => $this->getAdvancedProperty("ai.sheep", true),
 			"creeper" => $this->getAdvancedProperty("ai.creeper", true),
@@ -3213,12 +3223,17 @@ private function lookupAddress($address) {
 		Entity::registerEntity(FallingSand::class);
 		Entity::registerEntity(PrimedTNT::class);
 		Entity::registerEntity(Snowball::class);
+		Entity::registerEntity(WanderingTrader::class);
 		Entity::registerEntity(Villager::class);
+		Entity::registerEntity(Drowned::class);
 		Entity::registerEntity(Husk::class);
 		Entity::registerEntity(Zombie::class);
 		Entity::registerEntity(Squid::class);
 		Entity::registerEntity(Chicken::class);
+		Entity::registerEntity(Horse::class);
 		Entity::registerEntity(Cow::class);
+		Entity::registerEntity(Donkey::class);
+		Entity::registerEntity(Mule::class);
 		Entity::registerEntity(Pig::class);
 		Entity::registerEntity(Sheep::class);
 		Entity::registerEntity(Wolf::class);
@@ -3236,10 +3251,12 @@ private function lookupAddress($address) {
 		Entity::registerEntity(CaveSpider::class);
 		Entity::registerEntity(Ghast::class);
 		Entity::registerEntity(LavaSlime::class);
+		Entity::registerEntity(Phantom::class);
 		Entity::registerEntity(Bat::class);
 		Entity::registerEntity(Blaze::class);
 		Entity::registerEntity(Ocelot::class);
 		Entity::registerEntity(SnowGolem::class);
+		Entity::registerEntity(ArmorStand::class);
 		Entity::registerEntity(IronGolem::class);
 		Entity::registerEntity(Lightning::class);
 		Entity::registerEntity(XPOrb::class);
@@ -3247,6 +3264,7 @@ private function lookupAddress($address) {
 		Entity::registerEntity(Boat::class);
 		Entity::registerEntity(Minecart::class);
 		Entity::registerEntity(ThrownPotion::class);
+		Entity::registerEntity(ItemFrameEntity::class);
 		Entity::registerEntity(Painting::class);
 		Entity::registerEntity(FishingHook::class);
 		Entity::registerEntity(Egg::class);

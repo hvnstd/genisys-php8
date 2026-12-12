@@ -601,7 +601,7 @@ class JavaSession implements ChunkLoader{
 				}
 				continue;
 			}
-			static $melee = ["zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0]; //javaName => 伤害
+			static $melee = ["zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0, "phantom" => 6.0, "drowned" => 3.0]; //javaName => 伤害
 			//closed 实体的冷却表清理(spl_object_id 复用防错配)
 			if($entity->closed){
 				unset($this->mobAttackCd[$hid], $this->creeperFuse[$hid]);
@@ -2786,11 +2786,12 @@ class JavaSession implements ChunkLoader{
 		if(++$this->rideTick % 2 !== 0){
 			return;
 		}
-		$this->position = [$boat->x, $boat->y + 0.4, $boat->z];
+		$seatY = $boat instanceof \pocketmine\entity\AbstractHorse ? 1.4 : 0.4;
+		$this->position = [$boat->x, $boat->y + $seatY, $boat->z];
 		$body = new JavaBinaryStream();
 		$body->writeVarInt($this->getEntityId());
 		$body->writeDouble($boat->x);
-		$body->writeDouble($boat->y + 0.4);
+		$body->writeDouble($boat->y + $seatY);
 		$body->writeDouble($boat->z);
 		$body->writeUByte((int)round($boat->yaw * 256 / 360) & 0xff);
 		$body->writeUByte(0);
@@ -2826,7 +2827,27 @@ class JavaSession implements ChunkLoader{
 			return;
 		}
 		$entity = $level->getEntity($targetEid);
-		if($entity === null or $entity->closed or !($entity instanceof \pocketmine\entity\Boat)){
+		if($entity === null or $entity->closed){
+			return;
+		}
+		if($entity instanceof \pocketmine\entity\AbstractHorse){
+			if($this->ridingEid === $targetEid){
+				$this->dismountPeEntity();
+				return;
+			}
+			if(!$entity->isTamed()){
+				$this->sendSystemChat("这匹马还没驯服(PE 端右键驯服/喂食)");
+				return;
+			}
+			if(!$entity->hasSaddle()){
+				$this->sendSystemChat("需要先装鞍才能骑乘");
+				return;
+			}
+			$this->dismountPeEntity();
+			$this->mountPeEntity($targetEid);
+			return;
+		}
+		if(!($entity instanceof \pocketmine\entity\Boat)){
 			return;
 		}
 		if($this->ridingEid === $targetEid){

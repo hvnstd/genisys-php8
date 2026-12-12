@@ -2664,6 +2664,10 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 					$entity = $this->linkedEntity;
 					if($entity instanceof Boat){
 						$entity->setPosition($this->temporalVector->setComponents($packet->x, $packet->y - 0.3, $packet->z));
+					}elseif($entity instanceof \pocketmine\entity\AbstractHorse){
+						//骑马:马跟随骑手位置(座位约在马背上方,packet->y 为眼高)
+						$entity->setPosition($this->temporalVector->setComponents($packet->x, $packet->y - $this->getEyeHeight() - 1.4, $packet->z));
+						$entity->setRotation($packet->yaw, 0);
 					}
 					/*if($entity instanceof Minecart){
 						$entity->isFreeMoving = true;
@@ -3325,8 +3329,8 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 				}
 
 				if($packet->action === InteractPacket::ACTION_RIGHT_CLICK){
-					if($target instanceof Animal and $this->getInventory()->getItemInHand()){
-						//TODO: Feed
+					if($target instanceof Entity and method_exists($target, "interact")){
+						$target->interact($this, $this->getInventory()->getItemInHand());
 					}
 					break;
 				}

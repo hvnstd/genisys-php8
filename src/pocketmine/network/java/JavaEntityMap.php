@@ -85,6 +85,15 @@ class JavaEntityMap{
 		"pocketmine\\entity\\WitherSkeleton" => "wither_skeleton",
 		"pocketmine\\entity\\Stray" => "stray",
 		"pocketmine\\entity\\Husk" => "husk",
+		//实体第二批(借模型,类为键显示真身)
+		"pocketmine\\entity\\Horse" => "horse",
+		"pocketmine\\entity\\Donkey" => "donkey",
+		"pocketmine\\entity\\Mule" => "mule",
+		"pocketmine\\entity\\ArmorStand" => "armor_stand",
+		"pocketmine\\entity\\ItemFrame" => "item_frame",
+		"pocketmine\\entity\\Phantom" => "phantom",
+		"pocketmine\\entity\\Drowned" => "drowned",
+		"pocketmine\\entity\\WanderingTrader" => "wandering_trader",
 	];
 
 	/** PE 0.14 NETWORK_ID => Java 1.19.2 entity type 名(兜底表 + 刷怪蛋 meta 对照) */
