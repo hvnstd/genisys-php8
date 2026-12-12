@@ -1,0 +1,43 @@
+<?php
+
+namespace pocketmine\entity;
+
+use pocketmine\event\entity\EntityDamageByEntityEvent;
+use pocketmine\item\Item as ItemItem;
+use pocketmine\Player;
+
+/**
+ * 流浪者:骷髅变体。PE 端借骷髅模型(NETWORK_ID 34)+弓,
+ * 射出的箭命中附加迟缓效果(见 ai/SkeletonAI 与 Projectile 的 hitEffect)。
+ * Java 端真身 stray 需等 JavaEntityMap 按实体类重构后生效,
+ * 映射条目已预留在 JavaEntityMap::PE_CLASS_VARIANTS。
+ */
+class Stray extends Skeleton{
+
+	public function getName() : string{
+		return "Stray";
+	}
+
+	public function initEntity(){
+		$this->setMaxHealth(20);
+		parent::initEntity();
+	}
+
+	//spawnTo 沿用 Skeleton(骷髅模型+弓)
+
+	public function getDrops(){
+		$drops = [];
+		if($this->lastDamageCause instanceof EntityDamageByEntityEvent and $this->lastDamageCause->getEntity() instanceof Player){
+			$count = mt_rand(0, 2);
+			if($count > 0){
+				$drops[] = ItemItem::get(ItemItem::ARROW, 0, $count);
+			}
+			$count = mt_rand(0, 2);
+			if($count > 0){
+				$drops[] = ItemItem::get(ItemItem::BONE, 0, $count);
+			}
+			//原版掉迟缓之箭,核心无药箭物品,降级为普通箭(已在上方)
+		}
+		return $drops;
+	}
+}

@@ -46,6 +46,10 @@ use pocketmine\entity\Squid;
 use pocketmine\entity\Villager;
 use pocketmine\entity\Zombie;
 use pocketmine\entity\ZombieVillager;
+use pocketmine\entity\Witch;
+use pocketmine\entity\WitherSkeleton;
+use pocketmine\entity\Stray;
+use pocketmine\entity\Husk;
 use pocketmine\event\HandlerList;
 use pocketmine\event\level\LevelInitEvent;
 use pocketmine\event\level\LevelLoadEvent;
@@ -1719,6 +1723,7 @@ class Server{
 			"chicken" => $this->getAdvancedProperty("ai.chicken", true),
 			"zombie" => $this->getAdvancedProperty("ai.zombie", 1),
 			"skeleton" => $this->getAdvancedProperty("ai.skeleton", true),
+			"witch" => $this->getAdvancedProperty("ai.witch", true),
 			"pig" => $this->getAdvancedProperty("ai.pig", true),
 			"sheep" => $this->getAdvancedProperty("ai.sheep", true),
 			"creeper" => $this->getAdvancedProperty("ai.creeper", true),
@@ -3209,6 +3214,7 @@ private function lookupAddress($address) {
 		Entity::registerEntity(PrimedTNT::class);
 		Entity::registerEntity(Snowball::class);
 		Entity::registerEntity(Villager::class);
+		Entity::registerEntity(Husk::class);
 		Entity::registerEntity(Zombie::class);
 		Entity::registerEntity(Squid::class);
 		Entity::registerEntity(Chicken::class);
@@ -3218,7 +3224,10 @@ private function lookupAddress($address) {
 		Entity::registerEntity(Wolf::class);
 		Entity::registerEntity(Mooshroom::class);
 		Entity::registerEntity(Creeper::class);
+		Entity::registerEntity(WitherSkeleton::class);
+		Entity::registerEntity(Stray::class);
 		Entity::registerEntity(Skeleton::class);
+		Entity::registerEntity(Witch::class);
 		Entity::registerEntity(Spider::class);
 		Entity::registerEntity(PigZombie::class);
 		Entity::registerEntity(Slime::class);
