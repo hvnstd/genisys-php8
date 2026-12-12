@@ -1639,9 +1639,8 @@ class CraftingManager{
 	/**
 	 * 下界合金线(回移植):4 碎片 + 4 金锭 -> 合金锭;钻石装备 + 合金锭 -> 下界合金装备。
 	 * 无锻造台,借无序合成实现升级,附魔/耐久不保留(与 JavaCrafting 一致)。
-	 * 碎片来源(远古残骸熔炼)等方块载体包落地后在此补 FurnaceRecipe;
-	 * 注意 CraftingDataPacket 熔炉条目写原始 input id,残骸须有 PE 替身或过滤该条目。
-	 * recipes.json 同步收录了相同配方供 recipes-from-json 模式使用。
+	 * 远古残骸(黑曜石 49:1 载体)熔炼出碎片;9 锭合成下界合金块
+	 * (铁块 42:1 载体)及拆解。recipes.json 同步收录供 json 模式使用。
 	 */
 	protected function registerNetherite(){
 		$ingot = new ShapelessRecipe(Item::get(Item::NETHERITE_INGOT, 0, 1));
@@ -1666,5 +1665,21 @@ class CraftingManager{
 			$recipe->addIngredient(Item::get(Item::NETHERITE_INGOT, 0, 1));
 			$this->registerRecipe($recipe);
 		}
+
+		//远古残骸(49:1)熔炼 -> 下界合金碎片(canonical 1002)
+		$this->registerFurnaceRecipe(new FurnaceRecipe(
+			Item::get(Item::NETHERITE_SCRAP, 0, 1),
+			Item::get(Item::OBSIDIAN, 1, 1)
+		));
+
+		//9 合金锭 -> 下界合金块(铁块 42:1 载体);拆解反之
+		$this->registerRecipe((new ShapedRecipe(Item::get(Item::IRON_BLOCK, 1, 1),
+			"III",
+			"III",
+			"III"
+		))->setIngredient("I", Item::get(Item::NETHERITE_INGOT, 0, 1)));
+		$unpack = new ShapelessRecipe(Item::get(Item::NETHERITE_INGOT, 0, 9));
+		$unpack->addIngredient(Item::get(Item::IRON_BLOCK, 1, 1));
+		$this->registerRecipe($unpack);
 	}
 }

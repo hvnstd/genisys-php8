@@ -12,7 +12,7 @@ use pocketmine\Player;
  * 凋灵骷髅:骷髅变体。PE 端借骷髅模型(NETWORK_ID 34),手持石剑近战,
  * 命中附加凋零效果(见 ai/SkeletonAI 的近战分支)。
  * Java 端真身 wither_skeleton 需等 JavaEntityMap 按实体类重构后生效,
- * 映射条目已预留在 JavaEntityMap::PE_CLASS_VARIANTS。
+ * Java 端真身映射见 JavaEntityMap::CLASS_MAP(类为键)。
  */
 class WitherSkeleton extends Skeleton{
 

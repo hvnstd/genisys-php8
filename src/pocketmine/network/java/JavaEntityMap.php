@@ -80,6 +80,11 @@ class JavaEntityMap{
 		"pocketmine\\entity\\MinecartHopper" => "hopper_minecart",
 		"pocketmine\\entity\\MinecartTNT" => "tnt_minecart",
 		"pocketmine\\entity\\MinecartChest" => "chest_minecart",
+		//变体实体(与本体共用 PE NETWORK_ID,靠类为键区分真身)
+		"pocketmine\\entity\\Witch" => "witch",
+		"pocketmine\\entity\\WitherSkeleton" => "wither_skeleton",
+		"pocketmine\\entity\\Stray" => "stray",
+		"pocketmine\\entity\\Husk" => "husk",
 	];
 
 	/** PE 0.14 NETWORK_ID => Java 1.19.2 entity type 名(兜底表 + 刷怪蛋 meta 对照) */
@@ -130,18 +135,6 @@ class JavaEntityMap{
 		98 => "chest_minecart",
 	];
 
-	/**
-	 * 变体实体(与本体共用 PE NETWORK_ID,按 id 为键的表装不下):
-	 * 实体类短名 => Java 1.19.2 entity type 名。
-	 * TODO(合并注意):JavaEntityMap 按实体类重构的包合并时,把这张表并入新键空间;
-	 * 在此之前凋灵骷髅/流浪者/尸壳在 Java 端显示为骷髅/僵尸本体。
-	 * 女巫 NETWORK_ID 45 独占,已在 PE_NETWORK 中(45 => witch),无需在此登记。
-	 */
-	const PE_CLASS_VARIANTS = [
-		"WitherSkeleton" => "wither_skeleton",
-		"Stray" => "stray",
-		"Husk" => "husk",
-	];
 
 	public static function init(){
 		if(self::$initialized){

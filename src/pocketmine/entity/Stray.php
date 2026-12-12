@@ -10,7 +10,7 @@ use pocketmine\Player;
  * 流浪者:骷髅变体。PE 端借骷髅模型(NETWORK_ID 34)+弓,
  * 射出的箭命中附加迟缓效果(见 ai/SkeletonAI 与 Projectile 的 hitEffect)。
  * Java 端真身 stray 需等 JavaEntityMap 按实体类重构后生效,
- * 映射条目已预留在 JavaEntityMap::PE_CLASS_VARIANTS。
+ * Java 端真身映射见 JavaEntityMap::CLASS_MAP(类为键)。
  */
 class Stray extends Skeleton{
 

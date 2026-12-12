@@ -2840,6 +2840,62 @@ class JavaSession implements ChunkLoader{
 	/**
 	 * 打开工作台(3x3)
 	 */
+	/**
+	 * 锻造台右键(Java 端降级交互,与 PE Smithing::tryUpgrade 同语义):
+	 * 手持钻石装备 + 背包扣 1 个下界合金锭 -> 手持换成下界合金真身,
+	 * tag(附魔/耐久损耗/自定义名)原样保留。canonical 身份在写回
+	 * PE 物品时由 javaNameToPeItem 映射到 1003-1011。
+	 */
+	private function handleSmithingTable(){
+		$heldSlot = 36 + $this->heldSlot;
+		$held = $this->inventory[$heldSlot] ?? null;
+		$heldName = $held === null ? "" : (JavaBlockMap::itemIdToName($held[0]) ?? "");
+		$upgrades = [
+			"diamond_sword" => "netherite_sword", "diamond_shovel" => "netherite_shovel",
+			"diamond_pickaxe" => "netherite_pickaxe", "diamond_axe" => "netherite_axe",
+			"diamond_hoe" => "netherite_hoe", "diamond_helmet" => "netherite_helmet",
+			"diamond_chestplate" => "netherite_chestplate",
+			"diamond_leggings" => "netherite_leggings", "diamond_boots" => "netherite_boots",
+		];
+		if(strpos($heldName, "netherite_") === 0){
+			$this->sendSystemChat("§e这件装备已经是下界合金了");
+			return;
+		}
+		if(!isset($upgrades[$heldName])){
+			$this->sendSystemChat("§e锻造台:手持钻石装备右键,消耗 1 个下界合金锭升级为下界合金装备");
+			return;
+		}
+		$ingotId = JavaBlockMap::blockItemId("netherite_ingot");
+		$resultId = JavaBlockMap::blockItemId($upgrades[$heldName]);
+		if($ingotId === null or $resultId === null){
+			return;
+		}
+		$ingotSlot = null;
+		foreach($this->inventory as $slot => $item){
+			if($slot !== $heldSlot and $item !== null and $item[0] === $ingotId and $item[1] > 0){
+				$ingotSlot = $slot;
+				break;
+			}
+		}
+		if($ingotSlot === null and $this->gamemode !== 1){
+			$this->sendSystemChat("§c背包里没有下界合金锭");
+			return;
+		}
+		if($ingotSlot !== null and $this->gamemode !== 1){
+			$ingot = $this->inventory[$ingotSlot];
+			if($ingot[1] > 1){
+				$ingot[1]--;
+				$this->inventory[$ingotSlot] = $ingot;
+			}else{
+				$this->inventory[$ingotSlot] = null;
+			}
+		}
+		$held[0] = $resultId;
+		$this->inventory[$heldSlot] = $held;
+		$this->sendInventory();
+		$this->sendSystemChat("§a升级成功:" . $upgrades[$heldName]);
+	}
+
 	private function openCraftingTable(){
 		$this->closeWindow(); //旧窗口写回/退回,防物品丢失
 		$this->windowId = 1;
@@ -4008,6 +4064,12 @@ class JavaSession implements ChunkLoader{
 							break;
 						}
 						$targetId = $level->getBlockIdAt($x, $y, $z);
+						if($targetId === 58 and $level->getBlockDataAt($x, $y, $z) === 1){
+							//锻造台(58:1 载体):不打开工作台界面,走 Smithing 升级交互
+							$this->handleSmithingTable();
+							$this->sendDigAck($x, $y, $z, $targetId, $sequence, true);
+							break;
+						}
 						if($targetId === 58){
 							$this->openCraftingTable();
 							$this->sendDigAck($x, $y, $z, $targetId, $sequence, true);
