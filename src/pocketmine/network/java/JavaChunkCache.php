@@ -45,6 +45,11 @@ class JavaChunkCache{
 
 	/** @var array pendingKey(key."\x00".fingerprint) => callable[] 等待者(主线程闭包,不进 task) */
 	private static $pending = [];
+	/** @var array pendingKey => 投递时间(microtime),任务丢失时超时兜底 */
+	private static $pendingSince = [];
+	/** pending 超时秒数:worker 死亡/任务被强制移除时 onCompletion 永不触发,
+	 *  waiter 会永久挂起、该区块再也发不出去;超时后 complete(null) 走同步回退 */
+	const PENDING_TIMEOUT = 60.0;
 	/** @var array key => 最近一次请求的 fingerprint(防旧任务完成时覆盖新内容) */
 	private static $latestFingerprint = [];
 
@@ -152,6 +157,8 @@ class JavaChunkCache{
 			return;
 		}
 
+		self::sweepStalePending();
+
 		$pendingKey = $key . "\x00" . $fingerprint;
 		if(isset(self::$pending[$pendingKey])){
 			self::$pending[$pendingKey][] = $onDone;
@@ -159,6 +166,7 @@ class JavaChunkCache{
 			return;
 		}
 		self::$pending[$pendingKey] = [$onDone];
+		self::$pendingSince[$pendingKey] = microtime(true);
 		try{
 			$server = Server::getInstance();
 			$task = new JavaChunkSerializeTask($key, $fingerprint, $snapshot, $server->getFilePath());
@@ -179,6 +187,7 @@ class JavaChunkCache{
 		$pendingKey = $key . "\x00" . $fingerprint;
 		$waiters = self::$pending[$pendingKey] ?? [];
 		unset(self::$pending[$pendingKey]);
+		unset(self::$pendingSince[$pendingKey]);
 		if($bytes !== null){
 			++self::$stats["asyncCompleted"];
 			if((self::$latestFingerprint[$key] ?? null) === $fingerprint){
@@ -195,6 +204,24 @@ class JavaChunkCache{
 				try{
 					Server::getInstance()->getLogger()->logException($e);
 				}catch(\Throwable $ignored){
+				}
+			}
+		}
+	}
+
+	/** 超时 pending 按失败完成,触发 waiter 同步回退,防任务丢失永久挂起 */
+	private static function sweepStalePending(){
+		if(count(self::$pendingSince) === 0){
+			return;
+		}
+		$now = microtime(true);
+		foreach(self::$pendingSince as $pendingKey => $since){
+			if($now - $since >= self::PENDING_TIMEOUT){
+				$pos = strrpos($pendingKey, "\x00");
+				if($pos !== false){
+					self::complete(substr($pendingKey, 0, $pos), substr($pendingKey, $pos + 1), null);
+				}else{
+					unset(self::$pending[$pendingKey], self::$pendingSince[$pendingKey]);
 				}
 			}
 		}

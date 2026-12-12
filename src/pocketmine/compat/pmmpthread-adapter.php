@@ -187,7 +187,9 @@ if(extension_loaded("pmmpthread")){
 			 * pmmpthread 无 quit,用 notify + join 等价实现。
 			 */
 			public function quit(){
-				$this->notify();
+				$this->synchronized(function(){
+					$this->notify();
+				});
 				if(!$this->isJoined()){
 					$this->join();
 				}
@@ -203,7 +205,9 @@ if(extension_loaded("pmmpthread")){
 			 * 不声明返回类型:子类(如 SynapseClient/MainLogger)已有无类型 shutdown() 覆盖。
 			 */
 			public function shutdown(){
-				$this->notify();
+				$this->synchronized(function(){
+					$this->notify();
+				});
 				$current = \pmmp\thread\Thread::getCurrentThread();
 				if($current !== $this and !$this->isJoined() and !$this->isTerminated()){
 					$this->join();
@@ -229,7 +233,9 @@ if(extension_loaded("pmmpthread")){
 			 * 不声明返回类型,理由同 Thread::shutdown()。
 			 */
 			public function shutdown(){
-				$this->notify();
+				$this->synchronized(function(){
+					$this->notify();
+				});
 				$current = \pmmp\thread\Thread::getCurrentThread();
 				if($current !== $this and !$this->isJoined() and !$this->isTerminated()){
 					$this->join();

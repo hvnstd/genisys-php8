@@ -76,7 +76,10 @@ abstract class Worker extends \Worker{
 		//旧实现真线程关机时第一步就可能 Error: Call to undefined method。
 		//与 pm5 参考实现(CommonThreadPartsTrait::quit)对齐:notify + join,
 		//等已 stack 的任务跑完、worker 循环退出后再返回。
-		$this->notify();
+		//pmmpthread 的 notify 必须在 synchronized 内调用,否则唤醒可能丢失
+		$this->synchronized(function(){
+			$this->notify();
+		});
 
 		//在 worker 线程自身调用 quit 时不能 join 自己,会死锁
 		//shim 模式无 pmmp\thread\Thread,且 class_exists 触发的 autoloader 会抛

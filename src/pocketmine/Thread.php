@@ -71,12 +71,21 @@ abstract class Thread extends \Thread{
 	public function quit(){
 		$this->isKilled = true;
 
-		$this->notify();
+		//pmmpthread 的 notify 必须在 synchronized 内调用,否则唤醒可能丢失
+		$this->synchronized(function(){
+			$this->notify();
+		});
 
-		if(!$this->isJoined()){
-			if(!$this->isTerminated()){
-				$this->join();
+		//在线程自身调用 quit 时不能 join 自己,会死锁(与 Worker::quit 对齐)
+		$current = null;
+		try{
+			if(class_exists("\\pmmp\\thread\\Thread", false)){
+				$current = \pmmp\thread\Thread::getCurrentThread();
 			}
+		}catch(\Throwable $e){
+		}
+		if($current !== $this and !$this->isJoined() and !$this->isTerminated()){
+			$this->join();
 		}
 
 		ThreadManager::getInstance()->remove($this);
