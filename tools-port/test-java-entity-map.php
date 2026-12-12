@@ -78,7 +78,7 @@ namespace{
 			(JavaEntityMap::CLASS_MAP[$class] ?? null) === $expected
 			and $expected !== null);
 	}
-	check("扫描到 47 个已映射实体类", $scanned === 47);
+	check("扫描到 44 个带 NETWORK_ID 常量的实体类(变体继承父类 id)", $scanned === 44);
 	check("CLASS_MAP 共 47 条", count(JavaEntityMap::CLASS_MAP) === 47);
 	check("PE_NETWORK 共 44 条(含女巫死映射 45)", count(JavaEntityMap::PE_NETWORK) === 44
 		and JavaEntityMap::PE_NETWORK[45] === "witch");

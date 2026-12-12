@@ -60,15 +60,15 @@ class BlockCarrier{
 		foreach(self::COLORS as $i => $color){
 			//混凝土:圆石 meta 1-15(色 0-14)+ 砖块 meta 1(黑)
 			if($i < 15){
-				self::add($color . "_concrete", Block::COBBLESTONE, $i + 1, self::COLOR_NAMES[$i] . " Concrete");
+				self::add($color . "_concrete", 4 /*COBBLESTONE*/, $i + 1, self::COLOR_NAMES[$i] . " Concrete");
 			}else{
-				self::add($color . "_concrete", Block::BRICKS_BLOCK, 1, self::COLOR_NAMES[$i] . " Concrete");
+				self::add($color . "_concrete", 45 /*BRICKS_BLOCK*/, 1, self::COLOR_NAMES[$i] . " Concrete");
 			}
 			//混凝土粉末:沙砾 meta 1-15(色 0-14)+ 沙子 meta 2(黑)
 			if($i < 15){
-				self::add($color . "_concrete_powder", Block::GRAVEL, $i + 1, self::COLOR_NAMES[$i] . " Concrete Powder");
+				self::add($color . "_concrete_powder", 13 /*GRAVEL*/, $i + 1, self::COLOR_NAMES[$i] . " Concrete Powder");
 			}else{
-				self::add($color . "_concrete_powder", Block::SAND, 2, self::COLOR_NAMES[$i] . " Concrete Powder");
+				self::add($color . "_concrete_powder", 12 /*SAND*/, 2, self::COLOR_NAMES[$i] . " Concrete Powder");
 			}
 		}
 	}
