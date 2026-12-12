@@ -559,10 +559,10 @@ class JavaSession implements ChunkLoader{
 			if($entity->closed){
 				continue;
 			}
-			$net = $entity::NETWORK_ID;
+			$javaName = JavaEntityMap::nameForEntity($entity);
 			$dist = sqrt(($entity->x - $px) ** 2 + ($entity->y - $py) ** 2 + ($entity->z - $pz) ** 2);
 			$hid = spl_object_id($entity);
-			if($net === 33){ //creeper:3 格内 1.5s 引信后爆炸
+			if($javaName === "creeper"){ //creeper:3 格内 1.5s 引信后爆炸
 				if($dist < 3){
 					if(!isset($this->creeperFuse[$hid])){
 						$this->creeperFuse[$hid] = $now;
@@ -577,21 +577,21 @@ class JavaSession implements ChunkLoader{
 				}
 				continue;
 			}
-			static $melee = [32 => 3.0, 35 => 2.0, 36 => 3.0, 37 => 2.0, 39 => 1.0, 40 => 2.0, 44 => 3.0, 45 => 3.0, 38 => 4.0]; //netId => 伤害
+			static $melee = ["zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0]; //javaName => 伤害
 			//closed 实体的冷却表清理(spl_object_id 复用防错配)
 			if($entity->closed){
 				unset($this->mobAttackCd[$hid], $this->creeperFuse[$hid]);
 				continue;
 			}
-			if(isset($melee[$net]) and $dist < 2.0){
+			if($javaName !== null and isset($melee[$javaName]) and $dist < 2.0){
 				$cd = $this->mobAttackCd[$hid] ?? 0;
 				if($now - $cd >= 1.0){
 					$this->mobAttackCd[$hid] = $now;
-					$this->damage($melee[$net], "被怪物杀死了");
+					$this->damage($melee[$javaName], "被怪物杀死了");
 				}
 				continue;
 			}
-			if($net === 34 and $dist < 12){ //skeleton 射箭
+			if($javaName === "skeleton" and $dist < 12){ //skeleton 射箭
 				$cd = $this->mobAttackCd[$hid] ?? 0;
 				if($now - $cd >= 2.0){
 					$this->mobAttackCd[$hid] = $now;
@@ -4602,8 +4602,8 @@ class JavaSession implements ChunkLoader{
 	 * PE 实体 spawn → Java(spawn_entity 0x00 + entity_metadata 0x50)
 	 */
 	private function sendPeEntitySpawn($entity){
-		$type = $entity::NETWORK_ID;
-		$javaType = JavaEntityMap::toJava($type);
+		//按实体类映射:借模型的新实体(NETWORK_ID 复用)在 Java 端显示真身
+		$javaType = JavaEntityMap::toJavaForEntity($entity);
 		if($javaType === null){
 			return;
 		}
@@ -4626,13 +4626,13 @@ class JavaSession implements ChunkLoader{
 		$b->writeShort((int)round($entity->motionZ * 8000));
 		$this->sendPacket(0x00, $b->getBuffer()); //spawn_entity
 
-		$this->sendPeEntityMetadata($entity, $eid, $type);
+		$this->sendPeEntityMetadata($entity, $eid);
 	}
 
 	/**
 	 * 物品/掉落方块等实体的必需元数据
 	 */
-	private function sendPeEntityMetadata($entity, int $eid, int $networkId){
+	private function sendPeEntityMetadata($entity, int $eid){
 		$m = new JavaBinaryStream();
 		$has = false;
 		$m->writeVarInt($eid);
