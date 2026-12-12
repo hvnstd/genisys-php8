@@ -28,12 +28,12 @@ class EndStone extends Solid{
 
 	protected $id = self::END_STONE;
 
-	public function __construct(){
-
+	public function __construct($meta = 0){
+		$this->meta = $meta; //meta 1 为龙蛋载体,见 BlockCarrier
 	}
 
 	public function getName() : string{
-		return "End Stone";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "End Stone";
 	}
 
 	public function getToolType(){
