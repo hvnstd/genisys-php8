@@ -55,6 +55,12 @@ class Effect{
 	const HEALTH_BOOST = 21;
 	const ABSORPTION = 22;
 	const SATURATION = 23;
+	//1.19.2 Java 效果 id(PE 0.14 协议无此效果,发包时跳过 PE 客户端,Java 端透传)
+	const GLOWING = 24;
+	const LEVITATION = 25;
+	const SLOW_FALLING = 28;
+	const CONDUIT_POWER = 29;
+	const DOLPHINS_GRACE = 30;
 
 	const MAX_DURATION = 2147483648;
 
@@ -90,6 +96,11 @@ class Effect{
 
 		self::$effects[Effect::ABSORPTION] = new Effect(Effect::ABSORPTION, "%potion.absorption", 36, 107, 251);
 		self::$effects[Effect::SATURATION] = new Effect(Effect::SATURATION, "%potion.saturation", 255, 0, 255);
+		self::$effects[Effect::GLOWING] = new Effect(Effect::GLOWING, "%potion.glowing", 148, 138, 122);
+		self::$effects[Effect::LEVITATION] = new Effect(Effect::LEVITATION, "%potion.levitation", 206, 255, 255, true);
+		self::$effects[Effect::SLOW_FALLING] = new Effect(Effect::SLOW_FALLING, "%potion.slowFalling", 243, 207, 185);
+		self::$effects[Effect::CONDUIT_POWER] = new Effect(Effect::CONDUIT_POWER, "%potion.conduitPower", 29, 194, 209);
+		self::$effects[Effect::DOLPHINS_GRACE] = new Effect(Effect::DOLPHINS_GRACE, "%potion.dolphinsGrace", 136, 196, 190);
 	}
 
 	/**
@@ -211,6 +222,10 @@ class Effect{
 				return true;
 			case Effect::HEALING:
 			case Effect::HARMING:
+			case Effect::LEVITATION:
+			case Effect::SLOW_FALLING:
+			case Effect::CONDUIT_POWER:
+			case Effect::DOLPHINS_GRACE:
 				return true;
 			case Effect::SATURATION:
 				if(($interval = (20 >> $this->amplifier)) > 0){
@@ -268,6 +283,30 @@ class Effect{
 					$entity->attack($ev->getFinalDamage(), $ev);
 				}
 				break;
+			case Effect::LEVITATION:
+				$entity->motionY = 0.05 * ($this->amplifier + 1); //上浮(原版约 0.9 格/秒/级)
+				$entity->fallDistance = 0;
+				break;
+			case Effect::SLOW_FALLING:
+				if($entity->motionY < -0.125){
+					$entity->motionY = -0.125; //缓降终端速度约 2.5 格/秒
+				}
+				$entity->fallDistance = 0; //免摔伤
+				break;
+			case Effect::CONDUIT_POWER:
+				//潮涌能量:水中呼吸+夜视+挖掘加速(简化为周期刷新子效果)
+				if($entity->isInsideOfWater() and ($this->duration % 100) === 0){
+					$entity->addEffect(Effect::getEffect(Effect::WATER_BREATHING)->setAmplifier(0)->setDuration(220));
+					$entity->addEffect(Effect::getEffect(Effect::NIGHT_VISION)->setAmplifier(0)->setDuration(220));
+					$entity->addEffect(Effect::getEffect(Effect::HASTE)->setAmplifier(0)->setDuration(220));
+				}
+				break;
+			case Effect::DOLPHINS_GRACE:
+				//海豚的恩惠:水中加速(简化为水中给速度效果)
+				if($entity->isInsideOfWater() and ($this->duration % 100) === 0){
+					$entity->addEffect(Effect::getEffect(Effect::SPEED)->setAmplifier(1)->setDuration(220));
+				}
+				break;
 			case Effect::SATURATION:
 				if($entity instanceof Player){
 					if($entity->getServer()->foodEnabled) {
@@ -287,7 +326,7 @@ class Effect{
 	}
 
 	public function add(Entity $entity, $modify = false, ?Effect $oldEffect = null){
-		if($entity instanceof Player){
+		if($entity instanceof Player and $this->getId() <= 23){ //PE 0.14 无 24+ 效果,跳过发包防客户端异常
 			$pk = new MobEffectPacket();
 			$pk->eid = 0;
 			$pk->effectId = $this->getId();
@@ -328,7 +367,7 @@ class Effect{
 	}
 
 	public function remove(Entity $entity){
-		if($entity instanceof Player){
+		if($entity instanceof Player and $this->getId() <= 23){
 			$pk = new MobEffectPacket();
 			$pk->eid = 0;
 			$pk->eventId = MobEffectPacket::EVENT_REMOVE;

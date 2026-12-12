@@ -57,6 +57,32 @@ class ThrownPotion extends Projectile{
 	}
 	
 	public function kill(){
+		if(isset($this->namedtag->Lingering) and (int)$this->namedtag["Lingering"] > 0){
+			//滞留药水:落地生成区域云,不做喷溅瞬时效果
+			$nbt = new \pocketmine\nbt\tag\CompoundTag("", [
+				"Pos" => new \pocketmine\nbt\tag\ListTag("Pos", [
+					new \pocketmine\nbt\tag\DoubleTag("", $this->x),
+					new \pocketmine\nbt\tag\DoubleTag("", $this->y),
+					new \pocketmine\nbt\tag\DoubleTag("", $this->z)
+				]),
+				"Motion" => new \pocketmine\nbt\tag\ListTag("Motion", [
+					new \pocketmine\nbt\tag\DoubleTag("", 0),
+					new \pocketmine\nbt\tag\DoubleTag("", 0),
+					new \pocketmine\nbt\tag\DoubleTag("", 0)
+				]),
+				"Rotation" => new \pocketmine\nbt\tag\ListTag("Rotation", [
+					new \pocketmine\nbt\tag\FloatTag("", 0),
+					new \pocketmine\nbt\tag\FloatTag("", 0),
+				]),
+				"PotionId" => new ShortTag("PotionId", $this->getPotionId()),
+			]);
+			$cloud = Entity::createEntity("AreaEffectCloud", $this->chunk, $nbt);
+			if($cloud !== null){
+				$cloud->spawnToAll();
+			}
+			parent::kill();
+			return;
+		}
 		$color = Potion::getColor($this->getPotionId());
 		$this->getLevel()->addParticle(new SpellParticle($this, $color[0], $color[1], $color[2]));
 		$players = $this->getViewers();

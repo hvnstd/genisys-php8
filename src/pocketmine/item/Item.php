@@ -539,6 +539,29 @@ class Item{
 	const NETHERITE_CHESTPLATE = 1009;
 	const NETHERITE_LEGGINGS = 1010;
 	const NETHERITE_BOOTS = 1011;
+	//杂项回移植批(2026-12-12,canonical 1012-1033)
+	const COPPER_INGOT = 1012;
+	const RAW_COPPER = 1013;
+	const RAW_IRON = 1014;
+	const RAW_GOLD = 1015;
+	const IRON_NUGGET = 1016;
+	const SWEET_BERRIES = 1017;
+	const GLOW_BERRIES = 1018;
+	const DRIED_KELP = 1019;
+	const MUTTON = 1020;
+	const COOKED_MUTTON = 1021;
+	const HONEY_BOTTLE = 1022;
+	const CHORUS_FRUIT = 1023;
+	const LINGERING_POTION = 1024;
+	const TIPPED_ARROW = 1025;
+	const SPECTRAL_ARROW = 1026;
+	const NAME_TAG = 1027;
+	const LEAD = 1028;
+	const SPYGLASS = 1029;
+	const GOAT_HORN = 1030;
+	const LODESTONE_COMPASS = 1031;
+	const HONEYCOMB = 1032;
+	const AMETHYST_SHARD = 1033;
 
 	/**
 	 * canonical id => [PE 替身 id, NBT 标记值, PE 显示名]
@@ -560,6 +583,28 @@ class Item{
 		self::NETHERITE_CHESTPLATE => [self::DIAMOND_CHESTPLATE, "netherite_chestplate", "Netherite Chestplate"],
 		self::NETHERITE_LEGGINGS => [self::DIAMOND_LEGGINGS, "netherite_leggings", "Netherite Leggings"],
 		self::NETHERITE_BOOTS => [self::DIAMOND_BOOTS, "netherite_boots", "Netherite Boots"],
+		self::COPPER_INGOT => [self::IRON_INGOT, "copper_ingot", "Copper Ingot"],
+		self::RAW_COPPER => [self::CLAY, "raw_copper", "Raw Copper"],
+		self::RAW_IRON => [self::BRICK, "raw_iron", "Raw Iron"],
+		self::RAW_GOLD => [self::GLOWSTONE_DUST, "raw_gold", "Raw Gold"],
+		self::IRON_NUGGET => [self::GOLD_NUGGET, "iron_nugget", "Iron Nugget"],
+		self::SWEET_BERRIES => [self::MELON, "sweet_berries", "Sweet Berries"],
+		self::GLOW_BERRIES => [self::MELON, "glow_berries", "Glow Berries"],
+		self::DRIED_KELP => [self::SUGARCANE, "dried_kelp", "Dried Kelp"],
+		self::MUTTON => [self::RAW_PORKCHOP, "mutton", "Raw Mutton"],
+		self::COOKED_MUTTON => [self::COOKED_PORKCHOP, "cooked_mutton", "Cooked Mutton"],
+		self::HONEY_BOTTLE => [self::GLASS_BOTTLE, "honey_bottle", "Honey Bottle"],
+		self::CHORUS_FRUIT => [self::APPLE, "chorus_fruit", "Chorus Fruit"],
+		self::LINGERING_POTION => [self::SPLASH_POTION, "lingering_potion", "Lingering Potion"],
+		self::TIPPED_ARROW => [self::ARROW, "tipped_arrow", "Tipped Arrow"],
+		self::SPECTRAL_ARROW => [self::ARROW, "spectral_arrow", "Spectral Arrow"],
+		self::NAME_TAG => [self::PAPER, "name_tag", "Name Tag"],
+		self::LEAD => [self::STRING, "lead", "Lead"],
+		self::SPYGLASS => [self::STICK, "spyglass", "Spyglass"],
+		self::GOAT_HORN => [self::BONE, "goat_horn", "Goat Horn"],
+		self::LODESTONE_COMPASS => [self::COMPASS, "lodestone_compass", "Lodestone Compass"],
+		self::HONEYCOMB => [self::GLOWSTONE_DUST, "honeycomb", "Honeycomb"],
+		self::AMETHYST_SHARD => [self::QUARTZ, "amethyst_shard", "Amethyst Shard"],
 	];
 
 	/** @return array|null [替身 id, 标记, 显示名],非回移植物品返回 null */
@@ -800,6 +845,28 @@ class Item{
 			self::$list[self::NETHERITE_CHESTPLATE] = NetheriteChestplate::class;
 			self::$list[self::NETHERITE_LEGGINGS] = NetheriteLeggings::class;
 			self::$list[self::NETHERITE_BOOTS] = NetheriteBoots::class;
+			self::$list[self::COPPER_INGOT] = CopperIngot::class;
+			self::$list[self::RAW_COPPER] = RawCopper::class;
+			self::$list[self::RAW_IRON] = RawIron::class;
+			self::$list[self::RAW_GOLD] = RawGold::class;
+			self::$list[self::IRON_NUGGET] = IronNugget::class;
+			self::$list[self::SWEET_BERRIES] = SweetBerries::class;
+			self::$list[self::GLOW_BERRIES] = GlowBerries::class;
+			self::$list[self::DRIED_KELP] = DriedKelp::class;
+			self::$list[self::MUTTON] = Mutton::class;
+			self::$list[self::COOKED_MUTTON] = CookedMutton::class;
+			self::$list[self::HONEY_BOTTLE] = HoneyBottle::class;
+			self::$list[self::CHORUS_FRUIT] = ChorusFruit::class;
+			self::$list[self::LINGERING_POTION] = LingeringPotion::class;
+			self::$list[self::TIPPED_ARROW] = TippedArrow::class;
+			self::$list[self::SPECTRAL_ARROW] = SpectralArrow::class;
+			self::$list[self::NAME_TAG] = NameTag::class;
+			self::$list[self::LEAD] = Lead::class;
+			self::$list[self::SPYGLASS] = Spyglass::class;
+			self::$list[self::GOAT_HORN] = GoatHorn::class;
+			self::$list[self::LODESTONE_COMPASS] = LodestoneCompass::class;
+			self::$list[self::HONEYCOMB] = Honeycomb::class;
+			self::$list[self::AMETHYST_SHARD] = AmethystShard::class;
 
 			for($i = 0; $i < 256; ++$i){
 				if(Block::$list[$i] !== null){
@@ -1192,6 +1259,14 @@ class Item{
 			self::addCreativeItem(Item::get(Item::GOLDEN_APPLE, 0));
 			self::addCreativeItem(Item::get(Item::ENCHANTING_GOLDEN_APPLE, 0));
 		self::addCreativeItem(Item::get(Item::GOLDEN_APPLE, TotemOfUndying::META)); //不死图腾(借金苹果贴图)
+		foreach([Item::COPPER_INGOT, Item::RAW_COPPER, Item::RAW_IRON, Item::RAW_GOLD, Item::IRON_NUGGET,
+			Item::SWEET_BERRIES, Item::GLOW_BERRIES, Item::DRIED_KELP, Item::MUTTON, Item::COOKED_MUTTON,
+			Item::HONEY_BOTTLE, Item::CHORUS_FRUIT, Item::SPECTRAL_ARROW, Item::NAME_TAG, Item::LEAD,
+			Item::SPYGLASS, Item::GOAT_HORN, Item::LODESTONE_COMPASS, Item::HONEYCOMB, Item::AMETHYST_SHARD] as $miscId){
+			self::addCreativeItem(Item::get($miscId, 0));
+		}
+		self::addCreativeItem(Item::get(Item::LINGERING_POTION, Potion::POISON));
+		self::addCreativeItem(Item::get(Item::TIPPED_ARROW, Potion::POISON));
 			self::addCreativeItem(Item::get(Item::RAW_FISH, 0));
 			for($i = 0; $i <= 2; $i++){
 				self::addCreativeItem(Item::get(460 + $i, 0));

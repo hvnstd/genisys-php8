@@ -50,6 +50,10 @@ class Stone extends Solid{
 	}
 
 	public function getName() : string{
+		$carrier = BlockCarrier::displayName($this->id, $this->meta);
+		if($carrier !== null){
+			return $carrier; //meta 7-15 为铜系载体
+		}
 		static $names = [
 			self::NORMAL => "Stone",
 			self::GRANITE => "Granite",
@@ -64,6 +68,10 @@ class Stone extends Solid{
 	}
 
 	public function getDrops(Item $item) : array {
+		$carrier = BlockCarrier::carrierDrops($this);
+		if($carrier !== null){
+			return $item->isPickaxe() >= 1 ? $carrier : [];
+		}
 		if($item->isPickaxe() >= Tool::TIER_WOODEN){
 			if($item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) > 0 and $this->getDamage() === 0){
 				return [
@@ -78,4 +86,18 @@ class Stone extends Solid{
 		}
 	}
 
+
+	public function canBeActivated() : bool{
+		return BlockCarrier::isCarrier($this->id, $this->meta);
+	}
+
+	public function onActivate(Item $item, ?\pocketmine\Player $player = null){
+		return BlockCarrier::onActivateCarrier($this, $item, $player);
+	}
+
+	public function onUpdate($type){
+		if($type === \pocketmine\level\Level::BLOCK_UPDATE_RANDOM){
+			BlockCarrier::tryOxidize($this);
+		}
+	}
 }

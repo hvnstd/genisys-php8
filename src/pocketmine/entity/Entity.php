@@ -600,6 +600,9 @@ abstract class Entity extends Location implements Metadatable{
 
 	public function sendPotionEffects(Player $player){
 		foreach($this->effects as $effect){
+			if($effect->getId() > 23){
+				continue; //PE 0.14 无此效果
+			}
 			$pk = new MobEffectPacket();
 			$pk->eid = 0;
 			$pk->effectId = $effect->getId();

@@ -1772,6 +1772,13 @@ class JavaBlockMap{
 		1005 => "netherite_pickaxe", 1006 => "netherite_axe", 1007 => "netherite_hoe",
 		1008 => "netherite_helmet", 1009 => "netherite_chestplate",
 		1010 => "netherite_leggings", 1011 => "netherite_boots",
+		1012 => "copper_ingot", 1013 => "raw_copper", 1014 => "raw_iron",
+		1015 => "raw_gold", 1016 => "iron_nugget", 1017 => "sweet_berries",
+		1018 => "glow_berries", 1019 => "dried_kelp", 1020 => "mutton",
+		1021 => "cooked_mutton", 1022 => "honey_bottle", 1023 => "chorus_fruit",
+		1024 => "lingering_potion", 1025 => "tipped_arrow", 1026 => "spectral_arrow",
+		1027 => "name_tag", 1028 => "lead", 1029 => "spyglass", 1030 => "goat_horn",
+		1031 => "lodestone_compass", 1032 => "honeycomb", 1033 => "amethyst_shard",
 	];
 
 	/** 染料 351:meta → 1.19.2 拆分后的物品名(rose_red→red_dye,cactus_green→green_dye) */
@@ -1875,6 +1882,9 @@ class JavaBlockMap{
 				return isset(self::$itemIds[$egg]) ? $egg : null; //铁傀儡/雪傀儡等无刷怪蛋
 			case 397: //skull
 				return self::PE_SKULLS[$peMeta] ?? "skeleton_skull";
+		}
+		if($peItemId === 1031){ //磁石指南针:Java 无独立物品,是 compass+Lodestone NBT
+			return "compass";
 		}
 		$name = self::PE_ITEMS[$peItemId] ?? null;
 		if($name === null or !isset(self::$itemIds[$name])){

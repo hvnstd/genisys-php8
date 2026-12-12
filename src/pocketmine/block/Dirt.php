@@ -29,8 +29,8 @@ class Dirt extends Solid{
 
 	protected $id = self::DIRT;
 
-	public function __construct(){
-
+	public function __construct($meta = 0){
+		$this->meta = $meta; //meta 3-15 为铜/木桶等载体,见 BlockCarrier
 	}
 
 	public function canBeActivated() : bool {
@@ -46,11 +46,18 @@ class Dirt extends Solid{
 	}
 
 	public function getName() : string{
-		return "Dirt";
+		return BlockCarrier::displayName($this->id, $this->meta) ?? "Dirt";
+	}
+
+	public function getDrops(Item $item) : array {
+		return BlockCarrier::carrierDrops($this) ?? [[$this->id, 0, 1]];
 	}
 
 	public function onActivate(Item $item, ?Player $player = null){
-		if($item->isHoe()){
+		if(BlockCarrier::onActivateCarrier($this, $item, $player)){
+			return true;
+		}
+		if($item->isHoe() and !BlockCarrier::isCarrier($this->id, $this->meta)){
 			$item->useOn($this, 2);
 			$this->getLevel()->setBlock($this, Block::get(Item::FARMLAND, 0), true);
 
@@ -58,5 +65,11 @@ class Dirt extends Solid{
 		}
 
 		return false;
+	}
+
+	public function onUpdate($type){
+		if($type === \pocketmine\level\Level::BLOCK_UPDATE_RANDOM){
+			BlockCarrier::tryOxidize($this);
+		}
 	}
 }

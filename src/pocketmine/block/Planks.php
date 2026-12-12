@@ -22,6 +22,7 @@
 namespace pocketmine\block;
 
 
+use pocketmine\item\Item;
 use pocketmine\item\Tool;
 
 class Planks extends Solid{
@@ -47,7 +48,7 @@ class Planks extends Solid{
 	}
 
 	public function getBurnChance() : int{
-		return 5;
+		return BlockCarrier::isCarrier($this->id, $this->meta) ? 0 : 5; //功能方块载体不燃
 	}
 
 	public function getBurnAbility() : int{
@@ -55,6 +56,10 @@ class Planks extends Solid{
 	}
 
 	public function getName() : string{
+		$carrier = BlockCarrier::displayName($this->id, $this->meta);
+		if($carrier !== null){
+			return $carrier; //meta 6-15 为功能方块载体
+		}
 		static $names = [
 			self::OAK => "Oak Wood Planks",
 			self::SPRUCE => "Spruce Wood Planks",
@@ -68,4 +73,12 @@ class Planks extends Solid{
 		return $names[$this->meta & 0x07];
 	}
 
+
+	public function canBeActivated() : bool{
+		return BlockCarrier::isCarrier($this->id, $this->meta);
+	}
+
+	public function onActivate(Item $item, ?\pocketmine\Player $player = null){
+		return BlockCarrier::onActivateCarrier($this, $item, $player);
+	}
 }

@@ -27,6 +27,8 @@ use pocketmine\math\Vector3;
 
 abstract class Creature extends Living{
 	public $attackingTick = 0;
+	/** @var int|null 拴绳主人实体 id(内存态,重启丢失) */
+	public $leashOwner = null;
 
 	public function onUpdate($tick){
 		if(!$this instanceof Human){
@@ -41,6 +43,25 @@ abstract class Creature extends Living{
 				return true;
 			}
 			if($this->isAlive()){
+				//拴绳牵引:距离 >4 拉向主人,>12 断开
+				if($this->leashOwner !== null){
+					$owner = $this->getLevel() !== null ? $this->getLevel()->getEntity($this->leashOwner) : null;
+					if($owner === null or !$owner->isAlive()){
+						$this->leashOwner = null;
+					}else{
+						$dist = $this->distance($owner);
+						if($dist > 12){
+							$this->leashOwner = null;
+						}elseif($dist > 4){
+							$pull = 0.08 * ($dist - 4);
+							$this->motionX += ($owner->x - $this->x) / $dist * $pull;
+							$this->motionZ += ($owner->z - $this->z) / $dist * $pull;
+							if($owner->y > $this->y + 1){
+								$this->motionY += 0.05;
+							}
+						}
+					}
+				}
 
 				$this->motionY -= $this->gravity;
 
