@@ -899,7 +899,7 @@ class JavaSession implements ChunkLoader{
 				}
 				continue;
 			}
-			static $melee = ["ender_dragon" => 10.0, "zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0]; //javaName => 伤害
+			static $melee = ["ender_dragon" => 10.0, "zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0, "phantom" => 6.0, "drowned" => 3.0]; //javaName => 伤害
 			//closed 实体的冷却表清理(spl_object_id 复用防错配)
 			if($entity->closed){
 				unset($this->mobAttackCd[$hid], $this->creeperFuse[$hid]);
@@ -3952,6 +3952,16 @@ class JavaSession implements ChunkLoader{
 		if($isMount and $this->sneaking and !($entity instanceof \pocketmine\entity\Boat)){
 			$this->openEntityStorage($entity);
 			return;
+		}
+		if($entity instanceof \pocketmine\entity\AbstractHorse and $this->ridingEid !== $targetEid){
+			if(!$entity->isTamed()){
+				$this->sendSystemChat("这匹马还没驯服(PE 端右键驯服/喂食)");
+				return;
+			}
+			if(!$entity->hasSaddle()){
+				$this->sendSystemChat("需要先装鞍才能骑乘");
+				return;
+			}
 		}
 		if(!$isMount){
 			return;

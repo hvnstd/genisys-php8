@@ -6,6 +6,8 @@ use pocketmine\entity\Ocelot;
 use pocketmine\entity\Pig;
 use pocketmine\entity\Sheep;
 use pocketmine\entity\Wolf;
+use pocketmine\entity\WanderingTrader;
+use pocketmine\entity\AbstractHorse;
 use pocketmine\math\Vector3;
 use pocketmine\entity\Entity;
 use pocketmine\entity\Cow;
@@ -46,8 +48,9 @@ class CowAI{
 		//$this->getLogger()->info("牛数量：".count($this->plugin->Cow));
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
 			foreach($level->getEntities() as $zo){
-				if(($zo::NETWORK_ID == Cow::NETWORK_ID) or ($zo::NETWORK_ID == Mooshroom::NETWORK_ID) or ($zo::NETWORK_ID == Pig::NETWORK_ID) or ($zo::NETWORK_ID == Sheep::NETWORK_ID) or
-					($zo::NETWORK_ID == Ocelot::NETWORK_ID) or ($zo::NETWORK_ID == Wolf::NETWORK_ID)){
+				if((($zo::NETWORK_ID == Cow::NETWORK_ID) or ($zo::NETWORK_ID == Mooshroom::NETWORK_ID) or ($zo::NETWORK_ID == Pig::NETWORK_ID) or ($zo::NETWORK_ID == Sheep::NETWORK_ID) or
+					($zo::NETWORK_ID == Ocelot::NETWORK_ID) or ($zo::NETWORK_ID == Wolf::NETWORK_ID) or ($zo instanceof WanderingTrader))
+					and !($zo instanceof AbstractHorse and $zo->getLinkedEntity() !== null)){
 					if($this->AIHolder->willMove($zo)){
 						if(!isset($this->AIHolder->Cow[$zo->getId()])){
 							$this->AIHolder->Cow[$zo->getId()] = array(
