@@ -28,7 +28,7 @@ use pocketmine\Worker;
 class MainLogger extends \AttachableThreadedLogger{
 	protected $logFile;
 	protected $logStream;
-	protected $shutdown;
+	protected $shutdown = false;
 	protected $logDebug;
 	private $logResource;
 	/** @var MainLogger */
@@ -195,6 +195,9 @@ class MainLogger extends \AttachableThreadedLogger{
 
 	public function shutdown(){
 		$this->shutdown = true;
+		$this->synchronized(function(){
+			$this->notify();
+		});
 	}
 
 	protected function send($message, $level, $prefix, $color){
@@ -236,7 +239,7 @@ class MainLogger extends \AttachableThreadedLogger{
 			echo $consoleColored . PHP_EOL;
 		}
 
-		if(isset($this->consoleCallback)){
+		if(isset($this->consoleCallback) and is_string($this->consoleCallback)){
 			call_user_func($this->consoleCallback);
 		}
 
@@ -244,16 +247,18 @@ class MainLogger extends \AttachableThreadedLogger{
 			$this->attachment->call($level, $message);
 		}
 
-		$this->logStream[] = date("Y-m-d", $now) . " " . $cleanMessage . "\n";
+		$line = date("Y-m-d", $now) . " " . $cleanMessage . "\n";
+		//shim 模式无写盘线程;真线程关机后写盘线程已退出,
+		//两种情况都直接同步落盘,否则日志进队列永不排空(丢失+内存泄漏)
+		if($this->shutdown or (!extension_loaded("pthreads") and !extension_loaded("pmmpthread"))){
+			file_put_contents($this->logFile, $line, FILE_APPEND);
+			return;
+		}
+		$this->logStream[] = $line;
 		if($this->logStream->count() === 1){
 			$this->synchronized(function(){
 				$this->notify();
 			});
-		}
-
-		//shim 模式(无线程)下没有写盘线程,直接同步落盘
-		if(!extension_loaded("pthreads") and !extension_loaded("pmmpthread")){
-			file_put_contents($this->logFile, date("Y-m-d", $now) . " " . $cleanMessage . "\n", FILE_APPEND);
 		}
 	}
 
@@ -292,7 +297,8 @@ class MainLogger extends \AttachableThreadedLogger{
 	}*/
 
 	public function run() : void{
-		$this->shutdown = false;
+		//不要在此重置 $shutdown:shutdown() 可能在线程被调度前就被调用
+		//(如扩展检查失败路径),重置会让写盘循环永不退出、join() 永久挂起
 		if($this->write){
 			//$this->logResource = file_put_contents($this->logFile, "a+b", FILE_APPEND);
 
@@ -322,6 +328,8 @@ class MainLogger extends \AttachableThreadedLogger{
 	}
 	
 	public function setConsoleCallback($callback){
-		$this->consoleCallback = $callback;
+		//consoleCallback 是 ThreadSafe 属性:Closure/对象 callable 存入会在
+		//真线程模式抛 NonThreadSafeValueError,只接受函数名字符串或 null
+		$this->consoleCallback = is_string($callback) ? $callback : null;
 	}
 }

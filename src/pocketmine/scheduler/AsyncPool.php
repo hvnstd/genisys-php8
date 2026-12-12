@@ -43,7 +43,9 @@ class AsyncPool{
 
 	public function __construct(Server $server, $size){
 		$this->server = $server;
-		$this->size = (int) $size;
+		//配置 async-workers<=0 或非数字时钳到 1:池大小 0 会让 submitTask 的
+		//mt_rand(0, -1) 在 PHP 8 直接抛 ValueError,整个异步子系统不可用
+		$this->size = max(1, (int) $size);
 
 		for($i = 0; $i < $this->size; ++$i){
 			$this->workerUsage[$i] = 0;
@@ -80,11 +82,23 @@ class AsyncPool{
 			throw new \InvalidArgumentException("Invalid worker $worker");
 		}
 
-		$this->tasks[$task->getTaskId()] = $task;
+		$this->ensureWorkerAlive($worker);
 
-		$this->workers[$worker]->stack($task);
-		$this->workerUsage[$worker]++;
+		$this->tasks[$task->getTaskId()] = $task;
 		$this->taskWorkers[$task->getTaskId()] = $worker;
+
+		try{
+			$this->workers[$worker]->stack($task);
+		}catch(\Throwable $e){
+			//stack 失败(worker 已终止等)必须回滚登记,否则任务永远留在池里:
+			//既不 finished 也不 terminated,collectTasks 永不回收,结果丢失且泄漏
+			unset($this->tasks[$task->getTaskId()]);
+			unset($this->taskWorkers[$task->getTaskId()]);
+			$task->setGarbage();
+			$this->server->getLogger()->logException($e);
+			return;
+		}
+		$this->workerUsage[$worker]++;
 	}
 
 	public function submitTask(AsyncTask $task){
@@ -102,6 +116,40 @@ class AsyncPool{
 		}
 
 		$this->submitTaskToWorker($task, $selectedWorker);
+	}
+
+	/**
+	 * worker 线程死亡恢复:真线程下 worker 因 fatal/OOM 终止后,
+	 * 旧实现从不替换,submitTask 还会因 usage 最低把新任务继续塞给死 worker,
+	 * 任务全部丢失、区块生成停摆。检测到终止即原地重生同编号 worker,
+	 * 其上未完成的任务重投到新 worker(任务 run() 会重置状态标志;
+	 * 区块生成/FileWrite/压缩均为幂等,重复执行的副作用可接受,
+	 * 远好于结果永不交付)。shim 下 isTerminated 恒 false,此路径不触发。
+	 * 注意:重生 worker 的 thread store 为空,GenerationTask 会以 state=false
+	 * 完成并触发 Level::registerGenerator() 自愈重注册。
+	 */
+	private function ensureWorkerAlive($worker){
+		if(!isset($this->workers[$worker]) or !$this->workers[$worker]->isTerminated()){
+			return;
+		}
+		$this->server->getLogger()->critical("Asynchronous worker #" . ($worker + 1) . " terminated unexpectedly, respawning");
+		$orphans = [];
+		foreach($this->taskWorkers as $taskId => $w){
+			if($w === $worker and isset($this->tasks[$taskId]) and !$this->tasks[$taskId]->isFinished()){
+				$orphans[] = $this->tasks[$taskId];
+			}
+		}
+		$this->workers[$worker] = new AsyncWorker($this->server->getLogger(), $worker + 1);
+		$this->workers[$worker]->setClassLoader($this->server->getLoader());
+		$this->workers[$worker]->start();
+		foreach($orphans as $task){
+			try{
+				$this->workers[$worker]->stack($task);
+			}catch(\Throwable $e){
+				$this->server->getLogger()->logException($e);
+				$this->removeTask($task, true);
+			}
+		}
 	}
 
 	/**
@@ -143,7 +191,10 @@ class AsyncPool{
 	 */
 	public function removeTasks(){
 		foreach($this->tasks as $task){
-			if(!$task->isRunning()){
+			//只取消尚未跑完的:已完成的任务 isRunning 同样为 false,
+			//旧实现无差别 cancelRun 会让下面 deliverCompletion 跳过交付,
+			//关机时区块生成/压缩结果被白白丢弃,与本方法注释承诺相反
+			if(!$task->isRunning() and !$task->isFinished()){
 				$task->cancelRun();
 			}
 		}
@@ -159,9 +210,7 @@ class AsyncPool{
 					$task->cancelRun();
 				}
 				if($task->isFinished() and !$task->isCrashed()){
-					if(!$task->hasCancelledRun()){
-						$task->onCompletion($this->server);
-					}
+					$this->deliverCompletion($task);
 					$this->removeTask($task);
 				}elseif($task->isTerminated() or $task->isCrashed()){
 					if($task->isCrashed() and !$task->hasLoggedException()){
@@ -196,15 +245,39 @@ class AsyncPool{
 		$this->tasks = [];
 	}
 
+	/**
+	 * onCompletion 异常隔离:旧实现直接调用,回调抛异常时任务永不移除,
+	 * 每 tick 重复触发 onCompletion(副作用重复执行)且 collectTasks 后续任务全被拖住。
+	 */
+	private function deliverCompletion(AsyncTask $task){
+		if($task->hasCancelledRun()){
+			return;
+		}
+		try{
+			$task->onCompletion($this->server);
+		}catch(\Throwable $e){
+			$this->server->getLogger()->logException($e);
+		}
+	}
+
 	public function collectTasks(){
 		Timings::$schedulerAsyncTimer->startTiming();
+		try{
+			$this->collectTasksInternal();
+		}finally{
+			Timings::$schedulerAsyncTimer->stopTiming();
+		}
+	}
+
+	private function collectTasksInternal(){
+		for($i = 0; $i < $this->size; ++$i){
+			$this->ensureWorkerAlive($i);
+		}
 
 		foreach(array_values($this->tasks) as $task){
 			if($task->isFinished() and !$task->isRunning() and !$task->isCrashed()){
 
-				if(!$task->hasCancelledRun()){
-					$task->onCompletion($this->server);
-				}
+				$this->deliverCompletion($task);
 
 				$this->removeTask($task);
 			}elseif(!$task->isRunning() and ($task->isTerminated() or $task->isCrashed())){
@@ -215,7 +288,5 @@ class AsyncPool{
 				$this->removeTask($task, true);
 			}
 		}
-
-		Timings::$schedulerAsyncTimer->stopTiming();
 	}
 }

@@ -83,6 +83,9 @@ class FileWriteTask extends AsyncTask{
 			$written += $result;
 		}
 		fflush($handle);
+		if(function_exists("fsync")){
+			@fsync($handle); //rename 前落盘,防崩溃后新文件内容为空
+		}
 		fclose($handle);
 
 		if(@rename($tmp, $path)){
