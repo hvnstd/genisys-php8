@@ -2,11 +2,15 @@
 
 ## 仓库是什么
 
-Genisys 0.14.x(RevivalTeam fork 的 `0.14x` 分支,上游最后提交 2019-07)——Minecraft: Pocket Edition 服务端,PocketMine-MP 的分支。本工作区是通过 gh-proxy.org 下载的源码快照:**没有 `.git`、没有 Composer**,文件本身即唯一真源。重新拉取用:
+Genisys 0.14.x(RevivalTeam fork 的 `0.14x` 分支,上游最后提交 2019-07)——Minecraft: Pocket Edition 服务端,PocketMine-MP 的分支。已移植到 PHP 8 并内置 Java 1.19.2 互通层。本仓库是 git 仓库(无 Composer,自带 ClassLoader);`src/` 是唯一活代码。
 
-```
-https://gh-proxy.org/https://github.com/RevivalTeam/Genisys0.14/archive/refs/heads/0.14x.zip
-```
+## 内容与载体规则(2026-12-12 第一批回移植后)
+
+- **canonical = 服务器内容集**:不是 0.14 也不是 1.19。同一物品/方块/实体,PE 端看替身(借贴图/id/meta+改名),Java 端看真身,数值行为服务端权威。双端公平:Java 端不能有 PE 端做不到的机制优势(攻击冷却/距离、移动校验已按此收紧)。
+- **canonical 物品 ID 段**:1001–1011 已占(下界合金锭/碎片/剑/锹/镐/斧/锄/头盔/胸甲/护腿/靴子),服务端背包/容器/存档存 canonical ID;PE 线缆在 `BinaryStream::putSlot/getSlot` 单点换替身+NBT 标记 `genisys_item`。新 canonical 物品从 1012 起追加,先在此登记。
+- **方块载体分配只追加不改**(改分配=破坏已有存档):注册表 `src/pocketmine/block/BlockCarrier.php`,meta 0 永远留载体本体;已分配混凝土(圆石 meta1-15+砖块 meta1)、混凝土粉末(沙砾 meta1-15+沙子 meta2)、远古残骸 49:1、下界合金块 42:1、锻造台 58:1;预留段见注册表注释。载体 meta 的 PE 客户端渲染未经真机验证,清单 `docs/block-carrier-probe.md`,启用新段前先探活。
+- **实体借模型**:`JavaEntityMap::CLASS_MAP` 以实体类为键(变体借 PE 模型、Java 显示真身);新实体加一行,不要再往 PE_NETWORK id 表里塞变体。
+- 鉴权:项目决定不需要,不要实现登录鉴权/白名单类功能。
 
 ## BigBrother 参考实现与当前兼容层审计(2026-11-14)
 
@@ -30,10 +34,9 @@ BigBrother 对照确认仍值得后续补的协议行为(不阻塞基本生存):
 - `src/synapse/` — Synapse 多服桥接客户端
 - `bin/php/` — **唯一运行时:PHP 8.5.0 ZTS x64**(PM5 官方构建,2025-12,vs22),自带 **pmmpthread 6.3.0**、yaml、sockets、sqlite3、curl、openssl、mbstring,真线程;`php.ini` 已设 `error_reporting=E_ALL & ~E_DEPRECATED`(弃用通知不刷屏)。旧的 8.6 NTS 与 8.3 ZTS 已按用户要求移除
 - `src/pocketmine/compat/` — 并发兼容层:`pmmpthread-adapter.php`(真线程:全局 Threaded/Volatile/Collectable/Thread/Worker/ThreadedLogger 家族 + PTHREADS_* 常量桥 + autoload 桥)与 `pthreads-shim.php`(NTS 单线程模拟,已无对应运行时,保留备用)、`yaml-polyfill.php`(Spyc,zts85 自带 yaml 用不到)
-- `src.bak/` — 兼容移植前的 0.14.x 原始快照(对照用)
-- `src.bak-shim/` — NTS shim 移植完成态快照(pmmpthread 迁移前的回滚点)
+- `src.bak/`、`src.bak-shim/`、`pm5/` — 历史对照快照/PM5 参考树,**正在被仓库优化包移除**;本文按移除后状态写:移除后仓库只有 `src/` 一棵源码树。不要在其上开发、不要引用其类、不要把新文件放进去;若你看到它们还在,是移除尚未合并,不是它们恢复了地位
 - `tools-port/` — 移植用的批量修复/扫描脚本(scan、fix-braces、fix-backticks、fix-nullable、fix-rtc、fix-shifts 系)
-- `tests/ci.sh` — 唯一的测试脚本:全量 `php -l` lint + 启动冒烟测试(向进程 stdin 喂 `version/ms/stop`,期望产出 phar);bash/Linux 向,Windows 上手动等价执行
+- `tests/ci.sh` — lint `src/` + 隔离目录冒烟启动(可用 `PHP_BIN` 指定 PHP);离线回归在 `tools-port/test-*.php`(codec/framing/chunk/known-bugs/entity-map 等),GitHub Actions 跑 lint+离线测试
 
 ## 常用命令(Windows)
 
@@ -85,7 +88,7 @@ Get-ChildItem -Recurse -Filter *.php src | ForEach-Object { bin\php\php.exe -l $
 - 服务器端口在 `server.properties` 的 `server-port`(mac 本地 27557;FRP 开启时由 `genisys.yml` 的 `frp.pe-udp-port`/`frp.rak-port` 分别控制实际监听/对外宣告)。**FRP 内网穿透教训**:RakNet 握手包内嵌端口号,FRP remote_port 与 local 端口**必须一致**,否则能 ping 通但连不上;macOS 内核 UDP socket 卡死(无进程持有、SO_REUSEADDR/REUSEPORT 均无效)只能重启系统清除
 - **工具脚本教训**:tools-port 的批量脚本用 str_replace 时 replacement 里 `\$` 会插入字面反斜杠(str_replace 不解释转义),曾造成 `$this->x` 变 `this->x` 的大面积语法破坏,靠 fix-shifts3 + 手工修复恢复;写批量脚本前先想清楚转义
 - 日志:MainLogger 真线程写盘循环恢复(原生 run);"Done (x.xxxs)!" 是启动成功标志
-- 已知遗留:`SynapseClient::isGarbage` 缺 return(synapse 默认关闭,未触发);RCON `continue` targeting switch 警告(无害)
+- 2026-12-12 全仓审计修复已合入(传输限流、区块序列化、PE 事务、持久化、JavaSession 生命周期/玩家数据持久化/容器锁、RCON 重写等);鉴权类发现按项目决定忽略
 
 ### Java 互通层(PE 0.14 ↔ Java 1.19.2,mac shim 架构下验证通过)
 
@@ -128,13 +131,13 @@ Get-ChildItem -Recurse -Filter *.php src | ForEach-Object { bin\php\php.exe -l $
 - 床:夜晚右键 → `Level::setTime(TIME_SUNRISE)` 跳黎明(时间 0x5c 自动双端同步);白天提示
 - 按钮:按下 1 秒后自动回弹(pendingButtons 队列)
 - 酿造台:windowId=4(menu type 10),5 槽从 PE tile 读入/关闭写回
-- 附魔台/铁砧:windowId=5/6(menu type 12/7),临时槽 + 关闭退回背包(附魔/改名逻辑未接,物品不丢)
+- 附魔台/铁砧:windowId=5/6(menu type 12/7),临时槽 + 关闭退回背包
 - 坐船:use_entity(0x10)interact 目标为 Boat → set_passengers(0x57) + 每 2 tick teleport(0x66)钉在船上;steer_vehicle(0x1f)flags bit1(unmount)= 下船
 
 **第四批(功能补完)**:
 - 物品 NBT:`writeSlot` 支持 `$item[2] = ["ench"=>[[javaId,lvl],...], "name"=>...]` → Enchantments(1.19.2 字段名,1.20.5 才改)/display.Name JSON;NBT 跟随 slot 数组自动移动(合并逻辑只看 [0][1] 不受影响)
 - 铁砧改名:name_item(0x23)收名字 → 点击输出槽(slot 2)给带 display.Name NBT 的物品;openAnvil 时清 anvilName
-- 附魔台附魔:enchant_item(0xa)→ rollEnchantment(按物品类别选附魔池,option 0-2 = I-III)+ 扣 15 exp(addExp 支持负数 clamp 0)
+- 附魔台附魔(2026-12-12 真实现):enchant_item(0xa)→ 按书架数算三档成本、核心 Enchantment 系统真实抽取、扣等级+青金石,写回 NBT 双端一致;旧 rollEnchantment 写死池子已删
 - PE 眼里坐船:SetEntityLinkPacket(from=Java 玩家 peEntityId, to=船, TYPE_RIDE/TYPE_REMOVE)随 mount/dismount 广播
 - 拉杆/按钮驱动 PE 红石:interactPeBlock 翻 meta 后用 `$level->getBlock(pos)` 拿定位块调 `Lever::activate()/deactivate()`(Block::get 出来的块没有 level/位置,不能用);按钮再 scheduleUpdate(40)
 - Java 攻 PE 怪伤害按手持武器(钻石剑 7/铁 6/石 5/木金 4/斧 3/镐铲 2/空手 1)

@@ -102,10 +102,10 @@ UUID (16 bytes, binary)
 Username (String)
 Properties count (VarInt) — 离线模式为 0
 [per property: Name(String) + Value(String) + Signature(Optional String)]
-Strict Error Handling (Boolean) — 1.19.2 新增字段
 ```
 
-> ⚠️ 缺少 `strictErrorHandling` 会导致 1.19.2 客户端协议解析错误。
+> ⚠️ `strictErrorHandling` 是 1.19.3 (protocol 761) 才引入的字段，1.19.2 (760) **没有**。
+> 多写这 1 字节会导致客户端报 "found 1 bytes extra whilst reading packet 2" 直接断开。当前实现不写它。
 
 ### 3.2 Join Game / Login (0x25, play→client)
 
@@ -176,8 +176,8 @@ Dismount Vehicle (Boolean)
 Chunk X (Int)
 Chunk Z (Int)
 Heightmaps (NBT compound):
-  MOTION_BLOCKING (Long Array, 256 entries)
-  WORLD_SURFACE (Long Array, 256 entries)
+  MOTION_BLOCKING (Long Array, 32 longs: 256 列 × 8 bit 打包, 8 列/long)
+  WORLD_SURFACE (同上)
 Chunk Data length + data (VarInt + Byte Array):
   — 每个 Section (16×16×16) 按 y=0..7 顺序:
     Block Count (Short)
@@ -185,7 +185,7 @@ Chunk Data length + data (VarInt + Byte Array):
       Single value (1 unique state):
         Bits Per Entry (UByte) = 0
         Paletted Entry (VarInt)
-        **无 trailing padding byte** (1.21.5+ 才加)
+        Data Array Length (VarInt) = 0 — 零长 long 数组的长度前缀, 必须写
       Multiple values:
         Bits Per Entry (UByte)
         Palette length (VarInt)
@@ -195,7 +195,7 @@ Chunk Data length + data (VarInt + Byte Array):
       Single biome:
         Bits Per Entry (UByte) = 0
         Biome ID (VarInt)
-        **无 trailing padding byte**
+        Data Array Length (VarInt) = 0 — 同上, 必须写
       Multiple biomes:
         Bits Per Entry (UByte, 1-6)
         Palette entries
@@ -210,8 +210,9 @@ Sky Light (per-section array, VarInt count + Byte Array[])
 Block Light (per-section array, VarInt count + Byte Array[])
 ```
 
-> ⚠️ **Single Value 容器没有 trailing padding byte**。这是 1.21.5 才加的。
-> 多发 1 字节 padding 会导致客户端解析错位 → 区块丢弃，卡加载界面。
+> ⚠️ **Single Value 容器仍有 Data Array 长度字段 (VarInt 0)**。少写这个 VarInt 会使客户端
+> 从 section 开始错位 → IndexOutOfBoundsException、区块丢弃、玩家掉虚空 (实测教训)。
+> 不要与 1.21.5+ 的 trailing padding 混淆, 760 没有那个 padding, 但长度前缀一直都在。
 > 影响范围：`JavaChunkSerializer::serialize()` 和 `JavaChunkSerializer::serializeEmpty()`。
 
 ### 3.6 Chat Message (0x05, C→S)
@@ -315,7 +316,7 @@ Java 1.19.2 实体元数据格式：
 
 ```
 Entity ID (VarInt)
-Metadata Items (VarInt count):
+Metadata Items (无 count 前缀, 以 0xFF 字节结束):
   Index (UByte)
   Type (VarInt, 使用以下映射):
     0 = Byte
@@ -330,7 +331,11 @@ Metadata Items (VarInt count):
     9 = OptPosition (Optional Position)
     10 = OptVarInt
     11 = OptUUID (Optional UUID)
+    12 = OptBlockID (Boolean + 可选 VarInt)
+    13 = NBT
+    18 = Pose (VarInt: standing=0, sneaking=5, ...)
   Value (根据类型)
+0xFF (结束标记)
 ```
 
 **JavaSession 必须发送的实体元数据项：**
@@ -338,17 +343,17 @@ Metadata Items (VarInt count):
 | 实体类型 | Index | 字段 | 说明 |
 |---------|-------|------|------|
 | 所有实体 | 0 | Byte | Flags（on_fire/sneaking/sprinting等）|
-| 玩家 | 1 | OptUUID | 皮肤 UUID |
-| 玩家 | 2 | OptUsername | 皮肤名称 |
-| 所有实体 | 7 | Float | 健康值/生命值 |
+| 玩家 | 6 | Pose | 姿态（standing=0/sneaking=5）|
+| 生物 | 9 | Float | 健康值/生命值 |
 | 物品实体 | 8 | Slot | 物品堆栈 |
+| 玩家 | 15 | Float | 吸收心（图腾触发时发, 到期清除待真机验证）|
 
 ---
 
 ## 6. 区块光照格式 (1.19.2)
 
 - Light section 数量 = block sections + 2 = 10
-- Sky Light Mask / Block Light Mask: 10 个 Long (每个 Long 64 bit，共 640 bit)
+- Sky Light Mask / Block Light Mask: BitSet 格式 (VarInt long 数 + longs), 本实现 10 个 light section 用 1 个 long 的低 10 位表示
 - 每个 section 的 skyLight / blockLight: 2048 bytes (128 列 × 16 层)
 - `emptySkyLightMask` 和 `emptyBlockLightMask` 表示哪些 section 为空（客户端跳过解析）
 - 空区块的 skyLight 用 `0xFF` 填充 2048 bytes
@@ -384,9 +389,9 @@ Registry codec 必须包含以下三个注册表：
 ```
 Node Count (VarInt) = 1
 Node 0 (Root):
-  Flags (Byte) = 0x00 (root, 无类型, 无子节点)
+  Flags (Byte) = 0x00 (root, 无类型, 无子节点, 无 redirect 位)
   Children Count (VarInt) = 0
-  Redirect Node Index (VarInt) = 0
+  (Redirect Node Index 仅在 flags 的 redirect 位 0x08 置位时才写, 本实现不写)
 Root Index (VarInt) = 0
 ```
 
@@ -400,10 +405,10 @@ Root Index (VarInt) = 0
 |------|---------|---------|
 | duplicate case 0x23 | 2026-11-07 | 改为 case 0x2f arm_animation + 新增缺失 handlers |
 | respawn 包字段错误 | 2026-11-07 | 改用 VarInt dimension + 补全 9 字段 |
-| chunk palette 多写 padding | 2026-11-07 | 去掉单值容器的 trailing padding byte |
+| chunk 单值容器缺长度前缀 | 2026-11-14 | 补 Data Array Length VarInt(0), 见 3.5 |
 | chat_message 字段未消费 | 2026-11-07 | 读完所有签名/时间戳字段 |
 | chat_command 字段未消费 | 2026-11-07 | 同上 |
-| Login Success 缺少 strictErrorHandling | 2026-11-07 | 追加 writeBool(false) |
+| Login Success 多写 strictErrorHandling | 2026-12-12 文档修正 | 该字段 761 才有, 760 不写; 旧文档写反了 |
 | 缺少 should_display_chat_preview | 2026-11-07 | 发送 0x4e |
 | animation 包 entity_id 类型 | 2026-11-07 | writeUByte → writeVarInt |
 
@@ -421,7 +426,7 @@ Root Index (VarInt) = 0
 ## 10. 离线模式注意事项
 
 - Login Success 的 `properties` 为空数组
-- `strictErrorHandling` = `false`
+- Login Success 不写 `strictErrorHandling` (761 才引入, 见 3.1)
 - `encryption_begin` 不发送（离线模式不需要加密）
 - chat_message / chat_command 的签名字段客户端会发送空值，服务端必须消费但不校验
 - UUID 使用 `md5("OfflinePlayer:" . lowercase_username)` 或客户端提供的 UUID
