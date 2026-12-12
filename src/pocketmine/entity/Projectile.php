@@ -44,6 +44,11 @@ abstract class Projectile extends Entity{
 
 	public $hadCollision = false;
 
+	/** 命中时附加的效果(流浪者的迟缓箭等);null 表示无 */
+	public $hitEffectId = null;
+	public $hitEffectDuration = 0;
+	public $hitEffectAmplifier = 0;
+
 	public function __construct(FullChunk $chunk, CompoundTag $nbt, ?Entity $shootingEntity = null){
 		$this->shootingEntity = $shootingEntity;
 		if($shootingEntity !== null){
@@ -153,6 +158,9 @@ abstract class Projectile extends Entity{
 
 					if($movingObjectPosition->entityHit->attack($ev->getFinalDamage(), $ev) === true){
 						$ev->useArmors();
+						if($this->hitEffectId !== null and $movingObjectPosition->entityHit->isAlive()){
+							$movingObjectPosition->entityHit->addEffect(Effect::getEffect($this->hitEffectId)->setAmplifier($this->hitEffectAmplifier)->setDuration($this->hitEffectDuration));
+						}
 					}
 
 					$this->hadCollision = true;

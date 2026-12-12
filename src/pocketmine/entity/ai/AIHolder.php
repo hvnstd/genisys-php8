@@ -37,6 +37,11 @@ use pocketmine\entity\Cow;
 use pocketmine\entity\Pig;
 use pocketmine\entity\Sheep;
 use pocketmine\entity\Chicken;
+use pocketmine\entity\Witch;
+use pocketmine\entity\WitherSkeleton;
+use pocketmine\entity\Stray;
+use pocketmine\entity\Husk;
+use pocketmine\level\generator\biome\Biome;
 
 class AIHolder{
 	public $ZombieAI;
@@ -49,6 +54,7 @@ class AIHolder{
 	public $IronGolemAI;
 	public $SnowGolemAI;
 	public $PigZombieAI;
+	public $WitchAI;
 
 	public $zombie = [];
 	public $Creeper = [];
@@ -60,6 +66,7 @@ class AIHolder{
 	public $irongolem = [];
 	public $snowgolem = [];
 	public $pigzombie = [];
+	public $Witch = [];
 
 
 	public $birth_r = 30;
@@ -100,6 +107,7 @@ class AIHolder{
 		$this->SkeletonAI = new SkeletonAI($this);
 
 		$this->IronGolemAI = new IronGolemAI($this);
+		$this->WitchAI = new WitchAI($this);
 		//$this->PigZombieAI = new PigZombieAI($this);
 	}
 
@@ -224,6 +232,46 @@ class AIHolder{
 		$zo->setHealth($health);
 		$zo->spawnToAll();
 		//$this->getLogger()->info("生成了一只骷髅弓箭手");
+	}
+
+	public function spawnWitch(Position $pos, $maxHealth = 26, $health = 26){
+		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$nbt = $this->getNBT();
+		$zo = new Witch($chunk, $nbt);
+		$zo->setPosition($pos);
+		$zo->setMaxHealth($maxHealth);
+		$zo->setHealth($health);
+		$zo->spawnToAll();
+	}
+
+	public function spawnWitherSkeleton(Position $pos, $maxHealth = 20, $health = 20){
+		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$nbt = $this->getNBT();
+		$zo = new WitherSkeleton($chunk, $nbt);
+		$zo->setPosition($pos);
+		$zo->setMaxHealth($maxHealth);
+		$zo->setHealth($health);
+		$zo->spawnToAll();
+	}
+
+	public function spawnStray(Position $pos, $maxHealth = 20, $health = 20){
+		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$nbt = $this->getNBT();
+		$zo = new Stray($chunk, $nbt);
+		$zo->setPosition($pos);
+		$zo->setMaxHealth($maxHealth);
+		$zo->setHealth($health);
+		$zo->spawnToAll();
+	}
+
+	public function spawnHusk(Position $pos, $maxHealth = 20, $health = 20){
+		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$nbt = $this->getNBT();
+		$zo = new Husk($chunk, $nbt);
+		$zo->setPosition($pos);
+		$zo->setMaxHealth($maxHealth);
+		$zo->setHealth($health);
+		$zo->spawnToAll();
 	}
 
 	/**
@@ -494,7 +542,7 @@ class AIHolder{
 		foreach($this->getServer()->getLevels() as $level){
 			foreach($level->getEntities() as $entity){
 				if($entity instanceof Zombie or $entity instanceof Creeper or $entity instanceof Skeleton or $entity instanceof Cow or $entity instanceof Pig or $entity instanceof Sheep or $entity
-					instanceof Chicken or $entity instanceof Mooshroom or $entity instanceof Ocelot or $entity instanceof Wolf or $entity instanceof PigZombie
+					instanceof Chicken or $entity instanceof Witch or $entity instanceof Mooshroom or $entity instanceof Ocelot or $entity instanceof Wolf or $entity instanceof PigZombie
 				){
 					if(count($entity->getViewers()) != 0){
 						if($entity instanceof Zombie or $entity instanceof PigZombie){
@@ -503,6 +551,8 @@ class AIHolder{
 							$array = &$this->Creeper;
 						}elseif($entity instanceof Skeleton){
 							$array = &$this->Skeleton;
+						}elseif($entity instanceof Witch){
+							$array = &$this->Witch;
 						}elseif($entity instanceof Cow or $entity instanceof Mooshroom or $entity instanceof Pig or $entity instanceof Sheep or $entity instanceof Ocelot or $entity instanceof Wolf){
 							$array = &$this->Cow;
 						}elseif($entity instanceof Pig){
@@ -854,6 +904,12 @@ class AIHolder{
 				unset($this->Creeper[$eid]);
 			}
 		}
+		if($entity instanceof Witch){
+			$eid = $entity->getID();
+			if(isset($this->Witch[$eid])){
+				unset($this->Witch[$eid]);
+			}
+		}
 	}
 
 	/**
@@ -896,7 +952,12 @@ class AIHolder{
 
 							$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Zombie::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
 							if(!$ev->isCancelled()){
-								$this->spawnZombie($ev->getPosition());
+								//沙漠生物群系:大部分僵尸生成位改为尸壳(原版)
+								if($level->getBiomeId((int) $v3->x, (int) $v3->z) == Biome::DESERT and mt_rand(0, 9) < 7){
+									$this->spawnHusk($ev->getPosition());
+								}else{
+									$this->spawnZombie($ev->getPosition());
+								}
 							}
 							//$this->server->getLogger()->info("生成1僵尸");
 						}
@@ -911,6 +972,44 @@ class AIHolder{
 								$this->spawnCow($ev->getPosition());
 							}
 							//$this->server->getLogger()->info("生成1牛");
+						}
+
+						//女巫 / 凋灵骷髅 / 流浪者:低概率自然生成(每 45 秒每玩家一次判定)
+						$pos = new Position($v3->x, $v3->y, $v3->z, $level);
+						if($level->getDimension() == Level::DIMENSION_NETHER){
+							//下界(要塞区域未单独识别,先用全下界低概率):凋灵骷髅
+							$witherCount = 0;
+							foreach($level->getEntities() as $zo){
+								if($zo instanceof WitherSkeleton) $witherCount++;
+							}
+							if($witherCount < 5 and mt_rand(0, 3) == 0){
+								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Skeleton::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+								if(!$ev->isCancelled()){
+									$this->spawnWitherSkeleton($ev->getPosition());
+								}
+							}
+						}elseif($level->getTime() >= 13500){
+							$biomeId = $level->getBiomeId((int) $v3->x, (int) $v3->z);
+							$witchCount = 0;
+							$strayCount = 0;
+							foreach($level->getEntities() as $zo){
+								if($zo instanceof Witch) $witchCount++;
+								if($zo instanceof Stray) $strayCount++;
+							}
+							//女巫:沼泽较高概率,其他生物群系夜晚低概率
+							$witchChance = ($biomeId == Biome::SWAMP) ? 3 : 20;
+							if($witchCount < 3 and mt_rand(1, $witchChance) == 1){
+								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Witch::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+								if(!$ev->isCancelled()){
+									$this->spawnWitch($ev->getPosition());
+								}
+							}elseif($biomeId == Biome::ICE_PLAINS and $strayCount < 5 and mt_rand(0, 2) == 0){
+								//流浪者:冰原夜晚
+								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Skeleton::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+								if(!$ev->isCancelled()){
+									$this->spawnStray($ev->getPosition());
+								}
+							}
 						}
 						break;
 					}

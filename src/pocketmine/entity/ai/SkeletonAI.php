@@ -8,6 +8,10 @@ use pocketmine\math\Vector3;
 use pocketmine\math\Vector2;
 use pocketmine\entity\Entity;
 use pocketmine\entity\Skeleton;
+use pocketmine\entity\WitherSkeleton;
+use pocketmine\entity\Stray;
+use pocketmine\entity\Effect;
+use pocketmine\event\entity\EntityDamageByEntityEvent;
 use pocketmine\scheduler\CallbackTask;
 use pocketmine\network\protocol\SetEntityMotionPacket;
 use pocketmine\event\entity\EntityDamageEvent;
@@ -467,6 +471,17 @@ class SkeletonAI{
 								$p = $this->AIHolder->getServer()->getPlayer($zom['IsChasing']);
 								if ($p instanceof Player) {
 									$zom['shoot'] = $zom['shoot'] -1;
+									if ($zo instanceof WitherSkeleton) {
+										//凋灵骷髅:石剑近战,不射箭;命中附加凋零(原版 10 秒)
+										if ($zom['shoot'] <= 0 and $p->distance($pos) <= 2 and $p->isSurvival()) {
+											$zom['shoot'] = 20;
+											$damage = $this->AIHolder->getPlayerDamage($p, 5);
+											$p->attack($damage, new EntityDamageByEntityEvent($zo, $p, EntityDamageEvent::CAUSE_ENTITY_ATTACK, $damage));
+											if ($p->isAlive()) {
+												$p->addEffect(Effect::getEffect(Effect::WITHER)->setAmplifier(0)->setDuration(10 * 20));
+											}
+										}
+									} else
 									if ($zom['shoot'] <= 0) {
 										//boom
 									   $zom['shoot'] = 20;
@@ -501,6 +516,12 @@ class SkeletonAI{
 									   
 								 //$ev = new EntityShootBowEvent($this, $bow, Entity::createEntity("Arrow", $this->chunk, $nbt, $this), $f);
 									$ev = new EntityShootBowEvent($zo, new ITEM(262,0), Entity::createEntity("Arrow", $chunk, $nbt2, $zo), $f);
+									if ($zo instanceof Stray and $ev->getProjectile() !== null) {
+										//流浪者:迟缓之箭,命中附加迟缓 30 秒(原版)
+										$ev->getProjectile()->hitEffectId = Effect::SLOWNESS;
+										$ev->getProjectile()->hitEffectDuration = 30 * 20;
+										$ev->getProjectile()->hitEffectAmplifier = 0;
+									}
 									   
 									}
 									
@@ -580,7 +601,7 @@ class SkeletonAI{
 	public function SkeletonFire() {
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
 			foreach ($level->getEntities() as $zo){
-				if ($zo instanceof Skeleton) {
+				if ($zo instanceof Skeleton and !($zo instanceof WitherSkeleton)) { //凋灵骷髅免疫火焰/日晒
 					//var_dump($p->getLevel()->getTime());
 					/* Don't use time directly
 					 * Instead, get remainder of current time divided by 24,000

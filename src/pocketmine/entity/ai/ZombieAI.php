@@ -9,6 +9,8 @@ use pocketmine\math\Vector3;
 use pocketmine\math\Vector2;
 use pocketmine\entity\Entity;
 use pocketmine\entity\Zombie;
+use pocketmine\entity\Husk;
+use pocketmine\entity\Effect;
 use pocketmine\scheduler\CallbackTask;
 use pocketmine\network\protocol\SetEntityMotionPacket;
 use pocketmine\event\entity\EntityDamageEvent;
@@ -477,6 +479,9 @@ $xxx =0;$zzz=0;
 												$damage = $this->AIHolder->getPlayerDamage($p, $zoDamage);
 												//echo $zoDamage."-".$damage."\n";
 												$p->attack($damage, new EntityDamageByEntityEvent($zo,$p,EntityDamageEvent::CAUSE_ENTITY_ATTACK,$damage));
+												if ($zo instanceof Husk and $p->isAlive()) { //尸壳命中附加饥饿(原版 7 秒)
+													$p->addEffect(Effect::getEffect(Effect::HUNGER)->setAmplifier(0)->setDuration(7 * 20));
+												}
 											}
 										}
 									}
@@ -527,7 +532,7 @@ $xxx =0;$zzz=0;
 	public function ZombieFire() {
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
 			foreach ($level->getEntities() as $zo){
-				if ($zo::NETWORK_ID == Zombie::NETWORK_ID) {
+				if ($zo::NETWORK_ID == Zombie::NETWORK_ID and !($zo instanceof Husk)) { //尸壳白天不燃烧
 					//var_dump($p->getLevel()->getTime());
 					/* Don't use time directly
 					 * Instead, get remainder of current time divided by 24,000
