@@ -67,12 +67,19 @@ namespace{
 			continue;
 		}
 		$scanned++;
-		check("$class($networkId) 类键=" . (JavaEntityMap::CLASS_MAP[$class] ?? "null") . " id键=" . (JavaEntityMap::PE_NETWORK[$networkId] ?? "null"),
-			(JavaEntityMap::CLASS_MAP[$class] ?? null) === (JavaEntityMap::PE_NETWORK[$networkId] ?? null)
-			and (JavaEntityMap::CLASS_MAP[$class] ?? null) !== null);
+		//借模型变体:类键是真身,id键是借的本体,预期不一致
+		$variants = [
+			"pocketmine\\entity\\WitherSkeleton" => "wither_skeleton",
+			"pocketmine\\entity\\Stray" => "stray",
+			"pocketmine\\entity\\Husk" => "husk",
+		];
+		$expected = $variants[$class] ?? (JavaEntityMap::PE_NETWORK[$networkId] ?? null);
+		check("$class($networkId) 类键=" . (JavaEntityMap::CLASS_MAP[$class] ?? "null") . " 期望=" . ($expected ?? "null"),
+			(JavaEntityMap::CLASS_MAP[$class] ?? null) === $expected
+			and $expected !== null);
 	}
-	check("扫描到 43 个已映射实体类", $scanned === 43);
-	check("CLASS_MAP 共 43 条", count(JavaEntityMap::CLASS_MAP) === 43);
+	check("扫描到 47 个已映射实体类", $scanned === 47);
+	check("CLASS_MAP 共 47 条", count(JavaEntityMap::CLASS_MAP) === 47);
 	check("PE_NETWORK 共 44 条(含女巫死映射 45)", count(JavaEntityMap::PE_NETWORK) === 44
 		and JavaEntityMap::PE_NETWORK[45] === "witch");
 

@@ -1,5 +1,6 @@
 <?php
 
+require __DIR__ . "/../src/pocketmine/block/BlockCarrier.php";
 require __DIR__ . "/../src/pocketmine/network/java/JavaBinaryStream.php";
 require __DIR__ . "/../src/pocketmine/network/java/JavaNbt.php";
 require __DIR__ . "/../src/pocketmine/network/java/JavaCodec.php";
