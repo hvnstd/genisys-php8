@@ -1,5 +1,21 @@
 <?php
 
+/*
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
 namespace pocketmine\block;
 
 use pocketmine\math\Vector3;
@@ -236,6 +252,8 @@ class BlockCarrier{
 		self::add("conduit", 45, 9, "Conduit");
 		self::add("scaffolding", 45, 10, "Scaffolding");
 		self::add("powder_snow", 45, 11, "Powder Snow");
+		//龙蛋:末地石 meta 1 载体(PE 无龙蛋方块 id;避开黑曜石 49:1 已被远古残骸占用)
+		self::add("dragon_egg", 121 /*END_STONE*/, 1, "Dragon Egg");
 	}
 
 	/**

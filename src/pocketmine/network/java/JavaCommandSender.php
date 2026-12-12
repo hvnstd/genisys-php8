@@ -1,6 +1,23 @@
 <?php
 
 /*
+ * Java Edition interop layer.
+ *
+ * Architecture adapted from BigBrother by shoghicp (Shoghi Cervantes),
+ * a PocketMine plugin that lets Java Edition clients join PocketMine
+ * servers, licensed under the GNU Lesser General Public License v3
+ * (LGPL-3.0). This implementation is a rewrite for Genisys (MCPE 0.14)
+ * targeting Java Edition 1.19.2 (protocol 760); protocol fields were
+ * cross-checked against BigBrother and minecraft-data. See README.md
+ * in this directory for the full attribution notice.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published
+ * by the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+/*
  *
  *  ____            _        _   __  __ _                  __  __ ____
  * |  _ \ ___   ___| | _____| |_|  \/  (_)_ __   ___      |  \/  |  _ \

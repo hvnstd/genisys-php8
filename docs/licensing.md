@@ -77,8 +77,90 @@ PocketMine-MP（LGPL-3.0，shoghicp / PocketMine Team）
 ## 8. 分发检查清单（发布前）
 
 - [ ] 根 `LICENSE`（GPL-3.0）随包
-- [ ] BigBrother 归属声明已补（§7.1）
-- [ ] minecraft-data MIT 声明随数据文件（§7.2）
+- [x] BigBrother 归属声明已补（§7.1，2026-12-12：`src/pocketmine/network/java/README.md` + 4 个无头文件补 LGPL 头）
+- [x] minecraft-data MIT 声明随数据文件（§7.2，2026-12-12：`src/pocketmine/resources/java1.19.2/LICENSE-minecraft-data.txt`）
 - [x] `pm5/`、`src.bak*` 已移除（2026-12-12）
 - [ ] phar/二进制附带对应源码获取方式（GPL 要求）
 - [ ] README 非官方声明保留
+
+
+## 9. 无头文件处置（2026-12-12 补齐）
+
+- 本仓新增文件已补 GPL-3.0-or-later 头：`block/BlockCarrier.php`、女巫/变体实体与 `WitchAI`、下界合金物品 11 个；Java 互通层 4 个无头文件补 LGPL 头 + BigBrother 归属（见该目录 README）。
+- 以下 73 个为历史文件（上游 PocketMine/Genisys 本身无头），未擅自加头，分发随根 GPL-3.0；如需逐文件声明应先追溯来源：
+
+```
+src/pocketmine/CrashDump.php
+src/pocketmine/block/BrownMushroomBlock.php
+src/pocketmine/block/Camera.php
+src/pocketmine/block/FlowerPot.php
+src/pocketmine/block/LitPumpkin.php
+src/pocketmine/block/NetherBrickFence.php
+src/pocketmine/block/PoweredRail.php
+src/pocketmine/block/Pumpkin.php
+src/pocketmine/block/Rail.php
+src/pocketmine/block/RedMushroomBlock.php
+src/pocketmine/block/SlimeBlock.php
+src/pocketmine/block/WallSign.php
+src/pocketmine/command/defaults/BanCidCommand.php
+src/pocketmine/command/defaults/BancidbynameCommand.php
+src/pocketmine/command/defaults/BanipbynameCommand.php
+src/pocketmine/command/defaults/CaveCommand.php
+src/pocketmine/command/defaults/ExtractPharCommand.php
+src/pocketmine/command/defaults/ExtractPluginCommand.php
+src/pocketmine/command/defaults/LoadPluginCommand.php
+src/pocketmine/command/defaults/MakePluginCommand.php
+src/pocketmine/command/defaults/MakeServerCommand.php
+src/pocketmine/command/defaults/PardonCidCommand.php
+src/pocketmine/command/defaults/SummonCommand.php
+src/pocketmine/entity/Bat.php
+src/pocketmine/entity/Blaze.php
+src/pocketmine/entity/Boat.php
+src/pocketmine/entity/CaveSpider.php
+src/pocketmine/entity/Chicken.php
+src/pocketmine/entity/Cow.php
+src/pocketmine/entity/Creeper.php
+src/pocketmine/entity/Egg.php
+src/pocketmine/entity/Enderman.php
+src/pocketmine/entity/FishingHook.php
+src/pocketmine/entity/FlyingAnimal.php
+src/pocketmine/entity/IronGolem.php
+src/pocketmine/entity/Lightning.php
+src/pocketmine/entity/Mooshroom.php
+src/pocketmine/entity/Ocelot.php
+src/pocketmine/entity/Painting.php
+src/pocketmine/entity/Pig.php
+src/pocketmine/entity/Sheep.php
+src/pocketmine/entity/Skeleton.php
+src/pocketmine/entity/Slime.php
+src/pocketmine/entity/SnowGolem.php
+src/pocketmine/entity/Spider.php
+src/pocketmine/entity/Wolf.php
+src/pocketmine/entity/ZombieVillager.php
+src/pocketmine/entity/ai/AIHolder.php
+src/pocketmine/entity/ai/ChickenAI.php
+src/pocketmine/entity/ai/CowAI.php
+src/pocketmine/entity/ai/CreeperAI.php
+src/pocketmine/entity/ai/IronGolemAI.php
+src/pocketmine/entity/ai/PigAI.php
+src/pocketmine/entity/ai/PigZombieAI.php
+src/pocketmine/entity/ai/SheepAI.php
+src/pocketmine/entity/ai/SkeletonAI.php
+src/pocketmine/entity/ai/ZombieAI.php
+src/pocketmine/event/player/PlayerExperienceChangeEvent.php
+src/pocketmine/event/player/PlayerHungerChangeEvent.php
+src/pocketmine/event/player/PlayerTextPreSendEvent.php
+src/pocketmine/item/Boat.php
+src/pocketmine/item/Camera.php
+src/pocketmine/item/EnchantingBottle.php
+src/pocketmine/item/Item.php
+src/pocketmine/item/Minecart.php
+src/pocketmine/item/Painting.php
+src/pocketmine/level/generator/populator/WaterPit.php
+src/pocketmine/level/sound/TNTPrimeSound.php
+src/pocketmine/network/protocol/PlayerInputPacket.php
+src/pocketmine/network/protocol/SetPlayerGameTypePacket.php
+src/pocketmine/plugin/FolderPluginLoader.php
+src/pocketmine/scheduler/DServerTask.php
+src/synapse/network/synlib/SynapseClient.php
+```

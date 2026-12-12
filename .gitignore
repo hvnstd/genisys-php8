@@ -45,3 +45,5 @@ Desktop.ini
 .idea/
 *.swp
 *~
+
+!src/pocketmine/resources/java1.19.2/LICENSE-minecraft-data.txt
