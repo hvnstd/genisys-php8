@@ -2940,6 +2940,9 @@ class JavaSession implements ChunkLoader{
 		}
 		if($this->windowId === 8){
 			return $this->genericSlots + 36; //通用容器(漏斗5/发射器9/驴箱27) + 36
+		$caps = [8 => 2, 9 => 3, 10 => 3, 11 => 1, 12 => 1]; //切石机/织布机/制图台/讲台/信标
+		if(isset($caps[$this->windowId])){
+			return $caps[$this->windowId] + 36;
 		}
 		return 46;
 	}
@@ -3016,6 +3019,21 @@ class JavaSession implements ChunkLoader{
 				return null; //铁砧输出槽恒空
 			}
 			$s2 = $slot - ($this->windowId === 6 ? 3 : 2);
+			if($s2 < 27){
+				return $this->inventory[9 + $s2] ?? null;
+			}
+			if($s2 < 36){
+				return $this->inventory[36 + ($s2 - 27)] ?? null;
+			}
+			return null;
+		}
+		if($this->windowId >= 8 and $this->windowId <= 12){
+			$caps = [8 => 2, 9 => 3, 10 => 3, 11 => 1, 12 => 1];
+			$cap = $caps[$this->windowId];
+			if($slot < $cap){
+				return $this->tempSlots[$this->windowId][$slot] ?? null;
+			}
+			$s2 = $slot - $cap;
 			if($s2 < 27){
 				return $this->inventory[9 + $s2] ?? null;
 			}
@@ -3151,6 +3169,18 @@ class JavaSession implements ChunkLoader{
 				return; //结果槽只读,点击在 handleWindowClick 拦截
 			}
 			$s2 = $slot - 3;
+		if($this->windowId >= 8 and $this->windowId <= 12){
+			$caps = [8 => 2, 9 => 3, 10 => 3, 11 => 1, 12 => 1];
+			$cap = $caps[$this->windowId];
+			if($slot >= 0 and $slot < $cap){
+				if(!isset($this->tempSlots[$this->windowId])){
+					$this->tempSlots[$this->windowId] = [];
+				}
+				$this->tempSlots[$this->windowId][$slot] = $item;
+				$this->refreshFunctionalOutput();
+				return;
+			}
+			$s2 = $slot - $cap;
 			if($s2 >= 0 and $s2 < 27){
 				$this->inventory[9 + $s2] = $item;
 			}elseif($s2 >= 27 and $s2 < 36){
@@ -4928,6 +4958,39 @@ class JavaSession implements ChunkLoader{
 		$this->sendTradeList();
 	}
 
+	/** 功能方块菜单:8切石机(menu23) 9织布机(17) 10制图台(22) 11讲台(16) 12信标(8) */
+	private function openFunctionalWindow(int $windowId, int $menuType, string $title){
+		$this->closeWindow();
+		$caps = [8 => 2, 9 => 3, 10 => 3, 11 => 1, 12 => 1];
+		$this->tempSlots[$windowId] = array_fill(0, $caps[$windowId], null);
+		$this->windowId = $windowId;
+		$this->carriedItem = null;
+		++$this->windowStateId;
+		$p = new JavaBinaryStream();
+		$p->writeVarInt($windowId);
+		$p->writeVarInt($menuType);
+		$p->writeString(json_encode(["text" => $title], JSON_UNESCAPED_UNICODE));
+		$this->sendPacket(0x2d, $p->getBuffer()); //open_window
+		$this->sendWindowItems();
+	}
+
+	/** 切石机/制图台输出预览:输入槽变化时重算(简化配方表) */
+	private function refreshFunctionalOutput(){
+		if($this->windowId === 8){
+			$in = $this->tempSlots[8][0] ?? null;
+			$out = null;
+			if($in !== null){
+				//石材 -> 台阶x2(简化:同 id meta 不变,数量翻倍上限64)
+				$out = [$in[0], min(64, $in[1] * 2), $in[2] ?? []];
+			}
+			$this->tempSlots[8][1] = $out;
+		}elseif($this->windowId === 10){
+			$map = $this->tempSlots[10][0] ?? null;
+			$mat = $this->tempSlots[10][1] ?? null;
+			$this->tempSlots[10][2] = ($map !== null and $mat !== null) ? [$map[0], 1, $map[2] ?? []] : null;
+		}
+	}
+
 	private function openCraftingTable(){
 		$this->closeWindow(); //旧窗口写回/退回,防物品丢失
 		$this->windowId = 1;
@@ -4970,6 +5033,16 @@ class JavaSession implements ChunkLoader{
 			$this->returnTempSlots(7); //商人付款槽退回,防复制/蒸发
 			$this->merchantTrades = null;
 			$this->merchantEntityEid = null;
+		}
+		if($this->windowId >= 8 and $this->windowId <= 12){
+			//输出槽(切石机1/制图台2)是预览,关窗不退回防复制
+			if($this->windowId === 8 and isset($this->tempSlots[8][1])){
+				$this->tempSlots[8][1] = null;
+			}
+			if($this->windowId === 10 and isset($this->tempSlots[10][2])){
+				$this->tempSlots[10][2] = null;
+			}
+			$this->returnTempSlots($this->windowId);
 		}
 		if($this->windowId !== 0){
 			foreach($this->craftGrid as $item){
@@ -6492,8 +6565,16 @@ class JavaSession implements ChunkLoader{
 					$s = new JavaBinaryStream($payload);
 					$primary = $s->readVarInt();
 					$secondary = $s->readVarInt();
-					//TODO: 应用信标效果
-					Server::getInstance()->getLogger()->debug("[Java] beacon effect primary=$primary secondary=$secondary");
+					//信标效果:消耗付款槽矿物,给自己上效果(简化)
+					if($this->windowId === 12 and ($this->tempSlots[12][0] ?? null) !== null){
+						$this->tempSlots[12][0] = null;
+						$map = [1 => 1, 3 => 3, 5 => 5, 8 => 8, 10 => 10, 11 => 11];
+						if(isset($map[$primary])){
+							$this->sendPeEffect($this->entityId, $map[$primary], 0, 200);
+						}
+						$this->sendSystemChat("信标效果已设置");
+						$this->sendWindowItems();
+					}
 				}catch(\Throwable $e){
 				}
 				break;

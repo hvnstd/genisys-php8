@@ -25,6 +25,7 @@ use pocketmine\item\Item;
 use pocketmine\item\Tool;
 use pocketmine\level\Level;
 use pocketmine\math\Vector3;
+use pocketmine\Player;
 
 class Bricks extends Solid{
 
@@ -110,6 +111,20 @@ class Bricks extends Solid{
 
 	public function getName() : string{
 		return BlockCarrier::displayName($this->id, $this->meta) ?? "Bricks";
+	}
+
+	public function canBeActivated() : bool{
+		return FunctionalBlocks::isFunctional($this->id, $this->meta);
+	}
+
+	public function onActivate(Item $item, ?Player $player = null){
+		return FunctionalBlocks::activate($this, $item, $player);
+	}
+
+	public function onUpdate($type){
+		if(FunctionalBlocks::isFunctional($this->id, $this->meta)){
+			FunctionalBlocks::onUpdate($this);
+		}
 	}
 
 	public function getDrops(Item $item) : array {

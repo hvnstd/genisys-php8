@@ -108,6 +108,7 @@ class CraftingManager{
 			$this->registerDyes();
 			$this->registerConcretePowder();
 			$this->registerDecorWood();
+		$this->registerFunctionalBlocks();
 			$this->registerIngots();
 			$this->registerPotions();
 			$this->registerTools();
@@ -1399,6 +1400,25 @@ class CraftingManager{
 			" R "))
 			->setIngredient("R", Item::get(Item::REDSTONE, 0, 1))
 			->setIngredient("B", Item::get(Item::BRICKS_BLOCK, 0, 1)));
+	protected function registerFunctionalBlocks(){
+		//功能方块载体(砖块45 meta3-11)简化配方
+		$defs = [
+			[3, Item::STRING, Item::WOOL],        //织布机
+			[4, Item::PAPER, Item::COMPASS],      //制图台
+			[5, Item::FLINT, Item::PLANKS],       //制箭台
+			[6, Item::BOOK, Item::PLANKS],        //讲台
+			[7, Item::DIAMOND, Item::PLANKS],     //唱片机
+			[8, Item::GLASS, Item::OBSIDIAN],     //信标(下界之星替身玻璃)
+			[9, Item::DIAMOND, Item::GLASS],      //潮涌核心(海洋之心替身)
+			[10, Item::STICK, Item::STRING], //脚手架
+			[11, Item::SNOWBALL, Item::SNOWBALL], //细雪(雪球合成近似)
+		];
+		foreach($defs as $d){
+			$recipe = new ShapelessRecipe(Item::get(Item::BRICKS_BLOCK, $d[0], 1));
+			$recipe->addIngredient(Item::get($d[1], 0, 1));
+			$recipe->addIngredient(Item::get($d[2], 0, 1));
+			$this->registerRecipe($recipe);
+		}
 	}
 
 	protected function registerDyes(){

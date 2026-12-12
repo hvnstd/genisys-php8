@@ -12,6 +12,7 @@ Genisys 0.14.x(RevivalTeam fork 的 `0.14x` 分支,上游最后提交 2019-07)�
 - **方块载体分配只追加不改**(改分配=破坏已有存档):注册表 `src/pocketmine/block/BlockCarrier.php`,meta 0 永远留载体本体;已分配混凝土(圆石 meta1-15+砖块 meta1)、混凝土粉末(沙砾 meta1-15+沙子 meta2)、远古残骸 49:1、下界合金块 42:1、锻造台 58:1、木材/植物装饰族(feat/decor-wood:木板 5:6-15、原木 17:12-14、树叶2 161:2/3、树苗 6:6/7、枯灌木 32:1/2 高草 31:3-7、下界岩 87:1-6、灵魂沙 88:1、菌丝 110:1-4、萤石 89:1-7、石英 155:5、火把 50:6-12、熔炉 61:6/7、栅栏 85:6-8、台阶 158:6/7 与 182:1、梯子 65:6;楼梯/栅栏门走形状载体 bit3 物种位,见 BlockCarrier::SHAPE_CARRIERS);预留段见注册表注释。载体 meta 的 PE 客户端渲染未经真机验证,清单 `docs/block-carrier-probe.md`,启用新段前先探活。
 - **canonical 物品 ID 段**:1001–1011 已占(下界合金锭/碎片/剑/锹/镐/斧/锄/头盔/胸甲/护腿/靴子),服务端背包/容器/存档存 canonical ID;PE 线缆在 `BinaryStream::putSlot/getSlot` 单点换替身+NBT 标记 `genisys_item`。1012–1015 已占(潜影盒 meta=颜色0-16/鞘翅/烟花火箭 meta=Flight/潜影壳),新 canonical 物品从 1016 起追加,先在此登记。
 - **方块载体分配只追加不改**(改分配=破坏已有存档):注册表 `src/pocketmine/block/BlockCarrier.php`,meta 0 永远留载体本体;已分配混凝土(圆石 meta1-15+砖块 meta1)、混凝土粉末(沙砾 meta1-15+沙子 meta2)、远古残骸 49:1、下界合金块 42:1、锻造台 58:1;预留段见注册表注释。载体 meta 的 PE 客户端渲染未经真机验证,清单 `docs/block-carrier-probe.md`,启用新段前先探活。
+- **方块载体分配只追加不改**(改分配=破坏已有存档):注册表 `src/pocketmine/block/BlockCarrier.php`,meta 0 永远留载体本体;已分配混凝土(圆石 meta1-15+砖块 meta1)、混凝土粉末(沙砾 meta1-15+沙子 meta2)、远古残骸 49:1、下界合金块 42:1、锻造台 58:1、功能方块砖块 45 meta3-11(织布机/制图台/制箭台/讲台/唱片机/信标/潮涌核心/脚手架/细雪,逻辑在 FunctionalBlocks);预留段见注册表注释。载体 meta 的 PE 客户端渲染未经真机验证,清单 `docs/block-carrier-probe.md`,启用新段前先探活。
 - **实体借模型**:`JavaEntityMap::CLASS_MAP` 以实体类为键(变体借 PE 模型、Java 显示真身);新实体加一行,不要再往 PE_NETWORK id 表里塞变体。
 - 鉴权:项目决定不需要,不要实现登录鉴权/白名单类功能。
 

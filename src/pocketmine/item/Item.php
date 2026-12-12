@@ -1076,6 +1076,7 @@ class Item{
 		self::addCreativeItem(Item::get(Item::SADDLE, 0));
 			self::addCreativeItem(Item::get(Item::WORKBENCH, 0));
 			self::addCreativeItem(Item::get(Item::STONECUTTER, 0));
+		for($m = 3; $m <= 11; ++$m){ self::addCreativeItem(Item::get(Item::BRICKS_BLOCK, $m)); } //功能方块载体
 			self::addCreativeItem(Item::get(Item::CHEST, 0));
 			self::addCreativeItem(Item::get(Item::TRAPPED_CHEST, 0));
 			self::addCreativeItem(Item::get(Item::FURNACE, 0));

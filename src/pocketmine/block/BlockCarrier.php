@@ -33,6 +33,9 @@ use pocketmine\math\Vector3;
  *
  *  - 标靶:砖块(45) meta 2 = target(行为在 block/Bricks.php,强度静态表)
  *
+ *  - 功能方块:砖块(45) meta 3-11 = 织布机/制图台/制箭台/讲台/唱片机/信标/潮涌核心/脚手架/细雪
+ *    (交互与周期逻辑在 FunctionalBlocks;切石机为 PE 原生 245)
+ *
  * 预留(未分配,供后续装饰族使用,分配前先真机探活):
  *  - 泥土(3) meta 6-15、木板(5) meta 6-15、沙子(12) meta 3-15
  *  - 砂岩(24) meta 3-15、砖块(45) meta 3-15、石墙(139) meta 10-15
@@ -223,6 +226,16 @@ class BlockCarrier{
 		foreach($misc as $e){
 			self::add($e[0], $e[1], $e[2], $e[3]);
 		}
+		//功能方块载体:砖块 meta 3-11
+		self::add("loom", 45, 3, "Loom");
+		self::add("cartography_table", 45, 4, "Cartography Table");
+		self::add("fletching_table", 45, 5, "Fletching Table");
+		self::add("lectern", 45, 6, "Lectern");
+		self::add("jukebox", 45, 7, "Jukebox");
+		self::add("beacon", 45, 8, "Beacon");
+		self::add("conduit", 45, 9, "Conduit");
+		self::add("scaffolding", 45, 10, "Scaffolding");
+		self::add("powder_snow", 45, 11, "Powder Snow");
 	}
 
 	/**
