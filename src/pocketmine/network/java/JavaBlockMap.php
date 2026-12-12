@@ -1836,7 +1836,7 @@ class JavaBlockMap{
 			case 350: //cooked fish:meta1=熟鲑鱼
 				return $peMeta === 1 ? "cooked_salmon" : "cooked_cod";
 			case 383: //spawn egg:meta=实体 NETWORK_ID(SpawnEgg.php),Java 按生物拆物品
-				$entity = JavaEntityMap::PE_NETWORK[$peMeta] ?? null;
+				$entity = JavaEntityMap::nameForNetworkId($peMeta);
 				if($entity === null){
 					return null;
 				}
@@ -1918,9 +1918,9 @@ class JavaBlockMap{
 		//刷怪蛋:Java 按生物拆名 → 383+实体 NETWORK_ID
 		if(substr($javaName, -10) === "_spawn_egg"){
 			$entity = substr($javaName, 0, -10);
-			$networkId = array_search($entity, JavaEntityMap::PE_NETWORK, true);
-			if($networkId !== false){
-				return [383, (int)$networkId];
+			$networkId = JavaEntityMap::networkIdForName($entity);
+			if($networkId !== null){
+				return [383, $networkId];
 			}
 			return null;
 		}

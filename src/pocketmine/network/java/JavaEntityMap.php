@@ -8,9 +8,12 @@
  * |  __/ (_) | (__|   <  __/ |_|  | | | | |  __/_____| |  | |  __/
  * |_|   \___| \___|_|\_\___|\__|_|  |_|_|_| |_|\___|     |_|  |_|_|
  *
- * PE 0.14 实体 NETWORK_ID → Java 1.19.2 entity type 注册表 id。
+ * PE 0.14 实体 → Java 1.19.2 entity type 注册表 id。
+ * 主键是实体类(CLASS_MAP):新实体在 PE 端借已有模型(复用 NETWORK_ID)时,
+ * Java 端按类映射到真身,不受借的 id 影响。未注册类依次兜底:
+ * NETWORK_ID 表(PE_NETWORK)→ 父类注册。都查不到则不同步(返回 null)。
+ * PE_NETWORK 同时是刷怪蛋 meta(=NETWORK_ID)与 Java 生物名的对照表。
  * Java 注册表 id 惰性从 resources/java1.19.2/entities.json 的 internalId 解析。
- * 未映射的实体不同步(返回 null)。
  *
  */
 
@@ -26,8 +29,60 @@ class JavaEntityMap{
 	private static $javaIds = [];
 	/** @var int[] peNetworkId => stateId */
 	private static $cache = [];
+	/** @var string[] 运行时注册的实体类 => Java 名(覆盖 CLASS_MAP) */
+	private static $classMap = [];
 
-	/** PE 0.14 NETWORK_ID => Java 1.19.2 entity type 名 */
+	/**
+	 * 实体类 => Java 1.19.2 entity type 名(主键表)。
+	 * 新增实体(哪怕 PE 端借模型)在此加一行,或运行时 registerClass()。
+	 */
+	const CLASS_MAP = [
+		"pocketmine\\entity\\Chicken" => "chicken",
+		"pocketmine\\entity\\Cow" => "cow",
+		"pocketmine\\entity\\Pig" => "pig",
+		"pocketmine\\entity\\Sheep" => "sheep",
+		"pocketmine\\entity\\Wolf" => "wolf",
+		"pocketmine\\entity\\Villager" => "villager",
+		"pocketmine\\entity\\Mooshroom" => "mooshroom",
+		"pocketmine\\entity\\Squid" => "squid",
+		"pocketmine\\entity\\Rabbit" => "rabbit",
+		"pocketmine\\entity\\Bat" => "bat",
+		"pocketmine\\entity\\IronGolem" => "iron_golem",
+		"pocketmine\\entity\\SnowGolem" => "snow_golem",
+		"pocketmine\\entity\\Ocelot" => "ocelot",
+		"pocketmine\\entity\\Zombie" => "zombie",
+		"pocketmine\\entity\\Creeper" => "creeper",
+		"pocketmine\\entity\\Skeleton" => "skeleton",
+		"pocketmine\\entity\\Spider" => "spider",
+		"pocketmine\\entity\\PigZombie" => "zombified_piglin",
+		"pocketmine\\entity\\Slime" => "slime",
+		"pocketmine\\entity\\Enderman" => "enderman",
+		"pocketmine\\entity\\Silverfish" => "silverfish",
+		"pocketmine\\entity\\CaveSpider" => "cave_spider",
+		"pocketmine\\entity\\Ghast" => "ghast",
+		"pocketmine\\entity\\LavaSlime" => "magma_cube",
+		"pocketmine\\entity\\Blaze" => "blaze",
+		"pocketmine\\entity\\ZombieVillager" => "zombie_villager",
+		"pocketmine\\entity\\Item" => "item",
+		"pocketmine\\entity\\PrimedTNT" => "tnt",
+		"pocketmine\\entity\\FallingSand" => "falling_block",
+		"pocketmine\\entity\\ThrownExpBottle" => "experience_bottle",
+		"pocketmine\\entity\\XPOrb" => "experience_orb",
+		"pocketmine\\entity\\FishingHook" => "fishing_bobber",
+		"pocketmine\\entity\\Arrow" => "arrow",
+		"pocketmine\\entity\\Snowball" => "snowball",
+		"pocketmine\\entity\\Egg" => "egg",
+		"pocketmine\\entity\\Painting" => "painting",
+		"pocketmine\\entity\\Minecart" => "minecart",
+		"pocketmine\\entity\\ThrownPotion" => "potion",
+		"pocketmine\\entity\\Boat" => "boat",
+		"pocketmine\\entity\\Lightning" => "lightning_bolt",
+		"pocketmine\\entity\\MinecartHopper" => "hopper_minecart",
+		"pocketmine\\entity\\MinecartTNT" => "tnt_minecart",
+		"pocketmine\\entity\\MinecartChest" => "chest_minecart",
+	];
+
+	/** PE 0.14 NETWORK_ID => Java 1.19.2 entity type 名(兜底表 + 刷怪蛋 meta 对照) */
 	const PE_NETWORK = [
 		10 => "chicken",
 		11 => "cow",
@@ -90,18 +145,81 @@ class JavaEntityMap{
 	}
 
 	/**
-	 * PE NETWORK_ID → Java 1.19.2 entity type 注册表 id;未映射返回 null
+	 * 运行时注册实体类 → Java 名(插件/新实体用,覆盖 CLASS_MAP 同名项)。
+	 * $class 为全限定类名(不带前导反斜杠)。
+	 */
+	public static function registerClass(string $class, string $javaName){
+		self::$classMap[ltrim($class, "\\")] = $javaName;
+	}
+
+	/**
+	 * 实体 → Java entity type 名;未映射返回 null。
+	 * 顺序:本类注册 → NETWORK_ID 兜底(借模型时 PE 端看到的那个)
+	 * → 父类注册(子类未注册时继承父类真身)。
+	 */
+	public static function nameForEntity($entity) : ?string{
+		$class = get_class($entity);
+		$name = self::$classMap[$class] ?? self::CLASS_MAP[$class] ?? null;
+		if($name !== null){
+			return $name;
+		}
+		$name = self::PE_NETWORK[$entity::NETWORK_ID] ?? null;
+		if($name !== null){
+			return $name;
+		}
+		$parent = get_parent_class($class);
+		while($parent !== false){
+			$name = self::$classMap[$parent] ?? self::CLASS_MAP[$parent] ?? null;
+			if($name !== null){
+				return $name;
+			}
+			$parent = get_parent_class($parent);
+		}
+		return null;
+	}
+
+	/**
+	 * 实体 → Java 1.19.2 entity type 注册表 id;未映射返回 null
+	 */
+	public static function toJavaForEntity($entity) : ?int{
+		$name = self::nameForEntity($entity);
+		return $name === null ? null : self::javaIdForName($name);
+	}
+
+	/**
+	 * Java entity type 名 → 注册表 id;entities.json 没有返回 null
+	 */
+	public static function javaIdForName(string $javaName) : ?int{
+		self::init();
+		return self::$javaIds[$javaName] ?? null;
+	}
+
+	/**
+	 * PE NETWORK_ID → Java entity type 名(刷怪蛋 meta 对照用);未映射返回 null
+	 */
+	public static function nameForNetworkId(int $peNetworkId) : ?string{
+		return self::PE_NETWORK[$peNetworkId] ?? null;
+	}
+
+	/**
+	 * Java entity type 名 → PE NETWORK_ID(刷怪蛋 meta 对照用);未映射返回 null。
+	 * 注意:借模型的新实体不在此表,蛋的 meta 仍是被借 id 的原主人。
+	 */
+	public static function networkIdForName(string $javaName) : ?int{
+		$networkId = array_search($javaName, self::PE_NETWORK, true);
+		return $networkId === false ? null : (int)$networkId;
+	}
+
+	/**
+	 * PE NETWORK_ID → Java 1.19.2 entity type 注册表 id;未映射返回 null。
+	 * 保留给只有 id 没有实体对象的调用方;有实体对象请用 toJavaForEntity()。
 	 */
 	public static function toJava(int $peNetworkId) : ?int{
-		self::init();
-		if(isset(self::$cache[$peNetworkId])){
+		if(array_key_exists($peNetworkId, self::$cache)){
 			return self::$cache[$peNetworkId];
 		}
 		$name = self::PE_NETWORK[$peNetworkId] ?? null;
-		$id = null;
-		if($name !== null and isset(self::$javaIds[$name])){
-			$id = self::$javaIds[$name];
-		}
+		$id = $name === null ? null : self::javaIdForName($name);
 		return self::$cache[$peNetworkId] = $id;
 	}
 }
