@@ -289,6 +289,8 @@ class JavaSession implements ChunkLoader{
 	private $sleeping = false;
 	private $allowFlight = false;
 	private $onGround = true;
+	/** @var float 上次成功攻击时间(攻击冷却计时,1.9+ 公式) */
+	private $lastAttackTime = 0.0;
 	/** @var bool 玩家数据已加载(防 startGame 重入覆盖) */
 	private $playerDataLoaded = false;
 	/** @var array|null 存档位置候选 [x,y,z],startGame 校验区块后采用 */
@@ -5363,34 +5365,6 @@ class JavaSession implements ChunkLoader{
 		return $total;
 	}
 
-	/**
-	 * Java 手持武器攻击伤害,与 PE Player 原生表一致;
-	 * 附魔实际生效:锋利 0.5+0.5/级,亡灵杀手/节肢杀手 2.5/级(按目标类型)
-	 * @param mixed $target PE Entity|JavaSession|null
-	 */
-	private function getJavaAttackDamage($target = null) : float{
-		$item = $this->inventory[36 + $this->heldSlot] ?? null;
-		$name = $item === null ? "" : (JavaBlockMap::itemIdToName($item[0]) ?? "");
-		if(strpos($name, "netherite_sword") !== false) $base = 8.0;
-		elseif(strpos($name, "diamond_sword") !== false) $base = 7.0;
-		elseif(strpos($name, "iron_sword") !== false) $base = 6.0;
-		elseif(strpos($name, "stone_sword") !== false) $base = 5.0;
-		elseif(strpos($name, "sword") !== false) $base = 4.0;
-		elseif(strpos($name, "netherite_axe") !== false) $base = 7.0;
-		elseif(strpos($name, "diamond_axe") !== false) $base = 6.0;
-		elseif(strpos($name, "iron_axe") !== false) $base = 5.0;
-		elseif(strpos($name, "_axe") !== false) $base = 3.0;
-		elseif(strpos($name, "netherite_pickaxe") !== false) $base = 6.0;
-		elseif(strpos($name, "diamond_pickaxe") !== false) $base = 5.0;
-		elseif(strpos($name, "iron_pickaxe") !== false) $base = 4.0;
-		elseif(strpos($name, "_pickaxe") !== false) $base = 2.0;
-		elseif(strpos($name, "netherite_shovel") !== false) $base = 5.0;
-		elseif(strpos($name, "diamond_shovel") !== false) $base = 4.0;
-		elseif(strpos($name, "iron_shovel") !== false) $base = 3.0;
-		elseif(strpos($name, "_shovel") !== false) $base = 1.0;
-		else $base = 1.0;
-		return $base + $this->enchantDamageBonus($target);
-	}
 
 	/** 附魔伤害加成(与战斗公平包接口:伤害计算在此读附魔) */
 	private function enchantDamageBonus($target) : float{
@@ -5439,6 +5413,79 @@ class JavaSession implements ChunkLoader{
 	}
 
 	/**
+	 * 手持武器 [基础伤害, 攻击速度]。
+	 * 基础伤害与 PE Player 原生 damageTable 一致(canonical=服务器内容集,
+	 * 双端同武器同伤害);攻击速度取 Java 1.19.2 原版值,供冷却缩放用。
+	 */
+	private function getJavaWeaponProfile() : array{
+		$item = $this->inventory[36 + $this->heldSlot] ?? null;
+		$name = $item === null ? "" : (JavaBlockMap::itemIdToName($item[0]) ?? "");
+		if(strpos($name, "netherite_sword") !== false) return [8.0, 1.6];
+		if(strpos($name, "diamond_sword") !== false) return [7.0, 1.6];
+		if(strpos($name, "iron_sword") !== false) return [6.0, 1.6];
+		if(strpos($name, "stone_sword") !== false) return [5.0, 1.6];
+		if(strpos($name, "sword") !== false) return [4.0, 1.6];
+		if(strpos($name, "trident") !== false) return [9.0, 1.1];
+		if(strpos($name, "netherite_axe") !== false) return [7.0, 1.0];
+		if(strpos($name, "diamond_axe") !== false) return [6.0, 1.0];
+		if(strpos($name, "iron_axe") !== false) return [5.0, 0.9];
+		if(strpos($name, "golden_axe") !== false) return [3.0, 1.0];
+		if(strpos($name, "_axe") !== false) return [3.0, 0.8];
+		if(strpos($name, "netherite_pickaxe") !== false) return [6.0, 1.2];
+		if(strpos($name, "diamond_pickaxe") !== false) return [5.0, 1.2];
+		if(strpos($name, "iron_pickaxe") !== false) return [4.0, 1.2];
+		if(strpos($name, "stone_pickaxe") !== false) return [3.0, 1.2];
+		if(strpos($name, "_pickaxe") !== false) return [2.0, 1.2];
+		if(strpos($name, "netherite_shovel") !== false) return [5.0, 1.0];
+		if(strpos($name, "diamond_shovel") !== false) return [4.0, 1.0];
+		if(strpos($name, "iron_shovel") !== false) return [3.0, 1.0];
+		if(strpos($name, "stone_shovel") !== false) return [2.0, 1.0];
+		if(strpos($name, "_shovel") !== false) return [1.0, 1.0];
+		if(strpos($name, "netherite_hoe") !== false) return [1.0, 4.0];
+		if(strpos($name, "diamond_hoe") !== false) return [1.0, 4.0];
+		if(strpos($name, "iron_hoe") !== false) return [1.0, 3.0];
+		if(strpos($name, "stone_hoe") !== false) return [1.0, 2.0];
+		if(strpos($name, "_hoe") !== false) return [1.0, 1.0];
+		return [1.0, 4.0]; //空手/其他物品
+	}
+
+	/**
+	 * 计算一次成功攻击的最终伤害并重置冷却计时(唯一伤害管线)。
+	 * 冷却缩放 1.9+ 原版公式 strength=clamp(间隔*攻速,0,1),系数 0.2+0.8*strength^2;
+	 * 暴击:下落中+非疾跑+strength>0.848 时基础伤害 x1.5。
+	 * 附魔加成(锋利/亡灵杀手/节肢杀手)由 enchantDamageBonus 只算一次,不受冷却缩放。
+	 * 只应在攻击已通过距离/目标校验、确定命中时调用。
+	 * @param mixed $target PE Entity|JavaSession|null
+	 */
+	private function computeJavaAttackDamage($target = null) : float{
+		$profile = $this->getJavaWeaponProfile();
+		$now = microtime(true);
+		$strength = $this->lastAttackTime <= 0.0 ? 1.0
+			: max(0.0, min(1.0, ($now - $this->lastAttackTime) * $profile[1]));
+		$this->lastAttackTime = $now;
+		$damage = $profile[0] * (0.2 + 0.8 * $strength * $strength);
+		$falling = !$this->onGround and !$this->sprinting
+			and $this->fallStartY !== null and $this->position[1] < $this->fallStartY - 0.1;
+		if($falling and $strength > 0.848){
+			$damage *= 1.5;
+		}
+		return $damage + $this->enchantDamageBonus($target);
+	}
+
+	/**
+	 * 攻击距离校验:眼睛(y+1.62)到目标中心(y+0.9)。
+	 * 原版生存触及 3 格,加 1.5 格延迟/移动容忍 = 4.5;创造 5+1.5=6.5。
+	 * (旧实现脚对脚 8 格,远超原版且与 PE 客户端实际触及不一致。)
+	 */
+	private function attackInRange(float $tx, float $ty, float $tz) : bool{
+		$dx = $tx - $this->position[0];
+		$dy = ($ty + 0.9) - ($this->position[1] + 1.62);
+		$dz = $tz - $this->position[2];
+		$limit = $this->gamemode === 1 ? 6.5 : 4.5;
+		return $dx * $dx + $dy * $dy + $dz * $dz <= $limit * $limit;
+	}
+
+	/**
 	 * 本客户端攻击一个实体(use_entity 0x10,mouse=2)
 	 */
 	private function handleAttackEntity(int $targetEid){
@@ -5448,12 +5495,9 @@ class JavaSession implements ChunkLoader{
 		}
 		$target = $this->interface->getSessionByEntityId($targetEid);
 		if($target !== null and $target !== $this){
-			//Java→Java 也遵守 8 格攻击范围和服务器 PvP/难度开关。
-			$dx = $target->position[0] - $this->position[0];
-			$dy = $target->position[1] - $this->position[1];
-			$dz = $target->position[2] - $this->position[2];
+			//Java→Java 遵守攻击距离(见 attackInRange)和服务器 PvP/难度开关。
 			$server = Server::getInstance();
-			if($dx * $dx + $dy * $dy + $dz * $dz > 64.0 or $target->dead
+			if(!$this->attackInRange($target->position[0], $target->position[1], $target->position[2]) or $target->dead
 				or $server->getConfigBoolean("pvp", true) !== true or $server->getDifficulty() === 0){
 				return;
 			}
@@ -5463,25 +5507,22 @@ class JavaSession implements ChunkLoader{
 					$interface->broadcastJavaAnimation($this);
 				}
 			}
-			$target->damage($this->getJavaAttackDamage($target), "被 " . $this->username . " 击杀了");
+			$target->damage($this->computeJavaAttackDamage($target), "被 " . $this->username . " 击杀了");
 			return;
 		}
 		//PE 玩家:找实体 id 对应玩家
 		foreach(Server::getInstance()->getOnlinePlayers() as $pePlayer){
 			if($pePlayer->getId() === $targetEid){
 				//与 PE Player 原生 INTERACT 规则一致:目标距离/PvP/目标存活/创造无敌
-				$dx = $pePlayer->x - $this->position[0];
-				$dy = $pePlayer->y - $this->position[1];
-				$dz = $pePlayer->z - $this->position[2];
 				$server = Server::getInstance();
-					if($dx * $dx + $dy * $dy + $dz * $dz > 64.0
+					if(!$this->attackInRange($pePlayer->x, $pePlayer->y, $pePlayer->z)
 						or !$pePlayer->isAlive()
 						or $pePlayer->isCreative()
 						or $server->getConfigBoolean("pvp", true) !== true
 						or $server->getDifficulty() === 0){
 						return;
 					}
-					$dmg = $this->getJavaAttackDamage($pePlayer);
+					$dmg = $this->computeJavaAttackDamage($pePlayer);
 					$event = new \pocketmine\event\entity\EntityDamageEvent(
 						$pePlayer, \pocketmine\event\entity\EntityDamageEvent::CAUSE_ENTITY_ATTACK, $dmg
 					);
@@ -5494,13 +5535,10 @@ class JavaSession implements ChunkLoader{
 			if($level !== null){
 				$entity = $level->getEntity($targetEid);
 				if($entity !== null and !($entity instanceof \pocketmine\Player) and !$entity->closed){
-					$dx = $entity->x - $this->position[0];
-					$dy = $entity->y - $this->position[1];
-					$dz = $entity->z - $this->position[2];
-					if($dx * $dx + $dy * $dy + $dz * $dz > 64.0 or !$entity->isAlive()){
+					if(!$this->attackInRange($entity->x, $entity->y, $entity->z) or !$entity->isAlive()){
 						return;
 					}
-					$dmg = $this->getJavaAttackDamage();
+					$dmg = $this->computeJavaAttackDamage($entity);
 						$event = new \pocketmine\event\entity\EntityDamageEvent(
 							$entity, \pocketmine\event\entity\EntityDamageEvent::CAUSE_ENTITY_ATTACK, $dmg
 						);
