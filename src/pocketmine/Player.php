@@ -159,6 +159,10 @@ use pocketmine\tile\ItemFrame;
 use pocketmine\tile\Sign;
 use pocketmine\tile\Spawnable;
 use pocketmine\tile\Tile;
+use pocketmine\form\CustomForm;
+use pocketmine\form\Form;
+use pocketmine\form\ModalForm;
+use pocketmine\form\SimpleForm;
 use pocketmine\utils\TextFormat;
 use raklib\Binary;
 
@@ -193,6 +197,10 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 	protected $windowIndex = [];
 
 	protected $messageCounter = 2;
+
+	/** @var array 待答表单(聊天降级) formId => [form,expires,step,values] */
+	protected $pendingForms = [];
+	protected $formIdCounter = 0;
 
 	protected $sendIndex = 0;
 
@@ -1909,6 +1917,17 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 
 		$this->messageCounter = 2;
 
+		if(!empty($this->pendingForms)){
+			$now = microtime(true);
+			foreach($this->pendingForms as $fid => $pending){
+				if($now > $pending["expires"]){
+					unset($this->pendingForms[$fid]);
+					$this->sendMessage(TextFormat::YELLOW . "[表单] 已超时取消");
+					$pending["form"]->handleResponse($this, null);
+				}
+			}
+		}
+
 		$this->lastUpdate = $currentTick;
 
 		$this->sendAttributes();
@@ -3487,6 +3506,9 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 					$packet->message = TextFormat::clean($packet->message, $this->removeFormat);
 					foreach(explode("\n", $packet->message) as $message){
 						if(trim($message) != "" and strlen($message) <= 255 and $this->messageCounter-- > 0){
+							if(substr($message, 0, 1) !== "/" and $this->handleFormChatAnswer($message)){
+								continue;
+							}
 							$ev = new PlayerCommandPreprocessEvent($this, $message);
 
 							if(mb_strlen($ev->getMessage(), "UTF-8") > 320){
@@ -3512,6 +3534,13 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 							}
 						}
 					}
+				}
+				break;
+			case ProtocolInfo::MODAL_FORM_RESPONSE_PACKET:
+				if(isset($this->pendingForms[$packet->formId])){
+					$pending = $this->pendingForms[$packet->formId];
+					unset($this->pendingForms[$packet->formId]);
+					$pending["form"]->handleResponse($this, json_decode((string)$packet->formData, true));
 				}
 				break;
 			case ProtocolInfo::CONTAINER_CLOSE_PACKET:
@@ -3951,6 +3980,144 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 		return true;
 	}
 
+
+	/**
+	 * 发送表单。0.14.3 客户端无原生表单 UI,走聊天降级:
+	 * Simple/Modal 编号选项,玩家聊天回复数字(或 cancel 取消);
+	 * Custom 逐个元素提问。回调语义与 PMMP 原生表单一致。
+	 * @param int $timeout 秒,超时按关闭处理(handleResponse(null))
+	 * @return int formId
+	 */
+	public function sendForm(Form $form, int $timeout = 120) : int{
+		$formId = ++$this->formIdCounter;
+		$this->pendingForms[$formId] = [
+			"form" => $form,
+			"expires" => microtime(true) + max(5, $timeout),
+			"step" => 0,
+			"values" => [],
+		];
+		$this->renderFormChat($formId);
+		return $formId;
+	}
+
+	public function hasPendingForm() : bool{
+		return !empty($this->pendingForms);
+	}
+
+	/** 主动取消全部待答表单(触发 onClose) */
+	public function closeAllForms(){
+		$pending = $this->pendingForms;
+		$this->pendingForms = [];
+		foreach($pending as $entry){
+			$entry["form"]->handleResponse($this, null);
+		}
+	}
+
+	private function renderFormChat(int $formId){
+		$form = $this->pendingForms[$formId]["form"];
+		if($form instanceof SimpleForm){
+			$this->sendMessage(TextFormat::AQUA . "=== " . $form->getTitle() . " ===");
+			if($form->getContent() !== "") $this->sendMessage($form->getContent());
+			foreach($form->getButtons() as $i => $button){
+				$this->sendMessage(TextFormat::GREEN . ($i + 1) . ". " . TextFormat::WHITE . $button["text"]);
+			}
+			$this->sendMessage(TextFormat::GRAY . "在聊天输入数字选择,cancel 取消");
+		}elseif($form instanceof ModalForm){
+			$this->sendMessage(TextFormat::AQUA . "=== " . $form->getTitle() . " ===");
+			if($form->getContent() !== "") $this->sendMessage($form->getContent());
+			$this->sendMessage(TextFormat::GREEN . "1. " . TextFormat::WHITE . $form->getButton1());
+			$this->sendMessage(TextFormat::RED . "2. " . TextFormat::WHITE . $form->getButton2());
+			$this->sendMessage(TextFormat::GRAY . "在聊天输入 1 或 2,cancel 取消");
+		}elseif($form instanceof CustomForm){
+			$this->sendMessage(TextFormat::AQUA . "=== " . $form->getTitle() . " ===");
+			$this->promptCustomElement($formId);
+		}
+	}
+
+	private function promptCustomElement(int $formId){
+		/** @var CustomForm $form */
+		$form = $this->pendingForms[$formId]["form"];
+		$elements = $form->getElements();
+		$step = $this->pendingForms[$formId]["step"];
+		while($step < count($elements) and $elements[$step]["type"] === "label"){
+			$this->sendMessage($elements[$step]["text"]);
+			$this->pendingForms[$formId]["values"][$step] = null;
+			++$step;
+		}
+		$this->pendingForms[$formId]["step"] = $step;
+		if($step >= count($elements)){
+			$values = $this->pendingForms[$formId]["values"];
+			unset($this->pendingForms[$formId]);
+			$form->handleResponse($this, $values);
+			return;
+		}
+		$el = $elements[$step];
+		$hint = "";
+		switch($el["type"]){
+			case "input": $hint = $el["placeholder"] !== "" ? "(" . $el["placeholder"] . ")" : ""; break;
+			case "toggle": $hint = "(1=开 0=关,默认" . ($el["default"] ? "开" : "关") . ")"; break;
+			case "slider": $hint = "(" . $el["min"] . "-" . $el["max"] . ",默认" . $el["default"] . ")"; break;
+			case "dropdown":
+			case "step_slider":
+				$options = $el["type"] === "dropdown" ? $el["options"] : $el["steps"];
+				foreach($options as $i => $opt){
+					$this->sendMessage(TextFormat::GREEN . ($i + 1) . ". " . TextFormat::WHITE . $opt);
+				}
+				$hint = "(输入数字)";
+				break;
+		}
+		$this->sendMessage($el["text"] . " " . TextFormat::GRAY . $hint . " 空回车取默认,cancel 取消");
+	}
+
+	/** 聊天答题拦截;返回 true 表示消息已被表单消费(不广播) */
+	private function handleFormChatAnswer(string $message) : bool{
+		if(empty($this->pendingForms)){
+			return false;
+		}
+		$formId = array_key_first($this->pendingForms);
+		$form = $this->pendingForms[$formId]["form"];
+		$answer = trim($message);
+		if(strcasecmp($answer, "cancel") === 0){
+			unset($this->pendingForms[$formId]);
+			$this->sendMessage(TextFormat::YELLOW . "[表单] 已取消");
+			$form->handleResponse($this, null);
+			return true;
+		}
+		if($form instanceof SimpleForm){
+			if(!is_numeric($answer)) return false; //非数字不拦截,正常聊天
+			$index = (int)$answer - 1;
+			if(!isset($form->getButtons()[$index])){
+				$this->sendMessage(TextFormat::RED . "[表单] 无效选项,请输入 1-" . count($form->getButtons()));
+				return true;
+			}
+			unset($this->pendingForms[$formId]);
+			$form->handleResponse($this, $index);
+			return true;
+		}
+		if($form instanceof ModalForm){
+			if($answer !== "1" and $answer !== "2") return false;
+			unset($this->pendingForms[$formId]);
+			$form->handleResponse($this, $answer === "1");
+			return true;
+		}
+		if($form instanceof CustomForm){
+			$step = $this->pendingForms[$formId]["step"];
+			$elements = $form->getElements();
+			if(!isset($elements[$step])) return false;
+			list($valid, $value) = CustomForm::parseChatAnswer($elements[$step], $answer);
+			if(!$valid){
+				$this->sendMessage(TextFormat::RED . "[表单] 输入无效,请重试(cancel 取消)");
+				return true;
+			}
+			$this->pendingForms[$formId]["values"][$step] = $value;
+			$this->pendingForms[$formId]["step"] = $step + 1;
+			$this->pendingForms[$formId]["expires"] = microtime(true) + 120;
+			$this->promptCustomElement($formId);
+			return true;
+		}
+		return false;
+	}
+
 	public function sendTranslation($message, array $parameters = []){
 		$pk = new TextPacket();
 		if(!$this->server->isLanguageForced()){
@@ -4078,6 +4245,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 
 			$this->removeEffect(Effect::HEALTH_BOOST);
 
+			$this->pendingForms = [];
 			$this->connected = false;
 			if(strlen($this->getName()) > 0){
 				$this->server->getPluginManager()->callEvent($ev = new PlayerQuitEvent($this, $message, true));
