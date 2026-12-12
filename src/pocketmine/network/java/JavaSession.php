@@ -524,6 +524,29 @@ class JavaSession implements ChunkLoader{
 	private $chestPos = null;
 	/** @var array|null 开箱时快照(Java 槽位),关闭时逐格 diff 合并写回 */
 	private $chestSnapshot = null;
+	/** @var array|null 通用容器窗口(windowId=8:漏斗/发射器/投掷器/驴骡箱)格子 */
+	private $genericGrid = null;
+	private $genericSnapshot = null;
+	/** @var string|null 通用容器 tile 坐标 key;实体存储时为 null */
+	private $genericPos = null;
+	/** @var int|null 通用容器实体 eid(驴/骡箱子) */
+	private $genericEntityEid = null;
+	/** @var int 通用容器格数 */
+	private $genericSlots = 0;
+	/** @var array|null 商人窗口(windowId=7)交易表与状态 */
+	private $merchantTrades = null;
+	private $merchantEntityEid = null;
+	private $merchantSelected = 0;
+	/** @var float[] 载具输入 [sideways, forward](steer_vehicle) */
+	private $vehicleInput = [0.0, 0.0];
+	/** @var bool 载具跳跃键(steer_vehicle flags bit0) */
+	private $vehicleJump = false;
+	/** @var float 骑乘实体上次 vehicle_move 时间(速度钳制) */
+	private $lastVehicleMove = 0.0;
+	/** @var float 骑乘跳跃垂直速度(服务端模拟) */
+	private $rideJumpVel = 0.0;
+	/** @var array 拴绳:entityEid => sessionId(静态,跨会话可见归属) */
+	private static $leashedBy = [];
 	/** @var array|null 酿造台开窗快照(Java 槽位),同上 */
 	private $brewSnapshot = null;
 	/** @var int 游戏模式 0=生存 1=创造(持久化) */
@@ -2033,6 +2056,12 @@ class JavaSession implements ChunkLoader{
 		if($this->windowId === 6){
 			return 39; //铁砧 3(含输出) + 36
 		}
+		if($this->windowId === 7){
+			return 39; //商人 2 付款 + 1 结果 + 36
+		}
+		if($this->windowId === 8){
+			return $this->genericSlots + 36; //通用容器(漏斗5/发射器9/驴箱27) + 36
+		}
 		return 46;
 	}
 
@@ -2040,6 +2069,35 @@ class JavaSession implements ChunkLoader{
 	 * Java 窗口槽位 -> 内部物品
 	 */
 	private function getWindowSlot(int $slot) : ?array{
+		if($this->windowId === 8){
+			if($slot < $this->genericSlots){
+				return $this->genericGrid[$slot] ?? null;
+			}
+			$s2 = $slot - $this->genericSlots;
+			if($s2 < 27){
+				return $this->inventory[9 + $s2] ?? null;
+			}
+			if($s2 < 36){
+				return $this->inventory[36 + ($s2 - 27)] ?? null;
+			}
+			return null;
+		}
+		if($this->windowId === 7){
+			if($slot === 0 or $slot === 1){
+				return $this->tempSlots[7][$slot] ?? null;
+			}
+			if($slot === 2){
+				return $this->merchantResult();
+			}
+			$s2 = $slot - 3;
+			if($s2 < 27){
+				return $this->inventory[9 + $s2] ?? null;
+			}
+			if($s2 < 36){
+				return $this->inventory[36 + ($s2 - 27)] ?? null;
+			}
+			return null;
+		}
 		if($this->windowId === 3){
 			//容器 27(单箱)/54(双箱),其后主背包/快捷栏
 			$n = count($this->chestGrid ?? []);
@@ -2075,7 +2133,12 @@ class JavaSession implements ChunkLoader{
 			if($slot < $cap){
 				return $this->tempSlots[$this->windowId][$slot] ?? null;
 			}
-			if($this->windowId === 6 and $slot === 2){
+			if($this->windowId === 7 and $slot === 2){
+			$this->handleMerchantResultClick();
+			$this->finishWindowClick();
+			return;
+		}
+		if($this->windowId === 6 and $slot === 2){
 				return null; //铁砧输出槽恒空
 			}
 			$s2 = $slot - ($this->windowId === 6 ? 3 : 2);
@@ -2128,6 +2191,40 @@ class JavaSession implements ChunkLoader{
 
 	private function setWindowSlot(int $slot, ?array $item){
 		if($slot < 0){
+			return;
+		}
+		if($this->windowId === 8){
+			if($slot < $this->genericSlots){
+				if($this->genericGrid !== null){
+					$this->genericGrid[$slot] = $item;
+				}
+				return;
+			}
+			$s2 = $slot - $this->genericSlots;
+			if($s2 >= 0 and $s2 < 27){
+				$this->inventory[9 + $s2] = $item;
+			}elseif($s2 >= 27 and $s2 < 36){
+				$this->inventory[36 + ($s2 - 27)] = $item;
+			}
+			return;
+		}
+		if($this->windowId === 7){
+			if($slot === 0 or $slot === 1){
+				if(!isset($this->tempSlots[7])){
+					$this->tempSlots[7] = [];
+				}
+				$this->tempSlots[7][$slot] = $item;
+				return;
+			}
+			if($slot === 2){
+				return; //结果槽只读,点击成交走 handleWindowClick 特判
+			}
+			$s2 = $slot - 3;
+			if($s2 >= 0 and $s2 < 27){
+				$this->inventory[9 + $s2] = $item;
+			}elseif($s2 >= 27 and $s2 < 36){
+				$this->inventory[36 + ($s2 - 27)] = $item;
+			}
 			return;
 		}
 		if($this->windowId === 4){
@@ -2292,7 +2389,7 @@ class JavaSession implements ChunkLoader{
 	private function mergeContainerSave(array $grid, ?array $snapshot, array $tiles, int $slotsPerTile){
 		foreach($tiles as $ti => $t){
 			try{
-				$inv = $t->getRealInventory();
+				$inv = method_exists($t, "getRealInventory") ? $t->getRealInventory() : $t->getInventory();
 			}catch(\Throwable $e){
 				continue;
 			}
@@ -2323,6 +2420,359 @@ class JavaSession implements ChunkLoader{
 				}
 			}
 		}
+	}
+
+	/**
+	 * 通用容器窗口(windowId=8):漏斗(menu 15,5格)/发射器·投掷器(menu 6 generic_3x3,9格)/
+	 * 其他 Container tile(generic_9x3)。漏斗 tile 由红石包提供(基线无 Hopper 类),
+	 * 按类名/方块 id 154 识别,合并后自动接上;发射器/投掷器基线 tile 直接可用。
+	 */
+	private function openGenericTile(int $x, int $y, int $z) : bool{
+		$level = Server::getInstance()->getDefaultLevel();
+		if($level === null or !$this->canInteractAt($x, $y, $z)){
+			return false;
+		}
+		$tile = $level->getTile(new \pocketmine\math\Vector3($x, $y, $z));
+		if(!($tile instanceof \pocketmine\tile\Container) or $tile->closed){
+			return false;
+		}
+		$pos = "$x,$y,$z";
+		if(isset(self::$containerLocks[$pos]) and self::$containerLocks[$pos] !== $this->sessionId){
+			return false;
+		}
+		$class = get_class($tile);
+		$blockId = $level->getBlockIdAt($x, $y, $z);
+		if($blockId === 154 or stripos($class, "Hopper") !== false){
+			$slots = 5; $menu = 15; $title = "Hopper";
+		}elseif($tile instanceof \pocketmine\tile\Dispenser){
+			$slots = 9; $menu = 6; $title = "Dispenser";
+		}elseif($tile instanceof \pocketmine\tile\Dropper){
+			$slots = 9; $menu = 6; $title = "Dropper";
+		}else{
+			$slots = min(27, max(1, (int)$tile->getSize())); $menu = 2; $title = "Container";
+		}
+		$this->closeWindow();
+		if(!$this->acquireContainerLock($pos)){
+			return false;
+		}
+		$this->genericGrid = array_fill(0, $slots, null);
+		try{
+			$inv = method_exists($tile, "getRealInventory") ? $tile->getRealInventory() : $tile->getInventory();
+			foreach($inv->getContents() as $slot => $item){
+				if((int)$slot < $slots){
+					$this->genericGrid[(int)$slot] = self::javaItemOf($item);
+				}
+			}
+		}catch(\Throwable $e){
+		}
+		$this->genericSnapshot = $this->genericGrid;
+		$this->genericPos = $pos;
+		$this->genericEntityEid = null;
+		$this->genericSlots = $slots;
+		$this->windowId = 8;
+		$this->carriedItem = null;
+		++$this->windowStateId;
+		$p = new JavaBinaryStream();
+		$p->writeVarInt(8);
+		$p->writeVarInt($menu);
+		$p->writeString(json_encode(["text" => $title], JSON_UNESCAPED_UNICODE));
+		$this->sendPacket(0x2d, $p->getBuffer()); //open_window
+		$this->sendWindowItems();
+		return true;
+	}
+
+	/**
+	 * 驴/骡箱子存储(windowId=8,generic_9x3 27格):内容存实体 namedtag 的
+	 * JavaChestItems JSON(Java 槽位格式),随实体存档持久化;实体若自带
+	 * getChestInventory()/getInventory()(合并后驴骡实现)则优先走其库存。
+	 * PE 端:同数据在 namedtag,PE 玩家右键路径由实体包接入时读同一键。
+	 */
+	private function openEntityStorage($entity) : bool{
+		$this->closeWindow();
+		$slots = 27;
+		$this->genericGrid = array_fill(0, $slots, null);
+		$inv = null;
+		try{
+			if(method_exists($entity, "getChestInventory")){
+				$inv = $entity->getChestInventory();
+			}
+		}catch(\Throwable $e){
+		}
+		if($inv !== null){
+			try{
+				foreach($inv->getContents() as $slot => $item){
+					if((int)$slot < $slots){
+						$this->genericGrid[(int)$slot] = self::javaItemOf($item);
+					}
+				}
+			}catch(\Throwable $e){
+			}
+		}else{
+			try{
+				$raw = $entity->namedtag["JavaChestItems"] ?? null;
+				$data = $raw !== null ? json_decode((string)$raw, true) : null;
+				if(is_array($data)){
+					foreach($data as $slot => $item){
+						if((int)$slot < $slots and is_array($item)){
+							$this->genericGrid[(int)$slot] = self::sanitizeSavedSlot($item);
+						}
+					}
+				}
+			}catch(\Throwable $e){
+			}
+		}
+		$this->genericSnapshot = $this->genericGrid;
+		$this->genericPos = null;
+		$this->genericEntityEid = $entity->getId();
+		$this->genericSlots = $slots;
+		$this->windowId = 8;
+		$this->carriedItem = null;
+		++$this->windowStateId;
+		$p = new JavaBinaryStream();
+		$p->writeVarInt(8);
+		$p->writeVarInt(2); //generic_9x3
+		$p->writeString(json_encode(["text" => "Chest"], JSON_UNESCAPED_UNICODE));
+		$this->sendPacket(0x2d, $p->getBuffer());
+		$this->sendWindowItems();
+		return true;
+	}
+
+	private function saveGeneric(){
+		if($this->genericGrid === null){
+			return;
+		}
+		$grid = $this->genericGrid;
+		$snapshot = $this->genericSnapshot;
+		$pos = $this->genericPos;
+		$eid = $this->genericEntityEid;
+		$slots = $this->genericSlots;
+		$this->genericGrid = null;
+		$this->genericSnapshot = null;
+		$this->genericPos = null;
+		$this->genericEntityEid = null;
+		$this->genericSlots = 0;
+		$level = Server::getInstance()->getDefaultLevel();
+		if($pos !== null){
+			list($x, $y, $z) = explode(",", $pos);
+			$tile = $level !== null ? $level->getTile(new \pocketmine\math\Vector3((int)$x, (int)$y, (int)$z)) : null;
+			if($tile instanceof \pocketmine\tile\Container and !$tile->closed){
+				$this->mergeContainerSave($grid, $snapshot, [$tile], $slots);
+			}else{
+				foreach($grid as $idx => $slot){
+					if($slot !== null and ($snapshot === null or !self::sameJavaSlot($slot, $snapshot[$idx] ?? null))){
+						$this->addToInventory($slot);
+					}
+				}
+			}
+			$this->releaseContainerLock($pos);
+			return;
+		}
+		if($eid !== null and $level !== null){
+			$entity = $level->getEntity($eid);
+			if($entity !== null and !$entity->closed){
+				$inv = null;
+				try{
+					if(method_exists($entity, "getChestInventory")){
+						$inv = $entity->getChestInventory();
+					}
+				}catch(\Throwable $e){
+				}
+				if($inv !== null){
+					for($i = 0; $i < $slots; ++$i){
+						$slot = $grid[$i] ?? null;
+						if($snapshot !== null and self::sameJavaSlot($slot, $snapshot[$i] ?? null)){
+							continue;
+						}
+						try{
+							$inv->setItem($i, $slot !== null ? self::javaToPeItem($slot) : \pocketmine\item\Item::get(0, 0, 0));
+						}catch(\Throwable $e){
+						}
+					}
+				}else{
+					try{
+						$entity->namedtag->JavaChestItems = new \pocketmine\nbt\tag\StringTag("JavaChestItems", json_encode($grid));
+					}catch(\Throwable $e){
+					}
+				}
+				return;
+			}
+			//实体已消失:改动格子退回背包不蒸发
+			foreach($grid as $idx => $slot){
+				if($slot !== null and ($snapshot === null or !self::sameJavaSlot($slot, $snapshot[$idx] ?? null))){
+					$this->addToInventory($slot);
+				}
+			}
+		}
+	}
+
+	/** 流浪商人小交易表:[付款名,付款数,结果名,结果数,maxUses] 绿宝石为货币 */
+	private static function wanderingTrades() : array{
+		return [
+			["emerald", 1, "wheat_seeds", 8, 12],
+			["emerald", 1, "sugar_cane", 8, 8],
+			["emerald", 1, "kelp", 6, 12],
+			["emerald", 2, "oak_sapling", 1, 8],
+			["emerald", 3, "glowstone", 1, 6],
+			["emerald", 5, "nautilus_shell", 1, 4],
+			["emerald", 1, "red_sand", 4, 8],
+			["emerald", 2, "podzol", 3, 6],
+		];
+	}
+
+	private function merchantResult() : ?array{
+		if($this->merchantTrades === null){
+			return null;
+		}
+		$trade = $this->merchantTrades[$this->merchantSelected] ?? null;
+		if($trade === null or ($trade[5] ?? 0) >= $trade[4]){
+			return null;
+		}
+		$pay = $this->tempSlots[7][0] ?? null;
+		$payId = JavaBlockMap::blockItemId($trade[0]);
+		if($pay === null or $payId === null or $pay[0] !== $payId or $pay[1] < $trade[1]){
+			return null;
+		}
+		$outId = JavaBlockMap::blockItemId($trade[2]);
+		return $outId === null ? null : [$outId, $trade[3]];
+	}
+
+	private function sendTradeList(){
+		if($this->merchantTrades === null){
+			return;
+		}
+		$b = new JavaBinaryStream();
+		$b->writeVarInt(7); //windowId
+		$b->writeByte(count($this->merchantTrades));
+		foreach($this->merchantTrades as $t){
+			$inId = JavaBlockMap::blockItemId($t[0]);
+			$outId = JavaBlockMap::blockItemId($t[2]);
+			$this->writeSlot($b, $inId === null ? null : [$inId, $t[1]]);
+			$this->writeSlot($b, $outId === null ? null : [$outId, $t[3]]);
+			$this->writeSlot($b, null); //第二付款
+			$b->writeBool(($t[5] ?? 0) >= $t[4]); //disabled(售罄)
+			$b->writeInt($t[5] ?? 0); //uses
+			$b->writeInt($t[4]); //maxUses
+			$b->writeInt(1); //xp
+			$b->writeInt(0); //specialPrice
+			$b->writeFloat(0.05); //priceMultiplier
+			$b->writeInt(0); //demand
+		}
+		$b->writeVarInt(1); //villager level
+		$b->writeVarInt(0); //experience
+		$b->writeBool(false); //isRegularVillager(流浪商人 false)
+		$b->writeBool(false); //canRestock
+		$this->sendPacket(0x27, $b->getBuffer()); //trade_list
+	}
+
+	private function openMerchant($entity) : bool{
+		$this->closeWindow();
+		$this->merchantTrades = [];
+		foreach(self::wanderingTrades() as $t){
+			$t[] = 0; //uses
+			$this->merchantTrades[] = $t;
+		}
+		$this->merchantEntityEid = $entity->getId();
+		$this->merchantSelected = 0;
+		$this->tempSlots[7] = [];
+		$this->windowId = 7;
+		$this->carriedItem = null;
+		++$this->windowStateId;
+		$p = new JavaBinaryStream();
+		$p->writeVarInt(7);
+		$p->writeVarInt(18); //menu type: merchant
+		$p->writeString(json_encode(["text" => "Wandering Trader"], JSON_UNESCAPED_UNICODE));
+		$this->sendPacket(0x2d, $p->getBuffer()); //open_window
+		$this->sendWindowItems();
+		$this->sendTradeList();
+		return true;
+	}
+
+	/** select_trade:切换条目并自动从背包填付款槽(原版行为) */
+	private function handleSelectTrade(int $index){
+		if($this->windowId !== 7 or $this->merchantTrades === null){
+			return;
+		}
+		if(!isset($this->merchantTrades[$index])){
+			return;
+		}
+		$this->merchantSelected = $index;
+		//旧付款退回背包
+		foreach([0, 1] as $s){
+			$item = $this->tempSlots[7][$s] ?? null;
+			if($item !== null){
+				$this->addToInventory($item);
+				$this->tempSlots[7][$s] = null;
+			}
+		}
+		$trade = $this->merchantTrades[$index];
+		$payId = JavaBlockMap::blockItemId($trade[0]);
+		if($payId !== null){
+			$need = $trade[1];
+			foreach(array_merge(range(36, 44), range(9, 35)) as $slot){
+				if($need <= 0){
+					break;
+				}
+				$item = $this->inventory[$slot] ?? null;
+				if($item !== null and $item[0] === $payId and !isset($item[2])){
+					$take = min($need, $item[1]);
+					$cur = $this->tempSlots[7][0] ?? null;
+					$this->tempSlots[7][0] = [$payId, ($cur[1] ?? 0) + $take];
+					$need -= $take;
+					if($item[1] > $take){
+						$item[1] -= $take;
+						$this->inventory[$slot] = $item;
+					}else{
+						$this->inventory[$slot] = null;
+					}
+				}
+			}
+		}
+		++$this->windowStateId;
+		$this->sendWindowItems();
+	}
+
+	/** 商人结果槽点击成交:扣付款、给货、记 uses、刷新列表 */
+	private function handleMerchantResultClick() : bool{
+		$result = $this->merchantResult();
+		if($result === null or $this->carriedItem !== null){
+			return false;
+		}
+		$trade = $this->merchantTrades[$this->merchantSelected];
+		$pay = $this->tempSlots[7][0];
+		if($pay[1] > $trade[1]){
+			$pay[1] -= $trade[1];
+			$this->tempSlots[7][0] = $pay;
+		}else{
+			$this->tempSlots[7][0] = null;
+		}
+		$this->merchantTrades[$this->merchantSelected][5] = ($trade[5] ?? 0) + 1;
+		$this->carriedItem = $result;
+		$this->addExp(3);
+		$this->sendTradeList();
+		return true;
+	}
+
+	/** 手持物品(Java 槽位)与名称 */
+	private function heldJavaItem() : ?array{
+		return $this->inventory[36 + $this->heldSlot] ?? null;
+	}
+
+	private function consumeHeld(int $count = 1){
+		if($this->gamemode === 1){
+			return;
+		}
+		$slot = 36 + $this->heldSlot;
+		$item = $this->inventory[$slot] ?? null;
+		if($item === null){
+			return;
+		}
+		if($item[1] > $count){
+			$item[1] -= $count;
+			$this->inventory[$slot] = $item;
+		}else{
+			$this->inventory[$slot] = null;
+		}
+		$this->sendInventory();
 	}
 
 	/**
@@ -3001,6 +3451,9 @@ class JavaSession implements ChunkLoader{
 	}
 
 	public function dismountPeEntity(){
+		$this->vehicleInput = [0.0, 0.0];
+		$this->vehicleJump = false;
+		$this->rideJumpVel = 0.0;
 		if($this->ridingEid === null){
 			return;
 		}
@@ -3042,11 +3495,29 @@ class JavaSession implements ChunkLoader{
 		if(++$this->rideTick % 2 !== 0){
 			return;
 		}
-		$this->position = [$boat->x, $boat->y + 0.4, $boat->z];
+		//无 vehicle_move 上报时按 steer 输入服务端推进马类载具
+		if(!($boat instanceof \pocketmine\entity\Boat) and ($this->vehicleInput[1] !== 0.0 or $this->vehicleInput[0] !== 0.0)){
+			$yawRad = deg2rad($this->yaw);
+			$speed = $this->vehicleInput[1] * 0.45;
+			$strafe = $this->vehicleInput[0] * 0.15;
+			$nx = $boat->x - sin($yawRad) * $speed + cos($yawRad) * $strafe;
+			$nz = $boat->z + cos($yawRad) * $speed + sin($yawRad) * $strafe;
+			$ny = $boat->y;
+			if($this->rideJumpVel > 0.0 or $this->vehicleJump){
+				$ny += max($this->rideJumpVel, $this->vehicleJump ? 0.3 : 0.0);
+				$this->rideJumpVel = max(0.0, $this->rideJumpVel - 0.08);
+			}
+			try{
+				$boat->setPositionAndRotation(new \pocketmine\math\Vector3($nx, $ny, $nz), $this->yaw, 0);
+			}catch(\Throwable $e){
+			}
+		}
+		$seat = $boat instanceof \pocketmine\entity\Boat ? 0.4 : 1.4;
+		$this->position = [$boat->x, $boat->y + $seat, $boat->z];
 		$body = new JavaBinaryStream();
 		$body->writeVarInt($this->getEntityId());
 		$body->writeDouble($boat->x);
-		$body->writeDouble($boat->y + 0.4);
+		$body->writeDouble($boat->y + $seat);
 		$body->writeDouble($boat->z);
 		$body->writeUByte((int)round($boat->yaw * 256 / 360) & 0xff);
 		$body->writeUByte(0);
@@ -3074,7 +3545,9 @@ class JavaSession implements ChunkLoader{
 	}
 
 	/**
-	 * Java 玩家右键 PE 实体(use_entity interact):坐船
+	 * Java 玩家右键 PE 实体(use_entity interact):
+	 * 命名牌/拴绳/喂食/剪毛/挤奶优先,其次商人交易、驴骡箱(潜行)、骑乘(船/马类)。
+	 * 马/驴/骡/流浪商人实体由内容包提供(基线无此类),按类名与通用接口识别,合并后自动接上。
 	 */
 	private function interactPeEntity(int $targetEid){
 		$level = Server::getInstance()->getDefaultLevel();
@@ -3082,7 +3555,84 @@ class JavaSession implements ChunkLoader{
 			return;
 		}
 		$entity = $level->getEntity($targetEid);
-		if($entity === null or $entity->closed or !($entity instanceof \pocketmine\entity\Boat)){
+		if($entity === null or $entity->closed){
+			return;
+		}
+		$dist = sqrt(($entity->x - $this->position[0]) ** 2 + ($entity->y - $this->position[1]) ** 2 + ($entity->z - $this->position[2]) ** 2);
+		if($dist > 8.0){
+			return;
+		}
+		$class = get_class($entity);
+		$held = $this->heldJavaItem();
+		$heldName = $held === null ? "" : (JavaBlockMap::itemIdToName($held[0]) ?? "");
+
+		//命名牌:手持已改名的 name_tag 右键生物
+		if($heldName === "name_tag" and !empty($held[2]["name"])){
+			try{
+				$entity->setNameTag($held[2]["name"]);
+				$entity->setNameTagVisible(true);
+			}catch(\Throwable $e){
+			}
+			$this->consumeHeld(1);
+			$this->sendSystemChat("§a已命名:" . $held[2]["name"]);
+			return;
+		}
+		//拴绳:右键拴上/再右键解开(状态静态表,tickLeash 拉拽跟随)
+		if($heldName === "lead"){
+			if((self::$leashedBy[$targetEid] ?? null) === $this->sessionId){
+				unset(self::$leashedBy[$targetEid]);
+				$this->sendSystemChat("§e已解开拴绳");
+			}else{
+				self::$leashedBy[$targetEid] = $this->sessionId;
+				$this->consumeHeld(1);
+				$this->sendSystemChat("§a已拴上");
+			}
+			return;
+		}
+		//剪毛(羊)/挤奶(牛·哞菇)
+		if($heldName === "shears" and $entity instanceof \pocketmine\entity\Sheep){
+			$woolId = JavaBlockMap::blockItemId("white_wool");
+			if($woolId !== null){
+				$this->addToInventory([$woolId, mt_rand(1, 3)]);
+			}
+			return;
+		}
+		if($heldName === "bucket" and ($entity instanceof \pocketmine\entity\Cow or $entity instanceof \pocketmine\entity\Mooshroom)){
+			$milkId = JavaBlockMap::blockItemId("milk_bucket");
+			if($milkId !== null){
+				$this->inventory[36 + $this->heldSlot] = [$milkId, 1];
+				$this->sendInventory();
+			}
+			return;
+		}
+		//喂食:食物回血(通用),不做繁殖/驯服判定(实体包的 AI/驯服逻辑优先时走其 interact)
+		$foods = ["wheat" => 2, "carrot" => 2, "apple" => 4, "sugar" => 1, "bread" => 5, "beetroot" => 2, "potato" => 1, "melon_slice" => 2, "sweet_berries" => 2, "golden_carrot" => 6, "golden_apple" => 10];
+		if(isset($foods[$heldName]) and $entity instanceof \pocketmine\entity\Living and $entity->getHealth() < $entity->getMaxHealth()){
+			try{
+				$entity->setHealth(min($entity->getMaxHealth(), $entity->getHealth() + $foods[$heldName]));
+			}catch(\Throwable $e){
+			}
+			$this->consumeHeld(1);
+			return;
+		}
+		//流浪商人交易(村民交易框架由村民包提供时优先其实现:类存在则不抢)
+		if(stripos($class, "WanderingTrader") !== false){
+			$this->openMerchant($entity);
+			return;
+		}
+		if($entity instanceof \pocketmine\entity\Villager and !class_exists("pocketmine\\entity\\VillagerTrades")){
+			$this->openMerchant($entity);
+			return;
+		}
+		//潜行右键驴/骡/马:开箱子存储
+		$isMount = $entity instanceof \pocketmine\entity\Boat
+			or $entity instanceof \pocketmine\entity\Rideable
+			or preg_match('/(Horse|Donkey|Mule|Camel|Llama)$/', $class) === 1;
+		if($isMount and $this->sneaking and !($entity instanceof \pocketmine\entity\Boat)){
+			$this->openEntityStorage($entity);
+			return;
+		}
+		if(!$isMount){
 			return;
 		}
 		if($this->ridingEid === $targetEid){
@@ -3092,6 +3642,85 @@ class JavaSession implements ChunkLoader{
 		$this->dismountPeEntity();
 		$this->mountPeEntity($targetEid);
 	}
+
+	/**
+	 * vehicle_move:采纳客户端骑乘位置但钳速(防载具瞬移作弊),同步实体与玩家位置。
+	 * 马类客户端按 steer_vehicle 输入本地模拟移动并上报;船同理。
+	 */
+	private function handleVehicleMove(float $x, float $y, float $z, float $yaw){
+		if($this->ridingEid === null or !is_finite($x) or !is_finite($y) or !is_finite($z)){
+			return;
+		}
+		$level = Server::getInstance()->getDefaultLevel();
+		$mount = $level !== null ? $level->getEntity($this->ridingEid) : null;
+		if($mount === null or $mount->closed){
+			$this->dismountPeEntity();
+			return;
+		}
+		$now = microtime(true);
+		$dt = $this->lastVehicleMove > 0.0 ? max(0.01, $now - $this->lastVehicleMove) : 0.05;
+		$this->lastVehicleMove = $now;
+		$dx = $x - $mount->x; $dy = $y - $mount->y; $dz = $z - $mount->z;
+		$dist = sqrt($dx * $dx + $dy * $dy + $dz * $dz);
+		$maxDist = 14.0 * $dt + 1.0; //马疾跑约 14 格/秒上限+容忍
+		if($dist > $maxDist){
+			$scale = $maxDist / $dist;
+			$x = $mount->x + $dx * $scale;
+			$y = $mount->y + $dy * $scale;
+			$z = $mount->z + $dz * $scale;
+		}
+		if($y < 0 or $y > 140){
+			return;
+		}
+		try{
+			$mount->setPositionAndRotation(new \pocketmine\math\Vector3($x, $y, $z), is_finite($yaw) ? $yaw : $mount->yaw, 0);
+		}catch(\Throwable $e){
+			$mount->x = $x; $mount->y = $y; $mount->z = $z;
+		}
+		$seat = $mount instanceof \pocketmine\entity\Boat ? 0.4 : 1.4;
+		$this->position = [$x, $y + $seat, $z];
+		$this->broadcastPeMove();
+	}
+
+	/** 拴绳跟随:被拴实体距主人 >4 格时拉向主人,>12 格断绳 */
+	private function tickLeash(){
+		if(self::$leashedBy === []){
+			return;
+		}
+		$level = Server::getInstance()->getDefaultLevel();
+		if($level === null){
+			return;
+		}
+		foreach(self::$leashedBy as $eid => $owner){
+			if($owner !== $this->sessionId){
+				continue;
+			}
+			$entity = $level->getEntity($eid);
+			if($entity === null or $entity->closed){
+				unset(self::$leashedBy[$eid]);
+				continue;
+			}
+			$dx = $this->position[0] - $entity->x;
+			$dy = $this->position[1] - $entity->y;
+			$dz = $this->position[2] - $entity->z;
+			$dist = sqrt($dx * $dx + $dz * $dz);
+			if($dist > 12.0){
+				unset(self::$leashedBy[$eid]);
+				$this->sendSystemChat("§e拴绳断了");
+				continue;
+			}
+			if($dist > 4.0){
+				$step = min(0.35, ($dist - 3.0) * 0.2);
+				try{
+					$entity->setPositionAndRotation(
+						new \pocketmine\math\Vector3($entity->x + $dx / $dist * $step, $entity->y + max(-0.3, min(0.3, $dy * 0.1)), $entity->z + $dz / $dist * $step),
+						rad2deg(atan2(-$dx, $dz)), 0);
+				}catch(\Throwable $e){
+				}
+			}
+		}
+	}
+
 
 	/**
 	 * 打开工作台(3x3)
@@ -3183,6 +3812,14 @@ class JavaSession implements ChunkLoader{
 		}
 		if($this->windowId === 5 or $this->windowId === 6){
 			$this->returnTempSlots($this->windowId); //附魔台/铁砧临时槽退回
+		}
+		if($this->windowId === 8){
+			$this->saveGeneric(); //漏斗/发射器/投掷器/驴箱写回
+		}
+		if($this->windowId === 7){
+			$this->returnTempSlots(7); //商人付款槽退回,防复制/蒸发
+			$this->merchantTrades = null;
+			$this->merchantEntityEid = null;
 		}
 		if($this->windowId !== 0){
 			foreach($this->craftGrid as $item){
@@ -3384,7 +4021,7 @@ class JavaSession implements ChunkLoader{
 			return;
 		}
 
-		if($this->windowId === 3 or $this->windowId === 4 or $this->windowId === 5 or $this->windowId === 6){
+		if($this->windowId === 3 or $this->windowId === 4 or $this->windowId === 5 or $this->windowId === 6 or $this->windowId === 7 or $this->windowId === 8){
 			//箱子/酿造台/附魔台/铁砧:全部槽位通用点击(无结果槽)
 			$current = $this->getWindowSlot($slot);
 			if($current === null){
@@ -3932,6 +4569,7 @@ class JavaSession implements ChunkLoader{
 		$this->tickFurnaces();
 		$this->tickDrops();
 		$this->tickRiding();
+		$this->tickLeash();
 		$this->tickButtons();
 		$now = (int)(microtime(true) * 1000);
 		if($this->lastKeepAliveSent === 0){
@@ -4346,6 +4984,12 @@ class JavaSession implements ChunkLoader{
 							$this->sendDigAck($x, $y, $z, $targetId, $sequence, $opened);
 							break;
 						}
+						if($targetId === 154 or $targetId === 23 or $targetId === 125){
+							//漏斗/发射器/投掷器:通用容器窗口
+							$opened = $this->openGenericTile($x, $y, $z);
+							$this->sendDigAck($x, $y, $z, $targetId, $sequence, $opened);
+							break;
+						}
 					//末影箱(0.14 无此功能)拦截防误放
 						if($targetId === 130){
 							$this->sendDigAck($x, $y, $z, $targetId, $sequence, false);
@@ -4395,11 +5039,16 @@ class JavaSession implements ChunkLoader{
 					Server::getInstance()->getLogger()->debug("[Java] place error: " . $e->getMessage());
 				}
 				break;
-			case 0x1f: //steer_vehicle(bit1 = unmount)
+			case 0x1f: //steer_vehicle(float sideways, float forward, byte flags: bit0 jump bit1 unmount)
 				try{
 					$s = new JavaBinaryStream($payload);
-					$s->get(8); //sideways + forward 两个 float
+					$sideways = $s->readFloat();
+					$forward = $s->readFloat();
 					$flags = $s->readByte();
+					if(is_finite($sideways) and is_finite($forward)){
+						$this->vehicleInput = [max(-1.0, min(1.0, $sideways)), max(-1.0, min(1.0, $forward))];
+					}
+					$this->vehicleJump = ($flags & 0x01) !== 0;
 					if(($flags & 0x02) !== 0 and $this->ridingEid !== null){
 						$this->dismountPeEntity();
 					}
@@ -4454,15 +5103,15 @@ class JavaSession implements ChunkLoader{
 				}
 				break;
 
-			case 0x18: //vehicle_move(骑乘实体位置同步)
+			case 0x18: //vehicle_move(骑乘实体位置同步:客户端权威上报,服务端钳速后采纳)
 				try{
 					$s = new JavaBinaryStream($payload);
 					$x = $s->readDouble();
 					$y = $s->readDouble();
 					$z = $s->readDouble();
 					$yaw = $s->readFloat();
-					$pitch = $s->readFloat();
-					//TODO: 更新骑乘实体位置
+					$s->readFloat(); //pitch
+					$this->handleVehicleMove($x, $y, $z, $yaw);
 				}catch(\Throwable $e){
 				}
 				break;
@@ -4505,8 +5154,21 @@ class JavaSession implements ChunkLoader{
 									$this->broadcastPePose();
 								}
 								break;
-							case 7: //open_inventory
-								//TODO: 打开物品栏界面
+							case 5: //start_riding_jump(jumpBoost 0-100 蓄力)
+								if($this->ridingEid !== null){
+									$this->rideJumpVel = 0.35 + 0.45 * (max(0, min(100, $jumpBoost)) / 100.0);
+								}
+								break;
+							case 6: //stop_riding_jump
+								break;
+							case 7: //open_inventory:骑乘时开驴/骡箱子(或马背包降级为箱子)
+								if($this->ridingEid !== null){
+									$level = Server::getInstance()->getDefaultLevel();
+									$mount = $level !== null ? $level->getEntity($this->ridingEid) : null;
+									if($mount !== null and !$mount->closed and !($mount instanceof \pocketmine\entity\Boat)){
+										$this->openEntityStorage($mount);
+									}
+								}
 								break;
 						}
 					}
@@ -4529,10 +5191,13 @@ class JavaSession implements ChunkLoader{
 				}
 				break;
 
-			case 0x19: //steer_boat(船操控)
+			case 0x19: //steer_boat(bool leftPaddle, bool rightPaddle)
 				try{
 					$s = new JavaBinaryStream($payload);
-					$s->get(9); //leftPaddle + rightPaddle (各 float)
+					$left = $s->readBool();
+					$right = $s->readBool();
+					//双桨前进,单桨转向(与 steer_vehicle 输入统一到 vehicleInput)
+					$this->vehicleInput = [($left xor $right) ? ($left ? 0.6 : -0.6) : 0.0, ($left or $right) ? 1.0 : 0.0];
 				}catch(\Throwable $e){
 				}
 				break;
@@ -4599,12 +5264,11 @@ class JavaSession implements ChunkLoader{
 				}
 				break;
 
-			case 0x26: //select_trade(村民交易选择)
+			case 0x26: //select_trade(村民/流浪商人交易选择)
 				try{
 					$s = new JavaBinaryStream($payload);
 					$slot = $s->readVarInt();
-					//TODO: 执行交易逻辑
-					Server::getInstance()->getLogger()->debug("[Java] select_trade slot=$slot");
+					$this->handleSelectTrade($slot);
 				}catch(\Throwable $e){
 				}
 				break;
