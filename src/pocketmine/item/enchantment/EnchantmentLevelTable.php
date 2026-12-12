@@ -195,7 +195,7 @@ class EnchantmentLevelTable{
 		$enchantmentIds = [];
 
 		if($item->getId() == Item::BOOK){
-			$enchantmentIds = self::$map;
+			$enchantmentIds = array_keys(self::$map);
 		}elseif($item->isArmor()){
 			$enchantmentIds[] = Enchantment::TYPE_ARMOR_PROTECTION; 
 			$enchantmentIds[] = Enchantment::TYPE_ARMOR_FIRE_PROTECTION; 
@@ -242,18 +242,24 @@ class EnchantmentLevelTable{
 		}
 
 		foreach($enchantmentIds as $enchantmentId) {
-			$enchantment = Enchantment::getEnchantment($enchantmentId);
-            $ranges = self::$map[$enchantmentId];
-            $i = 0;
+			if(!isset(self::$map[$enchantmentId])){
+				continue;
+			}
+			$ranges = self::$map[$enchantmentId];
+			$best = 0;
+			$i = 0;
 			/** @var Range $range */
 			foreach($ranges as $range) {
-	            $i++;
-	            if($range->isInRange($modifiedLevel)){
-		            $result[] = $enchantment->setLevel($i);
-	            }
-            }
-        }
-
+				$i++;
+				if($range->isInRange($modifiedLevel) and $i > $best){
+					$best = $i; //区间重叠时取最高等级,避免同一附魔多条目稀释权重
+				}
+			}
+			if($best > 0){
+				$enchantment = Enchantment::getEnchantment($enchantmentId);
+				$result[] = $enchantment->setLevel(min($best, Enchantment::getEnchantMaxLevel($enchantmentId)));
+			}
+		}
         return $result;
     }
 
