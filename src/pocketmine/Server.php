@@ -50,6 +50,12 @@ use pocketmine\entity\Witch;
 use pocketmine\entity\WitherSkeleton;
 use pocketmine\entity\Stray;
 use pocketmine\entity\Husk;
+use pocketmine\entity\Piglin;
+use pocketmine\entity\PiglinBrute;
+use pocketmine\entity\Hoglin;
+use pocketmine\entity\Strider;
+use pocketmine\entity\Wither;
+use pocketmine\entity\WitherSkull;
 use pocketmine\event\HandlerList;
 use pocketmine\event\level\LevelInitEvent;
 use pocketmine\event\level\LevelLoadEvent;
@@ -1724,6 +1730,7 @@ class Server{
 			"zombie" => $this->getAdvancedProperty("ai.zombie", 1),
 			"skeleton" => $this->getAdvancedProperty("ai.skeleton", true),
 			"witch" => $this->getAdvancedProperty("ai.witch", true),
+			"nether" => $this->getAdvancedProperty("ai.nether", true),
 			"pig" => $this->getAdvancedProperty("ai.pig", true),
 			"sheep" => $this->getAdvancedProperty("ai.sheep", true),
 			"creeper" => $this->getAdvancedProperty("ai.creeper", true),
@@ -3208,6 +3215,7 @@ private function lookupAddress($address) {
 	}
 
 	private function registerEntities(){
+		Entity::registerEntity(WitherSkull::class);
 		Entity::registerEntity(Arrow::class);
 		Entity::registerEntity(DroppedItem::class);
 		Entity::registerEntity(FallingSand::class);
@@ -3219,6 +3227,8 @@ private function lookupAddress($address) {
 		Entity::registerEntity(Squid::class);
 		Entity::registerEntity(Chicken::class);
 		Entity::registerEntity(Cow::class);
+		Entity::registerEntity(Hoglin::class);
+		Entity::registerEntity(Strider::class);
 		Entity::registerEntity(Pig::class);
 		Entity::registerEntity(Sheep::class);
 		Entity::registerEntity(Wolf::class);
@@ -3229,11 +3239,14 @@ private function lookupAddress($address) {
 		Entity::registerEntity(Skeleton::class);
 		Entity::registerEntity(Witch::class);
 		Entity::registerEntity(Spider::class);
+		Entity::registerEntity(Piglin::class);
+		Entity::registerEntity(PiglinBrute::class);
 		Entity::registerEntity(PigZombie::class);
 		Entity::registerEntity(Slime::class);
 		Entity::registerEntity(Enderman::class);
 		Entity::registerEntity(Silverfish::class);
 		Entity::registerEntity(CaveSpider::class);
+		Entity::registerEntity(Wither::class);
 		Entity::registerEntity(Ghast::class);
 		Entity::registerEntity(LavaSlime::class);
 		Entity::registerEntity(Bat::class);

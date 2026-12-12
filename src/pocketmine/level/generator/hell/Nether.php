@@ -184,10 +184,92 @@ class Nether extends Generator{
 		foreach($this->populators as $populator){
 			$populator->populate($this->level, $chunkX, $chunkZ, $this->random);
 		}
+		$this->decorateBiomes($chunkX, $chunkZ);
 
 		$chunk = $this->level->getChunk($chunkX, $chunkZ);
 		$biome = Biome::getBiome($chunk->getBiomeId(7, 7));
 		$biome->populateChunk($this->level, $chunkX, $chunkZ, $this->random);
+	}
+
+	/**
+	 * 下界群系简化分布:低频区域噪声分带(绯红森林/玄武岩三角洲/诡异森林/荒地)。
+	 * 装饰方块载体包(绯红/诡异菌岩等真身)未合并,先用现有方块近似并注明:
+	 * 绯红菌岩≈红色蘑菇块、菌柄≈棕色蘑菇块、疣块=下界疣块(115 原生);
+	 * 诡异菌岩≈青金石块、菌柄≈云杉原木;玄武岩≈圆石柱。
+	 * 载体落地后把这里的近似 id 换成载体 (id,meta) 即可。
+	 */
+	private function decorateBiomes($chunkX, $chunkZ){
+		$chunk = $this->level->getChunk($chunkX, $chunkZ);
+		if($chunk === null){
+			return;
+		}
+		for($x = 0; $x < 16; ++$x){
+			for($z = 0; $z < 16; ++$z){
+				$wx = $chunkX * 16 + $x;
+				$wz = $chunkZ * 16 + $z;
+				$n = $this->noiseBase->noise2D($wx / 96, $wz / 96, true);
+				if($n > 0.3){
+					$biome = "crimson";
+				}elseif($n < -0.3){
+					$biome = "warped";
+				}elseif($n > 0.05){
+					$biome = "basalt";
+				}else{
+					continue; //下界荒地:保持原样
+				}
+				//找地表:自上而下第一块下界岩且上方为空气(避开岩浆海面与洞顶)
+				$surfaceY = -1;
+				for($y = 110; $y > $this->waterHeight; --$y){
+					if($chunk->getBlockId($x, $y, $z) === Block::NETHERRACK and $chunk->getBlockId($x, $y + 1, $z) === Block::AIR){
+						$surfaceY = $y;
+						break;
+					}
+				}
+				if($surfaceY < 0){
+					continue;
+				}
+				$r = $this->random->nextRange(0, 99);
+				if($biome === "crimson"){
+					$chunk->setBlockId($x, $surfaceY, $z, Block::RED_MUSHROOM_BLOCK);
+					if($r < 2){ //巨型菌菇:菌柄+菌盖
+						$h = $this->random->nextRange(3, 5);
+						for($i = 1; $i <= $h and $surfaceY + $i < 126; ++$i){
+							$chunk->setBlockId($x, $surfaceY + $i, $z, Block::BROWN_MUSHROOM_BLOCK);
+						}
+						if($surfaceY + $h + 1 < 127){
+							$chunk->setBlockId($x, $surfaceY + $h + 1, $z, Block::RED_MUSHROOM_BLOCK);
+						}
+					}elseif($r < 8){
+						$chunk->setBlockId($x, $surfaceY + 1, $z, Block::RED_MUSHROOM);
+					}elseif($r < 11){
+						$chunk->setBlockId($x, $surfaceY, $z, Block::NETHER_WART_BLOCK);
+					}
+				}elseif($biome === "warped"){
+					$chunk->setBlockId($x, $surfaceY, $z, Block::LAPIS_BLOCK);
+					if($r < 2){
+						$h = $this->random->nextRange(3, 5);
+						for($i = 1; $i <= $h and $surfaceY + $i < 126; ++$i){
+							$chunk->setBlock($x, $surfaceY + $i, $z, Block::LOG, 1); //云杉原木近似诡异菌柄
+						}
+						if($surfaceY + $h + 1 < 127){
+							$chunk->setBlockId($x, $surfaceY + $h + 1, $z, Block::LAPIS_BLOCK);
+						}
+					}elseif($r < 6){
+						$chunk->setBlockId($x, $surfaceY + 1, $z, Block::BROWN_MUSHROOM);
+					}
+				}else{ //basalt 玄武岩三角洲
+					$chunk->setBlockId($x, $surfaceY, $z, Block::COBBLESTONE);
+					if($r < 3){ //玄武岩柱
+						$h = $this->random->nextRange(2, 6);
+						for($i = 1; $i <= $h and $surfaceY + $i < 126; ++$i){
+							$chunk->setBlockId($x, $surfaceY + $i, $z, Block::COBBLESTONE);
+						}
+					}elseif($r < 10){
+						$chunk->setBlockId($x, $surfaceY, $z, Block::GRAVEL);
+					}
+				}
+			}
+		}
 	}
 
 	public function getSpawn(){

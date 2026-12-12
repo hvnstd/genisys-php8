@@ -85,6 +85,12 @@ class JavaEntityMap{
 		"pocketmine\\entity\\WitherSkeleton" => "wither_skeleton",
 		"pocketmine\\entity\\Stray" => "stray",
 		"pocketmine\\entity\\Husk" => "husk",
+		"pocketmine\\entity\\Piglin" => "piglin",
+		"pocketmine\\entity\\PiglinBrute" => "piglin_brute",
+		"pocketmine\\entity\\Hoglin" => "hoglin",
+		"pocketmine\\entity\\Strider" => "strider",
+		"pocketmine\\entity\\Wither" => "wither",
+		"pocketmine\\entity\\WitherSkull" => "wither_skull",
 	];
 
 	/** PE 0.14 NETWORK_ID => Java 1.19.2 entity type 名(兜底表 + 刷怪蛋 meta 对照) */

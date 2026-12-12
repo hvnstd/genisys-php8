@@ -41,6 +41,11 @@ use pocketmine\entity\Witch;
 use pocketmine\entity\WitherSkeleton;
 use pocketmine\entity\Stray;
 use pocketmine\entity\Husk;
+use pocketmine\entity\Piglin;
+use pocketmine\entity\PiglinBrute;
+use pocketmine\entity\Hoglin;
+use pocketmine\entity\Strider;
+use pocketmine\entity\Wither;
 use pocketmine\level\generator\biome\Biome;
 
 class AIHolder{
@@ -55,6 +60,7 @@ class AIHolder{
 	public $SnowGolemAI;
 	public $PigZombieAI;
 	public $WitchAI;
+	public $NetherAI;
 
 	public $zombie = [];
 	public $Creeper = [];
@@ -108,6 +114,7 @@ class AIHolder{
 
 		$this->IronGolemAI = new IronGolemAI($this);
 		$this->WitchAI = new WitchAI($this);
+		$this->NetherAI = new NetherAI($this);
 		//$this->PigZombieAI = new PigZombieAI($this);
 	}
 
@@ -271,6 +278,41 @@ class AIHolder{
 		$zo->setPosition($pos);
 		$zo->setMaxHealth($maxHealth);
 		$zo->setHealth($health);
+		$zo->spawnToAll();
+	}
+
+	public function spawnPiglin(Position $pos){
+		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$zo = new Piglin($chunk, $this->getNBT());
+		$zo->setPosition($pos);
+		$zo->spawnToAll();
+	}
+
+	public function spawnPiglinBrute(Position $pos){
+		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$zo = new PiglinBrute($chunk, $this->getNBT());
+		$zo->setPosition($pos);
+		$zo->spawnToAll();
+	}
+
+	public function spawnHoglin(Position $pos){
+		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$zo = new Hoglin($chunk, $this->getNBT());
+		$zo->setPosition($pos);
+		$zo->spawnToAll();
+	}
+
+	public function spawnStrider(Position $pos){
+		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$zo = new Strider($chunk, $this->getNBT());
+		$zo->setPosition($pos);
+		$zo->spawnToAll();
+	}
+
+	public function spawnWither(Position $pos){
+		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$zo = new Wither($chunk, $this->getNBT());
+		$zo->setPosition($pos);
 		$zo->spawnToAll();
 	}
 
@@ -977,16 +1019,31 @@ class AIHolder{
 						//女巫 / 凋灵骷髅 / 流浪者:低概率自然生成(每 45 秒每玩家一次判定)
 						$pos = new Position($v3->x, $v3->y, $v3->z, $level);
 						if($level->getDimension() == Level::DIMENSION_NETHER){
-							//下界(要塞区域未单独识别,先用全下界低概率):凋灵骷髅
-							$witherCount = 0;
+							//下界自然生成(要塞/堡垒区域未单独识别,全下界低概率+数量上限)
+							$counts = ["ws" => 0, "piglin" => 0, "brute" => 0, "hoglin" => 0, "strider" => 0];
 							foreach($level->getEntities() as $zo){
-								if($zo instanceof WitherSkeleton) $witherCount++;
+								if($zo instanceof WitherSkeleton) $counts["ws"]++;
+								if($zo instanceof PiglinBrute) $counts["brute"]++;
+								elseif($zo instanceof Piglin) $counts["piglin"]++;
+								if($zo instanceof Hoglin) $counts["hoglin"]++;
+								if($zo instanceof Strider) $counts["strider"]++;
 							}
-							if($witherCount < 5 and mt_rand(0, 3) == 0){
+							$roll = mt_rand(0, 19);
+							if($roll < 5 and $counts["ws"] < 5){
 								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Skeleton::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
-								if(!$ev->isCancelled()){
-									$this->spawnWitherSkeleton($ev->getPosition());
-								}
+								if(!$ev->isCancelled()) $this->spawnWitherSkeleton($ev->getPosition());
+							}elseif($roll < 11 and $counts["piglin"] < 8){
+								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, PigZombie::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+								if(!$ev->isCancelled()) $this->spawnPiglin($ev->getPosition());
+							}elseif($roll === 11 and $counts["brute"] < 2){
+								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, PigZombie::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+								if(!$ev->isCancelled()) $this->spawnPiglinBrute($ev->getPosition());
+							}elseif($roll < 16 and $counts["hoglin"] < 6){
+								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Pig::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+								if(!$ev->isCancelled()) $this->spawnHoglin($ev->getPosition());
+							}elseif($counts["strider"] < 6){
+								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Pig::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+								if(!$ev->isCancelled()) $this->spawnStrider($ev->getPosition());
 							}
 						}elseif($level->getTime() >= 13500){
 							$biomeId = $level->getBiomeId((int) $v3->x, (int) $v3->z);
