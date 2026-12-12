@@ -29,3 +29,19 @@ Desktop.ini
 # Sphinx-doc
 /docs/build/
 !/docs/requirements.txt
+
+# --- genisys-php8 runtime artifacts (generated in repo root, never commit) ---
+/bin/
+/players/
+/worlds/
+/plugins/
+/crashdumps/
+/timings/
+/server.properties
+/pocketmine.yml
+/genisys.yml
+/server.log
+*.phar
+.idea/
+*.swp
+*~
