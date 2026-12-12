@@ -69,6 +69,7 @@ class AIHolder{
 	public $DrownedAI;
 	public $NetherAI;
 	public $AmbientAI;
+	public $RaidAI;
 
 	public $zombie = [];
 	public $Creeper = [];
@@ -128,6 +129,7 @@ class AIHolder{
 		$this->DrownedAI = new DrownedAI($this);
 		$this->NetherAI = new NetherAI($this);
 		$this->AmbientAI = new AmbientAI($this);
+		$this->RaidAI = new RaidAI($this);
 		//$this->PigZombieAI = new PigZombieAI($this);
 	}
 

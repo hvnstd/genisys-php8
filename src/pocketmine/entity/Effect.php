@@ -61,6 +61,8 @@ class Effect{
 	const SLOW_FALLING = 28;
 	const CONDUIT_POWER = 29;
 	const DOLPHINS_GRACE = 30;
+	const BAD_OMEN = 31; //Java id,PE 0.14 无此效果,仅服务端逻辑+Java 同步
+	const HERO_OF_THE_VILLAGE = 32;
 
 	const MAX_DURATION = 2147483648;
 
@@ -101,6 +103,8 @@ class Effect{
 		self::$effects[Effect::SLOW_FALLING] = new Effect(Effect::SLOW_FALLING, "%potion.slowFalling", 243, 207, 185);
 		self::$effects[Effect::CONDUIT_POWER] = new Effect(Effect::CONDUIT_POWER, "%potion.conduitPower", 29, 194, 209);
 		self::$effects[Effect::DOLPHINS_GRACE] = new Effect(Effect::DOLPHINS_GRACE, "%potion.dolphinsGrace", 136, 196, 190);
+		self::$effects[Effect::BAD_OMEN] = new Effect(Effect::BAD_OMEN, "%potion.badOmen", 11, 31, 24, true);
+		self::$effects[Effect::HERO_OF_THE_VILLAGE] = new Effect(Effect::HERO_OF_THE_VILLAGE, "%potion.heroOfTheVillage", 68, 255, 68);
 	}
 
 	/**
