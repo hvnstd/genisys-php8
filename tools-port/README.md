@@ -11,6 +11,7 @@
 | test-java-chunk-single-value.php | Java 区块序列化（single-value palette/空 section 边界） |
 | test-java-entity-map.php | 实体类键映射与 PE NETWORK_ID 兜底一致性 |
 | test-known-bugs.php | 已知 bug 回归（metadata DATA_TYPE_LONG、CraftingData 行优先） |
+| test-config-corrupt.php | 损坏配置备份（polyfill 顶层标量/数字键数组判损坏、合法配置不误伤） |
 
 新增离线测试时：文件名用 `test-*.php`、失败必须 `exit(1)`，并同步加进 `tests/ci.sh` 的 `OFFLINE_TESTS` 与 `.github/workflows/ci.yml`。
 

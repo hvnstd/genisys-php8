@@ -152,7 +152,36 @@ class Config{
 
 						return false;
 				}
-				if(!is_array($this->config)){
+				//Empty/comment-only files are not corrupt (the yaml
+				//extension parses them to null, Spyc to []).
+				$meaningful = false;
+				foreach(preg_split('/\r\n|\r|\n/', (string) $content) as $line){
+					$line = trim($line);
+					if($line !== "" and $line[0] !== "#" and $line !== "---" and $line !== "..."){
+						$meaningful = true;
+						break;
+					}
+				}
+				$corrupt = $meaningful and !is_array($this->config);
+				if(!$corrupt and $this->config !== [] and in_array($this->type, [Config::YAML, Config::JSON, Config::SERIALIZED], true)){
+					//A config is a map. A non-empty result with only integer
+					//keys is a top-level scalar/list, not a config: e.g. the
+					//Spyc yaml polyfill wraps "this is not a config" into
+					//[0 => "this is not a config"], which used to slip past
+					//the is_array check and get silently overwritten by
+					//fillDefaults()+save() with no backup. (ENUM/PROPERTIES
+					//are exempt: numeric entries are legitimate there, and
+					//an empty result -- empty/comment-only file -- is not
+					//treated as corrupt.)
+					$corrupt = true;
+					foreach(array_keys($this->config) as $key){
+						if(is_string($key)){
+							$corrupt = false;
+							break;
+						}
+					}
+				}
+				if($corrupt){
 					//Corrupt/unparseable config: never silently discard it.
 					//Back the original up, warn loudly, fall back to defaults.
 					if(trim((string) $content) !== ""){
@@ -161,6 +190,8 @@ class Config{
 						error_log("[Genisys] WARNING: config file " . $this->file . " could not be parsed; original backed up to $backup and defaults are being used. Fix or delete the file to silence this.");
 					}
 					$this->config = $default;
+				}elseif(!is_array($this->config)){
+					$this->config = [];
 				}
 				if($this->fillDefaults($default, $this->config) > 0){
 					$this->save();

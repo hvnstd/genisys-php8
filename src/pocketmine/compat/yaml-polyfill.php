@@ -33,8 +33,73 @@ define("YAML_CRLN_BREAK", 3);
 
 require_once __DIR__ . "/Spyc.php";
 
+/*
+ * Spyc always returns an array: a top-level scalar document such as
+ * "this is not a config" comes back as [0 => "this is not a config"],
+ * while the real yaml extension returns the scalar itself. Callers
+ * (Config) rely on the scalar to detect a corrupt/non-map document,
+ * so unwrap the single-line plain/quoted scalar case here to match
+ * the extension. Multi-line plain scalars still go through Spyc and
+ * come back as a numeric-keyed list, which Config also rejects.
+ * Returns [true, value] if $input is a top-level scalar, else [false, null].
+ */
+function __shim_yaml_top_scalar($input){
+	$lines = [];
+	foreach(preg_split('/\r\n|\r|\n/', (string) $input) as $line){
+		$line = trim($line);
+		if($line === "" or $line[0] === "#" or $line === "---" or $line === "..."){
+			continue;
+		}
+		$lines[] = $line;
+	}
+	if(count($lines) !== 1){
+		return [false, null];
+	}
+	$value = $lines[0];
+	$first = $value[0];
+	$last = substr($value, -1);
+	if(($first === '"' and $last === '"' and strlen($value) >= 2) or ($first === "'" and $last === "'" and strlen($value) >= 2)){
+		$inner = substr($value, 1, -1);
+		return [true, $first === "'" ? str_replace("''", "'", $inner) : stripcslashes($inner)];
+	}
+	//Sequence, flow collection or mapping entry: not a plain scalar.
+	if($value === "-" or substr($value, 0, 2) === "- " or $first === "[" or $first === "{"
+		or strpos("&*!|>%@`", $first) !== false or substr($value, 0, 2) === "? "
+		or strpos($value, ": ") !== false or $last === ":"){
+		return [false, null];
+	}
+	//Strip a trailing comment from a plain scalar ("value # note").
+	if(preg_match('/^(.*?)\s+#.*$/', $value, $m)){
+		$value = trim($m[1]);
+		if($value === ""){
+			return [false, null];
+		}
+	}
+	$lower = strtolower($value);
+	if($value === "~" or $lower === "null"){
+		return [true, null];
+	}
+	if(in_array($lower, ["true", "yes", "on"], true)){
+		return [true, true];
+	}
+	if(in_array($lower, ["false", "no", "off"], true)){
+		return [true, false];
+	}
+	if(preg_match('/^[+-]?(0|[1-9][0-9]*)$/', $value)){
+		return [true, (int) $value];
+	}
+	if(is_numeric($value)){
+		return [true, (float) $value];
+	}
+	return [true, $value];
+}
+
 function yaml_parse($input, $pos = 0, $ndocs = null, $callbacks = null){
 	try{
+		list($isScalar, $scalar) = __shim_yaml_top_scalar($input);
+		if($isScalar){
+			return $scalar;
+		}
 		return Spyc::YAMLLoadString($input);
 	}catch(\Throwable $e){
 		return false;
@@ -43,6 +108,14 @@ function yaml_parse($input, $pos = 0, $ndocs = null, $callbacks = null){
 
 function yaml_parse_file($filename, $pos = 0, $ndocs = null, $callbacks = null){
 	try{
+		$input = @file_get_contents($filename);
+		if($input === false){
+			return false;
+		}
+		list($isScalar, $scalar) = __shim_yaml_top_scalar($input);
+		if($isScalar){
+			return $scalar;
+		}
 		return Spyc::YAMLLoadFile($filename);
 	}catch(\Throwable $e){
 		return false;

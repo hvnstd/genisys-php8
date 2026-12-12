@@ -77,6 +77,7 @@ OFFLINE_TESTS=(
     tools-port/test-network-malformed.php
     tools-port/test-villager-trades.php
     tools-port/test-console-stdin.php
+    tools-port/test-config-corrupt.php
 )
 
 test_pass=0
@@ -125,7 +126,9 @@ printf 'version\nms\nstop\n' > "$TMP_DIR/input.txt"
 # dependency, so this also works on macOS). PocketMine.php resolves its
 # code path from the current working directory, so stay in the repo root
 # and isolate all writable state via --data/--plugins.
-"$PHP_BIN" src/pocketmine/PocketMine.php --no-wizard \
+# -d phar.readonly=0: the `ms` command packages a phar; stock PHP
+# defaults phar.readonly=On, which silently blocks packaging.
+"$PHP_BIN" -d phar.readonly=0 src/pocketmine/PocketMine.php --no-wizard \
     --data="$TMP_DIR/data" --plugins="$TMP_DIR/plugins" \
     < "$TMP_DIR/input.txt" > "$TMP_DIR/server.log" 2>&1 &
 server_pid=$!
@@ -201,7 +204,9 @@ fi
 echo "[ci] Smoke-testing corrupt pocketmine.yml recovery ..."
 printf 'this is not a config map at all\n' > "$TMP_DIR/data/pocketmine.yml"
 printf 'stop\n' > "$TMP_DIR/input2.txt"
-"$PHP_BIN" src/pocketmine/PocketMine.php --no-wizard \
+# -d phar.readonly=0: the `ms` command packages a phar; stock PHP
+# defaults phar.readonly=On, which silently blocks packaging.
+"$PHP_BIN" -d phar.readonly=0 src/pocketmine/PocketMine.php --no-wizard \
     --data="$TMP_DIR/data" --plugins="$TMP_DIR/plugins" \
     < "$TMP_DIR/input2.txt" > "$TMP_DIR/server2.log" 2>&1 &
 server_pid=$!
