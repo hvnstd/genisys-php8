@@ -983,7 +983,7 @@ class JavaSession implements ChunkLoader{
 				}
 				continue;
 			}
-			static $melee = ["ender_dragon" => 10.0, "zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0, "phantom" => 6.0, "drowned" => 3.0, "piglin_brute" => 8.0, "hoglin" => 6.0, "wither" => 12.0]; //javaName => 伤害
+			static $melee = ["ender_dragon" => 10.0, "zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0, "phantom" => 6.0, "drowned" => 3.0, "piglin_brute" => 8.0, "hoglin" => 6.0, "wither" => 12.0, "endermite" => 2.0, "polar_bear" => 6.0, "goat" => 2.0]; //javaName => 伤害
 			if($javaName === "piglin"){ //猪灵中立:穿金装备且未记仇不攻击
 				$angry = $entity instanceof \pocketmine\entity\Piglin and microtime(true) < $entity->angryUntil;
 				if($angry or !$this->wearsGoldJava()){

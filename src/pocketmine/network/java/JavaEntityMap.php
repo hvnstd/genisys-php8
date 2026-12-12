@@ -104,6 +104,28 @@ class JavaEntityMap{
 		"pocketmine\\entity\\Wither" => "wither",
 		"pocketmine\\entity\\WitherSkull" => "wither_skull",
 		"pocketmine\\entity\\Trident" => "trident",
+		//实体第三批(氛围/海洋/末地,借模型)
+		"pocketmine\\entity\\Shulker" => "shulker",
+		"pocketmine\\entity\\ShulkerBullet" => "shulker_bullet",
+		"pocketmine\\entity\\Bee" => "bee",
+		"pocketmine\\entity\\Fox" => "fox",
+		"pocketmine\\entity\\Cat" => "cat",
+		"pocketmine\\entity\\Panda" => "panda",
+		"pocketmine\\entity\\Parrot" => "parrot",
+		"pocketmine\\entity\\PolarBear" => "polar_bear",
+		"pocketmine\\entity\\Goat" => "goat",
+		"pocketmine\\entity\\Axolotl" => "axolotl",
+		"pocketmine\\entity\\Frog" => "frog",
+		"pocketmine\\entity\\Tadpole" => "tadpole",
+		"pocketmine\\entity\\Allay" => "allay",
+		"pocketmine\\entity\\GlowSquid" => "glow_squid",
+		"pocketmine\\entity\\Dolphin" => "dolphin",
+		"pocketmine\\entity\\Turtle" => "turtle",
+		"pocketmine\\entity\\Cod" => "cod",
+		"pocketmine\\entity\\Salmon" => "salmon",
+		"pocketmine\\entity\\Pufferfish" => "pufferfish",
+		"pocketmine\\entity\\TropicalFish" => "tropical_fish",
+		"pocketmine\\entity\\Endermite" => "endermite",
 	];
 
 	/** PE 0.14 NETWORK_ID => Java 1.19.2 entity type 名(兜底表 + 刷怪蛋 meta 对照) */
