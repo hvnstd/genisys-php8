@@ -53,10 +53,13 @@ class OpCommand extends VanillaCommand{
 
 		$player = $sender->getServer()->getOfflinePlayer($name);
 		Command::broadcastCommandMessage($sender, new TranslationContainer("commands.op.success", [$player->getName()]));
+		$player->setOp(true);
 		if($player instanceof Player){
 			$player->sendMessage(TextFormat::GRAY . "You are now op!");
+		}elseif(($java = $this->resolvePlayerTarget($sender, $name, true)) !== null){
+			$java->recalculatePermissions(); //Java 会话 isOp 查 ops 表,重算后立即生效
+			$java->sendMessage(TextFormat::GRAY . "You are now op!");
 		}
-		$player->setOp(true);
 		return true;
 	}
 }

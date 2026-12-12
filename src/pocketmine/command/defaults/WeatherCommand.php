@@ -50,7 +50,7 @@ class WeatherCommand extends VanillaCommand{
 			return false;
 		}
 
-		if($sender instanceof Player){
+		if($this->isPlayerSender($sender)){
 			$wea = Weather::getWeatherFromString($args[0]);
 			if(!isset($args[1])) $duration = mt_rand(min($sender->getServer()->weatherRandomDurationMin, $sender->getServer()->weatherRandomDurationMax), max($sender->getServer()->weatherRandomDurationMin, $sender->getServer()->weatherRandomDurationMax));
 			else $duration = (int) $args[1];

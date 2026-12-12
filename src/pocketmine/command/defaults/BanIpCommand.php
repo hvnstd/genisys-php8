@@ -57,7 +57,7 @@ class BanIpCommand extends VanillaCommand{
 
 			Command::broadcastCommandMessage($sender, new TranslationContainer("commands.banip.success", [$value]));
 		}else{
-			if(($player = $sender->getServer()->getPlayer($value)) instanceof Player){
+			if(($player = $this->resolvePlayerTarget($sender, $value)) !== null){
 				$this->processIPBan($player->getAddress(), $sender, $reason);
 
 				Command::broadcastCommandMessage($sender, new TranslationContainer("commands.banip.success.players", [$player->getAddress(), $player->getName()]));

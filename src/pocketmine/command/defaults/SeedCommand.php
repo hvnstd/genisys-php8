@@ -42,7 +42,7 @@ class SeedCommand extends VanillaCommand{
 			return true;
 		}
 
-		if($sender instanceof Player){
+		if($this->isPlayerSender($sender)){
 			$seed = $sender->getLevel()->getSeed();
 		}else{
 			$seed = $sender->getServer()->getDefaultLevel()->getSeed();

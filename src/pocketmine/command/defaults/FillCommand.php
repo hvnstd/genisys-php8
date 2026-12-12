@@ -58,7 +58,7 @@ class FillCommand extends VanillaCommand{
 						$ymax = max($args[1] + 0, $args[4] + 0);
 						$zmin = min($args[2] + 0, $args[5] + 0);
 						$zmax = max($args[2] + 0, $args[5] + 0);
-						$level = ($sender instanceof Player) ? $sender->getLevel() : $sender->getServer()->getDefaultLevel();
+						$level = ($this->isPlayerSender($sender)) ? $sender->getLevel() : $sender->getServer()->getDefaultLevel();
 						$n = 0;
 						$nmax = ($xmax - $xmin + 1) * ($ymax - $ymin + 1) * ($zmax - $zmin + 1);
 						for($x = $xmin; $x <= $xmax; $x++){

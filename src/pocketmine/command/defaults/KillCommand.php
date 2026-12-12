@@ -58,16 +58,18 @@ class KillCommand extends VanillaCommand{
 				return true;
 			}
 
-			$player = $sender->getServer()->getPlayer($args[0]);
+			$player = $this->resolvePlayerTarget($sender, $args[0]);
 
-			if($player instanceof Player){
-				$sender->getServer()->getPluginManager()->callEvent($ev = new EntityDamageEvent($player, EntityDamageEvent::CAUSE_SUICIDE, 1000));
+			if($player !== null){
+				if($player instanceof Player){
+					$sender->getServer()->getPluginManager()->callEvent($ev = new EntityDamageEvent($player, EntityDamageEvent::CAUSE_SUICIDE, 1000));
 
-				if($ev->isCancelled()){
-					return true;
+					if($ev->isCancelled()){
+						return true;
+					}
+
+					$player->setLastDamageCause($ev);
 				}
-
-				$player->setLastDamageCause($ev);
 				$player->setHealth(0);
 
 				Command::broadcastCommandMessage($sender, new TranslationContainer("commands.kill.successful", [$player->getName()]));
@@ -78,20 +80,22 @@ class KillCommand extends VanillaCommand{
 			return true;
 		}
 
-		if($sender instanceof Player){
+		if($this->isPlayerSender($sender)){
 			if(!$sender->hasPermission("pocketmine.command.kill.self")){
 				$sender->sendMessage(new TranslationContainer(TextFormat::RED . "%commands.generic.permission"));
 
 				return true;
 			}
 
-			$sender->getServer()->getPluginManager()->callEvent($ev = new EntityDamageEvent($sender, EntityDamageEvent::CAUSE_SUICIDE, 1000));
+			if($sender instanceof Player){
+				$sender->getServer()->getPluginManager()->callEvent($ev = new EntityDamageEvent($sender, EntityDamageEvent::CAUSE_SUICIDE, 1000));
 
-			if($ev->isCancelled()){
-				return true;
+				if($ev->isCancelled()){
+					return true;
+				}
+
+				$sender->setLastDamageCause($ev);
 			}
-
-			$sender->setLastDamageCause($ev);
 			$sender->setHealth(0);
 			$sender->sendMessage(new TranslationContainer("commands.kill.successful", [$sender->getName()]));
 		}else{

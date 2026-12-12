@@ -46,7 +46,7 @@ class SetWorldSpawnCommand extends VanillaCommand{
 		}
 
 		if(count($args) === 0){
-			if($sender instanceof Player){
+			if($this->isPlayerSender($sender)){
 				$level = $sender->getLevel();
 				$pos = (new Vector3($sender->x, $sender->y, $sender->z))->round();
 			}else{

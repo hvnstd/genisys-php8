@@ -61,13 +61,13 @@ class GamemodeCommand extends VanillaCommand{
 
 		$target = $sender;
 		if(isset($args[1])){
-			$target = $sender->getServer()->getPlayer($args[1]);
+			$target = $this->resolvePlayerTarget($sender, $args[1]);
 			if($target === null){
 				$sender->sendMessage(new TranslationContainer(TextFormat::RED . "%commands.generic.player.notFound"));
 
 				return true;
 			}
-		}elseif(!($sender instanceof Player)){
+		}elseif(!$this->isPlayerSender($sender)){
 			$sender->sendMessage(new TranslationContainer("commands.generic.usage", [$this->usageMessage]));
 
 			return true;

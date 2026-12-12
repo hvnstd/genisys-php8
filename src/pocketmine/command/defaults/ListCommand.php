@@ -46,9 +46,18 @@ class ListCommand extends VanillaCommand{
 		$onlineCount = 0;
 
 		foreach($sender->getServer()->getOnlinePlayers() as $player){
-			if($player->isOnline() and (!($sender instanceof Player) or $sender->canSee($player))){
+			if($player->isOnline() and (!$this->isPlayerSender($sender) or $sender->canSee($player))){
 				$online .= $player->getDisplayName() . ", ";
 				++$onlineCount;
+			}
+		}
+
+		foreach($sender->getServer()->getNetwork()->getInterfaces() as $interface){
+			if($interface instanceof \pocketmine\network\java\JavaInterface){
+				foreach($interface->getSessions() as $session){
+					$online .= $session->getUsername() . ", ";
+					++$onlineCount;
+				}
 			}
 		}
 

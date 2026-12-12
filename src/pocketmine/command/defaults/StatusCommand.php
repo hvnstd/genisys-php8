@@ -48,7 +48,7 @@ class StatusCommand extends VanillaCommand{
 		$server = $sender->getServer();
 		$onlineCount = 0;
 		foreach($sender->getServer()->getOnlinePlayers() as $player){
-			if($player->isOnline() and (!($sender instanceof Player) or $sender->canSee($player))){
+			if($player->isOnline() and (!$this->isPlayerSender($sender) or $sender->canSee($player))){
 				++$onlineCount;
 			}
 		}

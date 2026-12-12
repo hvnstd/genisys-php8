@@ -79,7 +79,7 @@ class ParticleCommand extends VanillaCommand{
 			return true;
 		}
 
-		if($sender instanceof Player){
+		if($this->isPlayerSender($sender)){
 			$level = $sender->getLevel();
 		}else{
 			$level = $sender->getServer()->getDefaultLevel();

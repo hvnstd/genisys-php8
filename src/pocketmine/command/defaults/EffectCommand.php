@@ -49,7 +49,7 @@ class EffectCommand extends VanillaCommand{
 			return true;
 		}
 
-		$player = $sender->getServer()->getPlayer($args[0]);
+		$player = $this->resolvePlayerTarget($sender, $args[0]);
 
 		if($player === null){
 			$sender->sendMessage(new TranslationContainer(TextFormat::RED . "%commands.generic.player.notFound"));
