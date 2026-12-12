@@ -345,6 +345,9 @@ class Server{
 	public $netherEnabled = false;
 	public $netherName = "nether";
 	public $netherLevel = null;
+	public $endEnabled = false;
+	public $endName = "the_end";
+	public $endLevel = null;
 	public $weatherRandomDurationMin = 6000;
 	public $weatherRandomDurationMax = 12000;
 	public $lookup = [];
@@ -1711,6 +1714,8 @@ class Server{
 		$this->keepExperience = $this->getAdvancedProperty("player.keep-experience", false);
 		$this->netherEnabled = $this->getAdvancedProperty("nether.allow-nether", false);
 		$this->netherName = $this->getAdvancedProperty("nether.level-name", "nether");
+		$this->endEnabled = $this->getAdvancedProperty("end.allow-end", false);
+		$this->endName = $this->getAdvancedProperty("end.level-name", "the_end");
 		$this->weatherRandomDurationMin = $this->getAdvancedProperty("level.weather-random-duration-min", 6000);
 		$this->weatherRandomDurationMax = $this->getAdvancedProperty("level.weather-random-duration-max", 12000);
 		$this->hungerHealth = $this->getAdvancedProperty("player.hunger-health", 10);
@@ -2129,6 +2134,8 @@ class Server{
 			Generator::addGenerator(Nether::class, "hell");
 			Generator::addGenerator(Nether::class, "nether");
 			Generator::addGenerator(VoidGenerator::class, "void");
+			Generator::addGenerator(\pocketmine\level\generator\End::class, "end");
+			Generator::addGenerator(\pocketmine\level\generator\End::class, "the_end");
 
 			foreach((array) $this->getProperty("worlds", []) as $name => $worldSetting){
 				if($this->loadLevel($name) === false){
@@ -2184,6 +2191,13 @@ class Server{
 					$this->generateLevel($this->netherName, time(), Generator::getGenerator("nether"));
 				}
 				$this->netherLevel = $this->getLevelByName($this->netherName);
+			}
+
+			if($this->endEnabled){
+				if(!$this->loadLevel($this->endName)){
+					$this->generateLevel($this->endName, time(), Generator::getGenerator("end"));
+				}
+				$this->endLevel = $this->getLevelByName($this->endName);
 			}
 
 			if($this->getProperty("ticks-per.autosave", 6000) > 0){
@@ -3239,6 +3253,7 @@ private function lookupAddress($address) {
 		Entity::registerEntity(Arrow::class);
 		Entity::registerEntity(DroppedItem::class);
 		Entity::registerEntity(FallingSand::class);
+		Entity::registerEntity(\pocketmine\entity\EndCrystal::class); //借65,须在PrimedTNT前
 		Entity::registerEntity(PrimedTNT::class);
 		Entity::registerEntity(Snowball::class);
 		Entity::registerEntity(Villager::class);
@@ -3262,6 +3277,7 @@ private function lookupAddress($address) {
 		Entity::registerEntity(Enderman::class);
 		Entity::registerEntity(Silverfish::class);
 		Entity::registerEntity(CaveSpider::class);
+		Entity::registerEntity(\pocketmine\entity\EnderDragon::class); //借41,须在Ghast前
 		Entity::registerEntity(Ghast::class);
 		Entity::registerEntity(LavaSlime::class);
 		Entity::registerEntity(Bat::class);

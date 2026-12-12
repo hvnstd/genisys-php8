@@ -87,6 +87,7 @@ class JavaCodec{
 		return JavaNbt::writeRoot([
 			"minecraft:dimension_type" => self::registry("minecraft:dimension_type", [
 				self::entry("minecraft:overworld", 0, self::dimensionOverworld()),
+				self::entry("minecraft:the_end", 1, self::dimensionEnd()),
 			]),
 			"minecraft:worldgen/biome" => self::registry("minecraft:worldgen/biome", $biomeEntries),
 			"minecraft:chat_type" => self::registry("minecraft:chat_type", [
@@ -177,6 +178,17 @@ return [
 			"infiniburn" => JavaNbt::str("#minecraft:infiniburn_overworld"),
 			"effects" => JavaNbt::str("minecraft:overworld"),
 		];
+	}
+
+	private static function dimensionEnd() : array{
+		$d = self::dimensionOverworld();
+		$d["has_skylight"] = JavaNbt::b(0);
+		$d["bed_works"] = JavaNbt::b(0);
+		$d["has_raids"] = JavaNbt::b(0);
+		$d["infiniburn"] = JavaNbt::str("#minecraft:infiniburn_end");
+		$d["effects"] = JavaNbt::str("minecraft:the_end");
+		$d["fixed_time"] = JavaNbt::l(6000);
+		return $d;
 	}
 
 	private static function biomeElement(string $name, string $precipitation, float $temperature, float $downfall) : array{

@@ -826,6 +826,8 @@ class JavaBlockMap{
 			//--- 传送门/框架 ---
 			case 90:
 				return (int)self::stateId("nether_portal", ["axis" => $m === 1 ? "x" : "z"]);
+			case 119:
+				return self::defaultStateOf("end_portal");
 			case 120:
 				return (int)self::stateId("end_portal_frame", [
 					"facing" => self::HORIZ_INDEX_FACE[$m & 3],
@@ -1500,6 +1502,7 @@ class JavaBlockMap{
 			"sunflower" => 175, "lilac" => 175, "tall_grass" => 175,
 			"large_fern" => 175, "rose_bush" => 175, "peony" => 175,
 			"obsidian" => 49, "vine" => 106, "nether_portal" => 90,
+			"end_portal" => 119, "end_portal_frame" => 120,
 			"water" => 9, "lava" => 11, "sand" => 12, "red_sand" => 12,
 			"oak_sapling" => 6, "spruce_sapling" => 6, "birch_sapling" => 6, "jungle_sapling" => 6,
 		] as $name => $peId){
@@ -1767,7 +1770,7 @@ class JavaBlockMap{
 		457 => "beetroot", 458 => "beetroot_seeds", 459 => "beetroot_soup",
 		//回移植物品 canonical 内部 id(Item::PE_SUBSTITUTES):Java 端真身,
 		//javaNameToPeItem 反查自动得到 canonical id 写回容器
-		1001 => "netherite_ingot", 1002 => "netherite_scrap",
+		1001 => "netherite_ingot", 1002 => "netherite_scrap", 1012 => "ender_eye", 1013 => "ender_pearl",
 		1003 => "netherite_sword", 1004 => "netherite_shovel",
 		1005 => "netherite_pickaxe", 1006 => "netherite_axe", 1007 => "netherite_hoe",
 		1008 => "netherite_helmet", 1009 => "netherite_chestplate",

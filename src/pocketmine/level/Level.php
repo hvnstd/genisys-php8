@@ -152,6 +152,7 @@ class Level implements ChunkManager, Metadatable{
 
 	const DIMENSION_NORMAL = 0;
 	const DIMENSION_NETHER = 1;
+	const DIMENSION_END = 2;
 
 	/** @var Tile[] */
 	private $tiles = [];
@@ -429,6 +430,7 @@ class Level implements ChunkManager, Metadatable{
 
 		$this->weather = new Weather($this, 0);
 		if($this->server->netherEnabled and $this->server->netherName == $this->folderName) $this->setDimension(self::DIMENSION_NETHER);
+		elseif($this->server->endEnabled and $this->server->endName == $this->folderName) $this->setDimension(self::DIMENSION_END);
 		else $this->setDimension(self::DIMENSION_NORMAL);
 		if($this->server->weatherEnabled and $this->getDimension() == self::DIMENSION_NORMAL){
 			WeatherManager::registerLevel($this);

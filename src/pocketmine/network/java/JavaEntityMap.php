@@ -60,6 +60,8 @@ class JavaEntityMap{
 		"pocketmine\\entity\\Silverfish" => "silverfish",
 		"pocketmine\\entity\\CaveSpider" => "cave_spider",
 		"pocketmine\\entity\\Ghast" => "ghast",
+		"pocketmine\\entity\\EnderDragon" => "ender_dragon",
+		"pocketmine\\entity\\EndCrystal" => "end_crystal",
 		"pocketmine\\entity\\LavaSlime" => "magma_cube",
 		"pocketmine\\entity\\Blaze" => "blaze",
 		"pocketmine\\entity\\ZombieVillager" => "zombie_villager",

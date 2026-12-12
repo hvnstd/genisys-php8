@@ -113,6 +113,11 @@ class CraftingManager{
 			$this->registerWeapons();
 			$this->registerArmor();
 			$this->registerNetherite();
+			//末影之眼 = 烈焰粉 + 末影珍珠(canonical 1012/1013)
+			$eyeRecipe = new ShapelessRecipe(Item::get(Item::ENDER_EYE, 0, 1));
+			$eyeRecipe->addIngredient(Item::get(Item::BLAZE_POWDER, 0, 1));
+			$eyeRecipe->addIngredient(Item::get(Item::ENDER_PEARL, 0, 1));
+			$this->registerRecipe($eyeRecipe);
 			$this->registerFood();
 			$this->registerBrewingStand();
 			$this->registerRecipe((new ShapedRecipe(Item::get(Item::CLAY_BLOCK, 0, 1),

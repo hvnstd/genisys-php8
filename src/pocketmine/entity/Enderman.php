@@ -41,4 +41,8 @@ class Enderman extends Monster{
 
 		parent::spawnTo($player);
 	}
+	public function getDrops(){
+		//原版:0-1 末影珍珠(canonical 1013)
+		return mt_rand(0, 1) === 1 ? [\pocketmine\item\Item::get(\pocketmine\item\Item::ENDER_PEARL, 0, 1)] : [];
+	}
 }
