@@ -8,8 +8,6 @@
  * 真线程路径(pmmpthread)无环境实测,见报告实测清单。
  */
 
-require __DIR__ . "/../src/pocketmine/compat/pthreads-shim.php";
-
 namespace pocketmine{
 	class Server{
 		private $logger;
@@ -41,6 +39,8 @@ namespace pocketmine\event{
 }
 
 namespace{
+	//namespace 声明必须是文件首条语句,shim 的 require 放进全局 namespace 块
+	require __DIR__ . "/../src/pocketmine/compat/pthreads-shim.php";
 	require __DIR__ . "/../src/pocketmine/scheduler/AsyncTask.php";
 	require __DIR__ . "/../src/pocketmine/Worker.php";
 	require __DIR__ . "/../src/pocketmine/scheduler/AsyncWorker.php";

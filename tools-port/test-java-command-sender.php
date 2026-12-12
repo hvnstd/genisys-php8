@@ -32,7 +32,8 @@ foreach(["getLevel", "getPosition", "teleport", "setGamemode", "setHealth",
 }
 check("VanillaCommand::isPlayerSender", strpos($vanilla, "function isPlayerSender(") !== false);
 check("VanillaCommand::resolvePlayerTarget", strpos($vanilla, "function resolvePlayerTarget(") !== false);
-check("命令分发用缓存 sender(保 === 身份)", strpos($session, '$sender = $this->getCommandSender();') !== false);
+check("命令分发用缓存 sender(保 === 身份)", strpos($session, 'dispatchCommand($this->getCommandSender(), $command)') !== false);
+check("getCommandSender 缓存实例", strpos($session, '$this->commandSender = new JavaCommandSender($this);') !== false);
 check("个人出生点持久化", strpos($session, '"spawnPoint" => $this->customSpawn') !== false);
 
 //自目标命令必须走 isPlayerSender / resolvePlayerTarget,不能再只认 PE Player

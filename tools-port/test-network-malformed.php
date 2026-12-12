@@ -9,6 +9,8 @@ set_error_handler(function($errno, $errstr, $errfile, $errline){
 });
 
 $root = dirname(__DIR__);
+//RakLib.php 顶层检查 pthreads/pmmpthread/Threaded 类,无扩展环境先加载 shim 定义 Threaded
+require $root . "/src/pocketmine/compat/pthreads-shim.php";
 require $root . "/src/raklib/Binary.php";
 require $root . "/src/raklib/RakLib.php";
 require $root . "/src/raklib/protocol/Packet.php";

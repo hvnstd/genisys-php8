@@ -71,10 +71,17 @@ sleep(1);
 file_put_contents($root . "/data/worlds/world/level.dat", "level-v2-longer");
 touch($root . "/data/worlds/world/level.dat", time() + 2);
 $r3 = $backup->create("", true);
+//keep=2 指未受保护保留 2 份:此时未受保护正好 2 份(r2/r3)不轮换,
+//再建第 4 份才把最旧的 r2 轮换掉,剩 labelled + 2 unprotected
+sleep(1);
+$r4 = $backup->create("", true);
 $names = array_column($backup->listBackups(), "name");
 check("rotation keeps labelled + 2 unprotected", count($names) === 3 and in_array($r1["name"], $names) and !in_array($r2["name"], $names));
 
 //corrupt a backup file -> verify catches it
+//steve.dat 在各备份间是硬链接共享 inode,必须先 unlink 再写,
+//否则原地截断会连 labelled 备份一起损坏(后续 scheduleRestore(r1) 误抛)
+unlink($r3["path"] . "/players/steve.dat");
 file_put_contents($r3["path"] . "/players/steve.dat", "tampered-size-differs");
 check("verify catches size mismatch", $backup->verify($r3["name"]) !== []);
 $threw = false;
