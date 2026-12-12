@@ -113,6 +113,7 @@ class CraftingManager{
 			$this->registerWeapons();
 			$this->registerArmor();
 			$this->registerNetherite();
+			$this->registerShulkerFirework();
 			$this->registerFood();
 			$this->registerBrewingStand();
 			$this->registerRecipe((new ShapedRecipe(Item::get(Item::CLAY_BLOCK, 0, 1),
@@ -1681,5 +1682,22 @@ class CraftingManager{
 		$unpack = new ShapelessRecipe(Item::get(Item::NETHERITE_INGOT, 0, 9));
 		$unpack->addIngredient(Item::get(Item::IRON_BLOCK, 1, 1));
 		$this->registerRecipe($unpack);
+	}
+
+	protected function registerShulkerFirework(){
+		//潜影盒:潜影壳/箱子/潜影壳 纵列(原版配方);染色配方不做(无序合成会丢内容 NBT)
+		$this->registerRecipe((new ShapedRecipe(Item::get(Item::SHULKER_BOX, 0, 1),
+			"S",
+			"C",
+			"S"
+		))->setIngredient("S", Item::get(Item::SHULKER_SHELL, 0, 1))
+			->setIngredient("C", Item::get(Item::CHEST, 0, 1)));
+		//烟花火箭:纸 + 1/2/3 火药 -> 3 个 Flight 1/2/3(原版)
+		for($flight = 1; $flight <= 3; ++$flight){
+			$recipe = new ShapelessRecipe(Item::get(Item::FIREWORK_ROCKET, $flight, 3));
+			$recipe->addIngredient(Item::get(Item::PAPER, 0, 1));
+			$recipe->addIngredient(Item::get(Item::GUNPOWDER, 0, $flight));
+			$this->registerRecipe($recipe);
+		}
 	}
 }

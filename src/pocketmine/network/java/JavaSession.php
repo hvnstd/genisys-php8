@@ -286,6 +286,12 @@ class JavaSession implements ChunkLoader{
 	/** @var bool 客户端状态(此前为动态属性) */
 	private $sneaking = false;
 	private $sprinting = false;
+	/** @var bool 鞘翅滑翔中(entity_action 8 触发,落地/入水/脱鞘翅清除) */
+	private $gliding = false;
+	/** @var float 烟花加速截止时间(microtime) */
+	private $boostUntil = 0.0;
+	/** @var int 滑翔耐久节流 tick */
+	private $glideTick = 0;
 	private $sleeping = false;
 	private $allowFlight = false;
 	private $onGround = true;
@@ -455,6 +461,7 @@ class JavaSession implements ChunkLoader{
 		if(!$this->spawned or $this->dead){
 			return;
 		}
+		$this->tickGlide();
 		$this->tickEnvironment();
 		$this->tickMonsterAI();
 		$now = (int)(microtime(true) * 1000);
@@ -852,6 +859,7 @@ class JavaSession implements ChunkLoader{
 	 * 客户端位置更新:脚下落伤害
 	 */
 	private function handlePosition(float $x, float $y, float $z, bool $onGround) : bool{
+		$wasGliding = $this->gliding; //落地包会先清滑翔标志,摔伤豁免用落地前状态
 		//底线校验:非有限值/明显越界直接拒绝,不更新权威位置
 		if(!is_finite($x) or !is_finite($y) or !is_finite($z)
 			or abs($x) > 30000000.0 or abs($z) > 30000000.0 or $y < -64.0 or $y > 512.0){
@@ -881,12 +889,20 @@ class JavaSession implements ChunkLoader{
 				$inWater = ($feetId === 8 or $feetId === 9 or $waistId === 8 or $waistId === 9);
 				$climbing = ($feetId === 65 or $feetId === 106 or $waistId === 65 or $waistId === 106); //梯子/藤蔓
 				$flyingNow = $this->flying and ($this->gamemode === 1 or $this->allowFlight);
+				//鞘翅滑翔:穿鞘翅+离地+不在水中才成立;落地/入水/脱下即结束
+				if($onGround or $inWater or !$this->wearingElytra()){
+					$this->gliding = false;
+				}
+				$glidingNow = $this->gliding and !$onGround and !$inWater;
+				$boosting = $glidingNow and microtime(true) < $this->boostUntil;
 				$elapsed = min(1.0, $elapsedRaw);
 
 				//---- 水平速度:按姿态限速(令牌桶)。上限约为原版 1.5 倍,容忍延迟与速度药水;
 				//     原版参考:潜行 1.3 / 步行 4.3 / 疾跑 5.6(跳跑约 7.1)/ 疾跑游泳 3.9 / 创造飞行疾跑约 21.8
 				if($flyingNow){
 					$hCap = 45.0;
+				}elseif($glidingNow){
+					$hCap = $boosting ? 65.0 : 42.0; //滑翔巡航约 30 格/秒,俯冲/烟花加速更高
 				}elseif($inWater){
 					$hCap = $this->sneaking ? 3.0 : 5.5; //游泳加速封顶,PE 端水中速度不占劣势
 				}elseif($this->sneaking){
@@ -907,6 +923,10 @@ class JavaSession implements ChunkLoader{
 				//     下落只拦超终端速度(约 78 格/秒)的瞬移
 				if($flyingNow){
 					$upRate = 45.0; $upMax = 22.0;
+				}elseif($boosting){
+					$upRate = 14.0; $upMax = 8.0; //烟花加速可爬升
+				}elseif($glidingNow){
+					$upRate = 3.0; $upMax = 2.0; //无动力滑翔只能短暂抬头换高度
 				}elseif($inWater or $climbing){
 					$upRate = 4.0; $upMax = 2.0; //水中上浮/攀爬约 2.4 格/秒
 				}else{
@@ -923,7 +943,7 @@ class JavaSession implements ChunkLoader{
 				}
 
 				//---- 空中合理性:离地后总上升超过跳跃极限(粘液块弹跳除外)、或长时间悬停,视为飞行作弊
-				if($onGround or $inWater or $climbing or $flyingNow or $feetId === 30){
+				if($onGround or $inWater or $climbing or $flyingNow or $glidingNow or $feetId === 30){
 					$this->airborneSince = null;
 				}else{
 					if($this->airborneSince === null){
@@ -1000,9 +1020,10 @@ class JavaSession implements ChunkLoader{
 						$buffered = ($in === 8 or $in === 9 or $in === 10 or $in === 11 or $feet === 8 or $feet === 9 or $feet === 10 or $feet === 11);
 					}
 				}
-				if(!$buffered){
+				if(!$buffered and !$wasGliding){
 					$this->damage((float)floor($fall - 3.0), "摔死了", "fall");
 				}
+				$this->gliding = false;
 			}
 		}
 		$this->lastOnGround = $onGround;
@@ -1173,6 +1194,68 @@ class JavaSession implements ChunkLoader{
 	/**
 	 * 使用手持物品:当前只支持食物
 	 */
+
+	/** 胸甲槽(6)是否穿着可用鞘翅(耐久未耗尽) */
+	private function wearingElytra() : bool{
+		$chest = $this->inventory[6] ?? null;
+		if($chest === null or JavaBlockMap::itemIdToName($chest[0]) !== "elytra"){
+			return false;
+		}
+		return (int)($chest[2]["damage"] ?? 0) < 432;
+	}
+
+	/** 滑翔耐久:每 20 tick(1 秒)损耗 1 点(原版),耗尽停止滑翔 */
+	private function tickGlide(){
+		if(!$this->gliding){
+			return;
+		}
+		if(++$this->glideTick % 20 !== 0){
+			return;
+		}
+		$chest = $this->inventory[6] ?? null;
+		if($chest === null){
+			$this->gliding = false;
+			return;
+		}
+		if($this->gamemode !== 1){
+			$chest[2]["damage"] = (int)($chest[2]["damage"] ?? 0) + 1;
+			$this->inventory[6] = $chest;
+			$this->sendInventory();
+			if($chest[2]["damage"] >= 432){
+				$this->gliding = false;
+			}
+		}
+	}
+
+	/** 烟花火箭:滑翔中加速(时长随 Flight),地面放烟花粒子+音效;消耗 1 个 */
+	private function useFirework(int $slot, array $item){
+		$flight = max(1, min(3, (int)($item[2]["flight"] ?? 1)));
+		if($this->gliding){
+			$this->boostUntil = microtime(true) + 0.5 + $flight * 0.5;
+		}
+		//音效(named_sound_effect 字符串路径)
+		$b = new JavaBinaryStream();
+		$b->writeString("minecraft:entity.firework_rocket.launch");
+		$b->writeVarInt(0);
+		$b->writeInt((int)($this->position[0] * 8));
+		$b->writeInt((int)($this->position[1] * 8));
+		$b->writeInt((int)($this->position[2] * 8));
+		$b->writeFloat(1.0);
+		$b->writeFloat(1.0);
+		$this->sendPacket(0x17, $b->getBuffer());
+		//PE 端粒子(Java 粒子注册表 id 无本地依据,不发 world_particles 防错位)
+		$level = Server::getInstance()->getDefaultLevel();
+		if($level !== null){
+			$pos = new \pocketmine\math\Vector3($this->position[0], $this->position[1] + 1, $this->position[2]);
+			$level->addParticle(new \pocketmine\level\particle\HugeExplodeParticle($pos));
+		}
+		if($this->gamemode !== 1){
+			$item[1]--;
+			$this->inventory[$slot] = $item[1] > 0 ? $item : null;
+			$this->sendInventory();
+		}
+	}
+
 	private function handleUseItem(int $hand){
 		if($this->dead or $hand !== 0){
 			return;
@@ -1184,6 +1267,10 @@ class JavaSession implements ChunkLoader{
 		}
 		$name = JavaBlockMap::itemIdToName($item[0]);
 		if($name === null){
+			return;
+		}
+		if($name === "firework_rocket"){
+			$this->useFirework($slot, $item);
 			return;
 		}
 		//常见食物 -> 饥饿恢复值
@@ -2090,8 +2177,9 @@ class JavaSession implements ChunkLoader{
 			return false;
 		}
 		$tiles = [$tile];
-		//双箱:副箱内容接到 27-53
-		if($tile->isPaired()){
+		$shulkerColor = \pocketmine\item\ShulkerBox::tileColor($tile);
+		//双箱:副箱内容接到 27-53(潜影盒永不配对)
+		if($shulkerColor === null and $tile->isPaired()){
 			try{
 				$pair = $tile->getPair();
 				if($pair instanceof \pocketmine\tile\Chest and !$pair->closed){
@@ -2129,7 +2217,8 @@ class JavaSession implements ChunkLoader{
 		$p = new JavaBinaryStream();
 		$p->writeVarInt(3); //windowId
 		$p->writeVarInt($slots === 54 ? 5 : 2); //menu type: generic_9x6 / generic_9x3
-		$p->writeString(json_encode(["text" => "Chest"], JSON_UNESCAPED_UNICODE));
+		$title = $shulkerColor !== null ? \pocketmine\item\ShulkerBox::COLORS[$shulkerColor][1] : "Chest";
+		$p->writeString(json_encode(["text" => $title], JSON_UNESCAPED_UNICODE));
 		$this->sendPacket(0x2d, $p->getBuffer()); //open_window
 		$this->sendWindowItems();
 		return true;
@@ -2218,6 +2307,25 @@ class JavaSession implements ChunkLoader{
 		if($peItem === null){
 			return \pocketmine\item\Item::get(0, 0, 0); //air(丢弃)
 		}
+		//潜影盒内容写回:tag.shulker → BlockEntityTag.Items
+		if($peItem->getId() === \pocketmine\item\Item::SHULKER_BOX and !empty($slot[2]["shulker"])){
+			$entries = [];
+			foreach($slot[2]["shulker"] as $pair){
+				$sub = self::javaToPeItem($pair[1]);
+				if($sub->getId() !== 0){
+					$entries[] = \pocketmine\item\ShulkerBox::entryFromItem((int)$pair[0], $sub);
+				}
+			}
+			if($entries !== []){
+				$list = new \pocketmine\nbt\tag\ListTag("Items", $entries);
+				$list->setTagType(\pocketmine\nbt\NBT::TAG_Compound);
+				$peItem->setCustomBlockData(new \pocketmine\nbt\tag\CompoundTag("BlockEntityTag", ["Items" => $list]));
+			}
+		}
+		//烟花飞行时长写回 meta
+		if($peItem->getId() === \pocketmine\item\Item::FIREWORK_ROCKET){
+			$peItem->setDamage(max(1, min(3, (int)($slot[2]["flight"] ?? 1))));
+		}
 		if($name === "totem_of_undying"){
 			//写回 PE 容器:补 NBT 标记+改名(meta 2 载体已由 javaNameToPeItem 给出)
 			$peItem = \pocketmine\item\TotemOfUndying::create($count);
@@ -2250,7 +2358,25 @@ class JavaSession implements ChunkLoader{
 						$nbt->ench = $lt;
 					}
 				}
-				if(!empty($tag["name"])){
+				if(!empty($tag["shulker"])){
+			//潜影盒内容:BlockEntityTag.Items(原版格式 Slot/id/Count)
+			$entries = [];
+			foreach($tag["shulker"] as $pair){
+				$sub = $pair[1];
+				$subName = JavaBlockMap::itemIdToName($sub[0]);
+				if($subName === null){
+					continue;
+				}
+				$entry = ["Slot" => JavaNbt::b($pair[0]), "id" => JavaNbt::str("minecraft:" . $subName),
+					"Count" => JavaNbt::b($sub[1])];
+				$entries[] = $entry;
+			}
+			$nbt["BlockEntityTag"] = ["Items" => JavaNbt::lst(JavaNbt::T_COMPOUND, $entries)];
+		}
+		if(!empty($tag["flight"])){
+			$nbt["Fireworks"] = ["Flight" => JavaNbt::b((int)$tag["flight"])];
+		}
+		if(!empty($tag["name"])){
 					$nbt->display = new \pocketmine\nbt\tag\CompoundTag("display", [
 						new \pocketmine\nbt\tag\StringTag("Name", (string)$tag["name"]), //0.14 纯文本
 					]);
@@ -3569,7 +3695,8 @@ class JavaSession implements ChunkLoader{
 		$body->writeByte($item[1]);
 		//可选 NBT:$item[2] = ["ench" => [[javaId, lvl], ...], "name" => "..."](铁砧改名/附魔台)
 		$tag = $item[2] ?? null;
-		if($tag === null or (empty($tag["ench"]) and empty($tag["name"]) and empty($tag["damage"]))){
+		if($tag === null or (empty($tag["ench"]) and empty($tag["name"]) and empty($tag["damage"])
+			and empty($tag["shulker"]) and empty($tag["flight"]))){
 			$body->writeByte(0); //optionalNbt 的无NBT标记(TAG_End)
 			return;
 		}
@@ -4245,7 +4372,13 @@ class JavaSession implements ChunkLoader{
 									$this->broadcastPePose();
 								}
 								break;
-							case 7: //open_inventory
+							case 8: //start_fall_flying(鞘翅滑翔)
+							if(!$this->onGround and $this->wearingElytra()){
+								$this->gliding = true;
+								$this->airborneSince = null;
+							}
+							break;
+						case 7: //open_inventory
 								//TODO: 打开物品栏界面
 								break;
 						}
@@ -5416,6 +5549,27 @@ class JavaSession implements ChunkLoader{
 				}
 			}
 		}catch(\Throwable $e){
+		}
+		//潜影盒内容 → tag.shulker([[slot, javaSlot],...]);烟花时长 → tag.flight
+		if($item->getId() === \pocketmine\item\Item::SHULKER_BOX){
+			$data = $item->getCustomBlockData();
+			if($data !== null and isset($data->Items)){
+				$contents = [];
+				foreach($data->Items as $entry){
+					if(!($entry instanceof \pocketmine\nbt\tag\CompoundTag) or !isset($entry->Slot)){
+						continue;
+					}
+					$sub = self::javaItemOf(\pocketmine\item\ShulkerBox::itemFromEntry($entry));
+					if($sub !== null){
+						$contents[] = [(int)$entry->Slot->getValue(), $sub];
+					}
+				}
+				if($contents !== []){
+					$tag["shulker"] = $contents;
+				}
+			}
+		}elseif($item->getId() === \pocketmine\item\Item::FIREWORK_ROCKET){
+			$tag["flight"] = max(1, min(3, (int)$item->getDamage()));
 		}
 		//工具/盔甲耐久损耗(PE meta)→ Java tag.damage(NBT Damage);修补附魔靠它
 		if(($item->isTool() or $item->isArmor()) and $item->getDamage() > 0){

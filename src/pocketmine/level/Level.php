@@ -1762,6 +1762,20 @@ class Level implements ChunkManager, Metadatable{
 			$this->addParticle(new DestroyBlockParticle($target->add(0.5), $target), $players);
 		}
 
+		//潜影盒:破坏前打包内容为物品掉落(替代箱子本体掉落+内容洒落)
+		$shulkerDrop = null;
+		$preTile = $this->getTile($target);
+		if($preTile instanceof Chest){
+			$shulkerColor = \pocketmine\item\ShulkerBox::tileColor($preTile);
+			if($shulkerColor !== null){
+				$shulkerDrop = \pocketmine\item\ShulkerBox::packFromTile($preTile, $shulkerColor);
+				foreach(array_keys($preTile->getRealInventory()->getContents()) as $slot){
+					$preTile->getRealInventory()->setItem($slot, Item::get(Item::AIR, 0, 0));
+				}
+				$drops = [$shulkerDrop];
+			}
+		}
+
 		$target->onBreak($item);
 
 		$tile = $this->getTile($target);

@@ -75,6 +75,14 @@ class JavaCrafting{
 				"result" => ["netherite_" . $piece, 1]];
 		}
 
+		//潜影盒 + 烟花火箭(与 PE 侧 registerShulkerFirework 一致)
+		$defs[] = ["pattern" => ["S", "C", "S"],
+			"key" => ["S" => ["shulker_shell"], "C" => ["chest"]],
+			"result" => ["shulker_box", 1]];
+		$defs[] = ["shapeless" => true, "pattern" => ["PG"],
+			"key" => ["P" => ["paper"], "G" => ["gunpowder"]],
+			"result" => ["firework_rocket", 3]];
+
 		$out = [];
 		foreach($defs as $def){
 			$compiled = self::compile($def);
