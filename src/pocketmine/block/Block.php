@@ -216,6 +216,7 @@ class Block extends Position implements Metadatable{
 	const BREWING_STAND_BLOCK = 117;
 	const CAULDRON_BLOCK = 118;
 
+	const END_PORTAL = 119;
 	const END_PORTAL_FRAME = 120;
 	const END_STONE = 121;
 
@@ -503,6 +504,7 @@ class Block extends Position implements Metadatable{
 			self::$list[self::ENCHANTING_TABLE] = EnchantingTable::class;
 
 			self::$list[self::BREWING_STAND_BLOCK] = BrewingStand::class;
+			self::$list[self::END_PORTAL] = EndPortal::class;
 			self::$list[self::END_PORTAL_FRAME] = EndPortalFrame::class;
 			self::$list[self::END_STONE] = EndStone::class;
 			self::$list[self::SANDSTONE_STAIRS] = SandstoneStairs::class;

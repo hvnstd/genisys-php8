@@ -42,6 +42,12 @@ nether:
  allow-nether: true
  #地獄地圖名
  level-name: "nether"
+
+end:
+ #Choose if the end is allowed, the level of the end will generate automatically
+ allow-end: true
+ #The name of the end level
+ level-name: "the_end"
  
 server:
  #經驗數據預生成，0不啟用

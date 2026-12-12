@@ -1918,6 +1918,16 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 		$this->timings->startTiming();
 
 		if($this->spawned){
+			//末地传送门:踩 EndPortal 方块即传送(主世界->末地出生台,末地->主世界出生点)
+			if($this->server->endEnabled and $this->server->endLevel instanceof Level
+				and $this->level->getBlockIdAt((int)floor($this->x), (int)floor($this->y), (int)floor($this->z)) === Block::END_PORTAL){
+				if($this->level !== $this->server->endLevel){
+					$this->teleport(new Position(\pocketmine\level\generator\End::SPAWN_X + 0.5, \pocketmine\level\generator\End::SPAWN_Y, \pocketmine\level\generator\End::SPAWN_Z + 0.5, $this->server->endLevel));
+					\pocketmine\entity\EnderDragon::ensureFight($this->server->endLevel);
+				}else{
+					$this->teleport($this->server->getDefaultLevel()->getSafeSpawn());
+				}
+			}
 			if($this->server->netherEnabled){
 				if(($this->isCreative() or $this->isSurvival() and $this->server->getTick() - $this->portalTime >= 30) and $this->portalTime > 0){
 					if($this->server->netherLevel instanceof Level){
@@ -4328,10 +4338,9 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 
 		$pos = $this->getSpawn();
 
-		if($this->server->netherEnabled){
-			if($this->level == $this->server->netherLevel){
-				$this->teleport($pos = $this->server->getDefaultLevel()->getSafeSpawn());
-			}
+		if(($this->server->netherEnabled and $this->level == $this->server->netherLevel)
+			or ($this->server->endEnabled and $this->level == $this->server->endLevel)){
+			$this->teleport($pos = $this->server->getDefaultLevel()->getSafeSpawn());
 		}
 
 		$this->setHealth(0);

@@ -539,6 +539,8 @@ class Item{
 	const NETHERITE_CHESTPLATE = 1009;
 	const NETHERITE_LEGGINGS = 1010;
 	const NETHERITE_BOOTS = 1011;
+	const ENDER_EYE = 1012;
+	const ENDER_PEARL = 1013;
 
 	/**
 	 * canonical id => [PE 替身 id, NBT 标记值, PE 显示名]
@@ -560,6 +562,9 @@ class Item{
 		self::NETHERITE_CHESTPLATE => [self::DIAMOND_CHESTPLATE, "netherite_chestplate", "Netherite Chestplate"],
 		self::NETHERITE_LEGGINGS => [self::DIAMOND_LEGGINGS, "netherite_leggings", "Netherite Leggings"],
 		self::NETHERITE_BOOTS => [self::DIAMOND_BOOTS, "netherite_boots", "Netherite Boots"],
+		//PE 0.14 客户端原生认识 381/368,替身即真 id(服务端此前无此类)
+		self::ENDER_EYE => [381, "ender_eye", "Eye of Ender"],
+		self::ENDER_PEARL => [368, "ender_pearl", "Ender Pearl"],
 	];
 
 	/** @return array|null [替身 id, 标记, 显示名],非回移植物品返回 null */
@@ -800,6 +805,8 @@ class Item{
 			self::$list[self::NETHERITE_CHESTPLATE] = NetheriteChestplate::class;
 			self::$list[self::NETHERITE_LEGGINGS] = NetheriteLeggings::class;
 			self::$list[self::NETHERITE_BOOTS] = NetheriteBoots::class;
+			self::$list[self::ENDER_EYE] = EnderEye::class;
+			self::$list[self::ENDER_PEARL] = EnderPearl::class;
 
 			for($i = 0; $i < 256; ++$i){
 				if(Block::$list[$i] !== null){
@@ -1143,7 +1150,8 @@ class Item{
 				Item::NETHERITE_SWORD, Item::NETHERITE_HOE, Item::NETHERITE_SHOVEL,
 				Item::NETHERITE_PICKAXE, Item::NETHERITE_AXE,
 				Item::NETHERITE_HELMET, Item::NETHERITE_CHESTPLATE,
-				Item::NETHERITE_LEGGINGS, Item::NETHERITE_BOOTS] as $netheriteId){
+				Item::NETHERITE_LEGGINGS, Item::NETHERITE_BOOTS,
+				Item::ENDER_EYE, Item::ENDER_PEARL] as $netheriteId){
 				self::addCreativeItem(Item::get($netheriteId, 0));
 			}
 			self::addCreativeItem(Item::get(Item::LEVER, 0));
