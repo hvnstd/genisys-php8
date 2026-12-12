@@ -55,3 +55,9 @@ jobs:
 
       - name: Offline test - Java chunk single-value palette
         run: php tools-port/test-java-chunk-single-value.php
+
+      - name: Offline test - Java entity map
+        run: php tools-port/test-java-entity-map.php
+
+      - name: Offline test - Known bugs regression
+        run: php tools-port/test-known-bugs.php
