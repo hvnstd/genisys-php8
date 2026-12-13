@@ -29,7 +29,9 @@ class GlowingRedstoneOre extends RedstoneOre{
 	protected $id = self::GLOWING_REDSTONE_ORE;
 
 	public function getName() : string{
-		return "Glowing Redstone Ore";
+		//深层红石矿石载体(meta 1)发光态保身份,不退化成普通发光红石矿
+		$carrier = BlockCarrier::displayName(Item::REDSTONE_ORE, $this->meta);
+		return $carrier !== null ? $carrier : "Glowing Redstone Ore";
 	}
 
 	public function getLightLevel(){

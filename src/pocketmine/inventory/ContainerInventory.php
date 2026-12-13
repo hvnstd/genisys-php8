@@ -28,6 +28,29 @@ use pocketmine\network\protocol\ContainerOpenPacket;
 use pocketmine\Player;
 
 abstract class ContainerInventory extends BaseInventory{
+
+	/**
+	 * 库存变化通知邻近比较器重算(比较器读容器满度)。
+	 * 比较器可直接贴容器,也可隔一格实心方块读,所以 1 格与 2 格邻居都通知;
+	 * 只通知比较器本身(onUpdate NORMAL 会排 2 tick 重算),不惊动其它红石。
+	 */
+	public function onSlotChange($index, $before, $send){
+		parent::onSlotChange($index, $before, $send);
+		$holder = $this->getHolder();
+		if(!($holder instanceof \pocketmine\level\Position) or $holder->getLevel() === null){
+			return;
+		}
+		$level = $holder->getLevel();
+		foreach([[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]] as $d){
+			for($dist = 1; $dist <= 2; $dist++){
+				$block = $level->getBlock(new Vector3($holder->x + $d[0] * $dist, $holder->y + $d[1] * $dist, $holder->z + $d[2] * $dist));
+				if($block instanceof \pocketmine\block\Comparator){
+					$block->onUpdate(\pocketmine\level\Level::BLOCK_UPDATE_NORMAL);
+				}
+			}
+		}
+	}
+
 	public function onOpen(Player $who){
 		parent::onOpen($who);
 		$pk = new ContainerOpenPacket();

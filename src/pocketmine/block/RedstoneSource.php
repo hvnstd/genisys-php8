@@ -47,10 +47,13 @@ class RedstoneSource extends Flowable{
 	}
 
 	public function canCalc(){
-		return $this->getLevel()->getServer()->redstoneEnabled;
+		return $this->getLevel() !== null and $this->getLevel()->getServer()->redstoneEnabled;
 	}
 
 	public function place(Item $item, Block $block, Block $target, $face, $fx, $fy, $fz, ?Player $player = null){
+		if($this->getLevel() === null){
+			return false;
+		}
 		$this->getLevel()->setBlock($this, $this, true);
 		if($this->isActivated()){
 			$this->activate();
@@ -58,6 +61,9 @@ class RedstoneSource extends Flowable{
 	}
 
 	public function onBreak(Item $item){
+		if($this->getLevel() === null){
+			return false;
+		}
 		$this->getLevel()->setBlock($this, new Air(), true);
 		if($this->isActivated()){
 			$this->deactivate();
@@ -273,6 +279,27 @@ class RedstoneSource extends Flowable{
 			}
 		}
 		return $strength;
+	}
+
+	/**
+	 * 非 RedstoneSource 电源(如标靶载体)通知邻居:借一个定位在电源处的
+	 * RedstoneSource 代理走全套激活/关断逻辑(门/活板门/栅栏门/TNT/灯/
+	 * 发射器/投掷器/中继器方向判定 + notifyRedstone)。
+	 */
+	public static function powerNeighbor(Block $source, Block $neighbor, bool $on){
+		if($source->getLevel() === null){
+			return;
+		}
+		$proxy = new RedstoneSource();
+		$proxy->x = $source->x;
+		$proxy->y = $source->y;
+		$proxy->z = $source->z;
+		$proxy->level = $source->getLevel();
+		if($on){
+			$proxy->activateBlockWithoutWire($neighbor);
+		}else{
+			$proxy->deactivateBlockWithoutWire($neighbor);
+		}
 	}
 
 	/** 通知新红石方块功率可能变化(线不走 setBlock 更新时靠这里) */

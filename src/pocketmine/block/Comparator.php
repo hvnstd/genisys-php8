@@ -171,6 +171,11 @@ class Comparator extends RedstoneSource{
 		if($block->getId() === self::REDSTONE_WIRE){
 			return $block->getDamage() & 0xf;
 		}
+		//标靶载体是电源:后方/侧方输入都要读它的命中强度
+		$target = Bricks::targetStrength($block);
+		if($target > 0){
+			return $target;
+		}
 		if($readContainer){
 			$tile = $this->getLevel()->getTile($block);
 			if($tile instanceof Container){

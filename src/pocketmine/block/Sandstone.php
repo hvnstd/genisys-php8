@@ -80,4 +80,16 @@ class Sandstone extends Solid{
 	public function onActivate(Item $item, ?\pocketmine\Player $player = null){
 		return BlockCarrier::onActivateCarrier($this, $item, $player);
 	}
+
+	public function onUpdate($type){
+		if($type === \pocketmine\level\Level::BLOCK_UPDATE_RANDOM){
+			BlockCarrier::tickHoney($this); //蜂箱/蜂巢蜂蜜等级生长 0-5
+		}
+		return true;
+	}
+
+	public function onBreak(Item $item){
+		BlockCarrier::onBreakCarrier($this); //清理载体内存状态(堆肥/充能/蜂蜜等)
+		return $this->getLevel() !== null ? $this->getLevel()->setBlock($this, new Air(), true, true) : false;
+	}
 }

@@ -223,12 +223,11 @@ class SheepAI{
 	public function array_clear(){
 		if(count($this->AIHolder->Sheep) != 0){
 			foreach($this->AIHolder->Sheep as $eid => $info){
+				$found = false; //多世界:任一世界存在即保留,全不存在才清(旧写法逐世界判缺失必误清)
 				foreach($this->AIHolder->getServer()->getLevels() as $level){
-					if(!($level->getEntity($eid) instanceof Entity)){
-						unset($this->AIHolder->Sheep[$eid]);
-						//echo "清除 $eid \n";
-					}
+					if($level->getEntity($eid) instanceof Entity){ $found = true; break; }
 				}
+				if(!$found) unset($this->AIHolder->Sheep[$eid]);
 			}
 		}
 	}

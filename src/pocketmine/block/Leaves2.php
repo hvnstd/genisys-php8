@@ -114,6 +114,9 @@ class Leaves2 extends Leaves{
 	}
 
 	public function onUpdate($type){
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			return false; //杜鹃叶载体不走衰减(衰减位会改 meta 破坏载体身份,归一化见 BlockCarrier)
+		}
 		if($type === Level::BLOCK_UPDATE_NORMAL){
 			if(($this->meta & 0b00001100) === 0){
 				$this->meta |= 0x08;
@@ -146,6 +149,13 @@ class Leaves2 extends Leaves{
 	}
 
 	public function getDrops(Item $item) : array {
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			//杜鹃叶:剪刀/精准掉自身(归一化种类位),否则低概率掉杜鹃,不掉错种树苗
+			if($item->isShears() or $item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) > 0){
+				return [[Item::LEAVES2, $this->meta & 0x03, 1]];
+			}
+			return mt_rand(1, 20) === 1 ? [[Item::SAPLING, 7, 1]] : [];
+		}
 		$drops = [];
 		if($item->isShears() or $item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) > 0){
 			$drops[] = [Item::LEAVES2, $this->meta & 0x03, 1];

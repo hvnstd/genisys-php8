@@ -82,4 +82,9 @@ class Netherrack extends Solid{
 			return [];
 		}
 	}
+
+	public function onBreak(Item $item){
+		BlockCarrier::onBreakCarrier($this); //清理载体内存状态(堆肥/充能/蜂蜜等)
+		return $this->getLevel() !== null ? $this->getLevel()->setBlock($this, new Air(), true, true) : false;
+	}
 }
