@@ -44,7 +44,7 @@ BigBrother 对照确认仍值得后续补的协议行为(不阻塞基本生存):
 - `src/raklib/` — RakNet UDP 传输层(独立命名空间 `raklib\`,底层库,一般不要混改)
 - `src/spl/` — 自带 ClassLoader / BaseClassLoader,配合 `src/pocketmine/CompatibleClassLoader.php`;**不用 Composer 自动加载**
 - `src/synapse/` — Synapse 多服桥接客户端
-- `bin/php/` — **唯一运行时:PHP 8.5.0 ZTS x64**(PM5 官方构建,2025-12,vs22),自带 **pmmpthread 6.3.0**、yaml、sockets、sqlite3、curl、openssl、mbstring,真线程;`php.ini` 已设 `error_reporting=E_ALL & ~E_DEPRECATED`(弃用通知不刷屏)。旧的 8.6 NTS 与 8.3 ZTS 已按用户要求移除
+- `bin/php/` — 本地运行时(PHP 8.5 ZTS + pmmpthread 6.3 等),**不在仓库内**:仓库绝不提交 bin/ 与任何二进制(.gitignore 已全覆盖),运行时由使用者自备,见 `docs/running.md`
 - `src/pocketmine/compat/` — 并发兼容层:`pmmpthread-adapter.php`(真线程:全局 Threaded/Volatile/Collectable/Thread/Worker/ThreadedLogger 家族 + PTHREADS_* 常量桥 + autoload 桥)与 `pthreads-shim.php`(NTS 单线程模拟,已无对应运行时,保留备用)、`yaml-polyfill.php`(Spyc,zts85 自带 yaml 用不到)
 - ~~`src.bak/` / `src.bak-shim/` / `pm5/`~~ — 三棵对照/参考树已于 2026-12-12 移除,仓库只有 `src/` 一棵源码树;bak 快照从 git 历史取(`git show 853318b:src.bak/...`),PM5 对照见 `docs/pm5-reference.md`,不要再整棵塞回仓库
 - `tools-port/` — 离线回归测试(`test-*.php`,CI 跑 12 件套)与 ping 工具;一次性批量修复/扫描脚本已归档到 `tools-port/archive/`
@@ -194,5 +194,4 @@ Get-ChildItem -Recurse -Filter *.php src | ForEach-Object { bin\php\php.exe -l $
 - 代码原本是 PHP 7.0 时代风格:tab 缩进、LGPL 头注释;新增兼容层沿用同风格
 - 命名空间 ↔ 目录严格映射:`pocketmine\` ↔ `src/pocketmine/`,`raklib\` ↔ `src/raklib/`,`synapse\` ↔ `src/synapse/`
 - 服务端运行时在 cwd 生成/读取 `server.properties`、`worlds/`、`plugins/`、`server.log`、`crashdumps/`
-- `JenkinsBuild.sh` 是 Jenkins 的 Linux 打包脚本(写死 `/opt` 路径),不是本地构建工具
 - 与用户交流使用中文;思考链(内部推理)也必须用中文,这是用户的明确要求

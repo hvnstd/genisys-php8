@@ -1,49 +1,143 @@
-players/*
-worlds/*
-plugins/*
-bin/*
-timings/*
-*.log
+# ============================================================
+# genisys-php8 .gitignore
+# 原则:仓库只放源码与文本数据。绝不提交 bin/、任何二进制、
+# 运行时产物与本地配置。PHP 运行时(bin/php 等)由使用者自备,
+# 见 docs/running.md。
+# ============================================================
+
+# --- bin/ 与本地 PHP 运行时(任何层级) ---
+bin/
+**/bin/
+
+# --- 二进制 / 可执行 / 归档 ---
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.o
+*.obj
+*.lib
+*.bin
+*.dat
 *.phar
-*.bak
-server.properties
-/pocketmine.yml
-*.txt
-genisys.yml
-crashdumps/*
+*.jar
+*.war
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.gz
+*.bz2
+*.xz
+*.7z
+*.rar
+*.iso
+*.img
+*.dmg
+*.msi
+*.deb
+*.rpm
+*.apk
+*.class
+*.pyc
+*.pyo
+*.node
+*.wasm
 
-# Common IDEs
-.idea/*
-nbproject/*
+# --- 图片 / 音频 / 视频 / 字体(仓库不放二进制媒体) ---
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.bmp
+*.ico
+*.webp
+*.mp3
+*.ogg
+*.wav
+*.flac
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.ttf
+*.otf
+*.woff
+*.woff2
+*.eot
 
-# Windows image file caches
-Thumbs.db
-
-# Folder config file
-Desktop.ini
-
-# Mac crap
-.DS_Store
-/nbproject/private/
-
-# Sphinx-doc
-/docs/build/
-!/docs/requirements.txt
-
-# --- genisys-php8 runtime artifacts (generated in repo root, never commit) ---
-/bin/
-/players/
+# --- 服务端运行时目录(在仓库根运行服务器时生成) ---
 /worlds/
+/players/
 /plugins/
 /crashdumps/
 /timings/
+/backups/
+/resource_packs/
+/behavior_packs/
+
+# --- 世界 / 玩家数据文件(防误放子目录) ---
+*.mcr
+*.mca
+*.sqlite
+*.sqlite3
+*.db
+
+# --- 本地配置与备份 ---
 /server.properties
 /pocketmine.yml
 /genisys.yml
-/server.log
-*.phar
-.idea/
-*.swp
-*~
+*.broken-*
+*.bak
+*.orig
+.restore-pending
+pre-restore-*/
+backup-manifest.json
 
+# --- 日志 ---
+*.log
+/server.log
+
+# --- 依赖目录 ---
+vendor/
+node_modules/
+
+# --- 环境变量 / 密钥 ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- IDE / 编辑器 ---
+.idea/
+.vscode/
+nbproject/
+*.iml
+*.swp
+*.swo
+*~
+*.sublime-project
+*.sublime-workspace
+
+# --- 操作系统杂项 ---
+.DS_Store
+Thumbs.db
+Desktop.ini
+ehthumbs.db
+$RECYCLE.BIN/
+
+# --- 临时文件 ---
+*.tmp
+*.temp
+*.rej
+.cache/
+
+# --- 文本文件(历史规则:运行时生成的 .txt 不入库) ---
+*.txt
+!/docs/requirements.txt
 !src/pocketmine/resources/java1.19.2/LICENSE-minecraft-data.txt
+
+# --- Sphinx 文档构建产物 ---
+/docs/build/
