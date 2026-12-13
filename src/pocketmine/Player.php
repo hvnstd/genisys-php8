@@ -2485,13 +2485,12 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 		}else{
 			$nbt["NameTag"] = $this->username;
 		}
-		if(!isset($nbt->Hunger) or !isset($nbt->Experience) or !isset($nbt->ExpLevel) or !isset($nbt->Health) or !isset($nbt->MaxHealth)){
-			$nbt->Hunger = new ShortTag("Hunger", 20);
-			$nbt->Experience = new LongTag("Experience", 0);
-			$nbt->ExpLevel = new LongTag("ExpLevel", 0);
-			$nbt->Health = new ShortTag("Health", 20);
-			$nbt->MaxHealth = new ShortTag("MaxHealth", 20);
-		}
+		//Per-field defaults: one missing tag must not reset the rest.
+		if(!isset($nbt->Hunger)) $nbt->Hunger = new ShortTag("Hunger", 20);
+		if(!isset($nbt->Experience)) $nbt->Experience = new LongTag("Experience", 0);
+		if(!isset($nbt->ExpLevel)) $nbt->ExpLevel = new LongTag("ExpLevel", 0);
+		if(!isset($nbt->Health)) $nbt->Health = new ShortTag("Health", 20);
+		if(!isset($nbt->MaxHealth)) $nbt->MaxHealth = new ShortTag("MaxHealth", 20);
 		$this->food = $nbt["Hunger"];
 		$this->setMaxHealth($nbt["MaxHealth"]);
 		Entity::setHealth(($nbt["Health"] <= 0) ? 20 : $nbt["Health"]);
@@ -2507,7 +2506,18 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 		$this->allowFlight = $this->isCreative();
 
 
-		if(($level = $this->server->getLevelByName($nbt["Level"])) === null){
+		if(($level = $this->server->getLevelByName($nbt["Level"])) === null and isset($nbt["Level"]) and $nbt["Level"] !== ""){
+			//World exists but is not loaded: load it instead of
+			//overwriting the saved position with default spawn.
+			try{
+				if($this->server->loadLevel($nbt["Level"])){
+					$level = $this->server->getLevelByName($nbt["Level"]);
+				}
+			}catch(\Throwable $e){
+				$this->server->getLogger()->warning("Could not load level " . $nbt["Level"] . " for player " . $this->username . ": " . $e->getMessage());
+			}
+		}
+		if($level === null){
 			$this->setLevel($this->server->getDefaultLevel());
 			$nbt["Level"] = $this->level->getName();
 			$nbt["Pos"][0] = $this->level->getSpawnLocation()->x;

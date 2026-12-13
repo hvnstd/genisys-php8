@@ -78,8 +78,12 @@ abstract class AsyncTask extends \Collectable{
 	}
 
 	public function run() : void{
+		if($this->isGarbage){
+			//Force-removed while queued: do not resurrect.
+			$this->isFinished = true;
+			return;
+		}
 		$this->result = null;
-		$this->isGarbage = false;
 		$this->isFinished = false;
 		$this->crashed = false;
 		$this->exceptionLogged = false;

@@ -65,7 +65,10 @@ class BanEntry{
 	 * @param \DateTime $date
 	 */
 	public function setExpires($date){
-		$this->expirationDate = $date;
+		if(is_int($date) or is_float($date) or (is_string($date) and is_numeric($date))){
+			$date = (new \DateTime())->setTimestamp((int) $date);
+		}
+		$this->expirationDate = $date instanceof \DateTime ? $date : null;
 	}
 
 	public function hasExpired(){
@@ -109,13 +112,16 @@ class BanEntry{
 			$str = explode("|", trim($str));
 			$entry = new BanEntry(trim(array_shift($str)));
 			if(count($str) > 0){
-				$entry->setCreated(\DateTime::createFromFormat(self::$format, array_shift($str)));
+				$created = \DateTime::createFromFormat(self::$format, array_shift($str));
+				if($created !== false){
+					$entry->setCreated($created);
+				}
 				if(count($str) > 0){
 					$entry->setSource(trim(array_shift($str)));
 					if(count($str) > 0){
 						$expire = trim(array_shift($str));
 						if(strtolower($expire) !== "forever" and strlen($expire) > 0){
-							$entry->setExpires(\DateTime::createFromFormat(self::$format, $expire));
+							$expires = \DateTime::createFromFormat(self::$format, $expire); if($expires !== false){ $entry->setExpires($expires); }
 						}
 						if(count($str) > 0){
 							$entry->setReason(trim(array_shift($str)));

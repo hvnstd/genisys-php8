@@ -508,7 +508,11 @@ namespace pocketmine {
 
 	foreach(ThreadManager::getInstance()->getAll() as $id => $thread){
 		$logger->debug("Stopping " . (new \ReflectionClass($thread))->getShortName() . " thread");
-		$thread->quit();
+		try{
+			$thread->quit();
+		}catch(\Throwable $e){
+			$logger->warning("Error stopping thread: " . $e->getMessage());
+		}
 	}
 
 	$logger->shutdown();

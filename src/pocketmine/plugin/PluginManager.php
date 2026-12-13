@@ -148,6 +148,17 @@ class PluginManager{
 	 * @return Plugin
 	 */
 	public function loadPlugin($path, $loaders = null){
+		try{
+			return $this->loadPluginInternal($path, $loaders);
+		}catch(\Throwable $e){
+			//One broken plugin must not kill startup/reload.
+			$this->server->getLogger()->critical("Failed to load plugin $path: " . $e->getMessage());
+			$this->server->getLogger()->logException($e);
+			return null;
+		}
+	}
+
+	private function loadPluginInternal($path, $loaders = null){
 		foreach(($loaders === null ? $this->fileAssociations : $loaders) as $loader){
 			if(preg_match($loader->getPluginFilters(), basename($path)) > 0){
 				$description = $loader->getPluginDescription($path);
@@ -322,7 +333,7 @@ class PluginManager{
 
 							$plugins[$name] = $file;
 
-							$softDependencies[$name] = (array) $description->getSoftDepend();
+							$softDependencies[$name] = array_values(array_unique(array_merge($softDependencies[$name] ?? [], (array) $description->getSoftDepend())));
 							$dependencies[$name] = (array) $description->getDepend();
 
 							foreach($description->getLoadBefore() as $before){
@@ -449,10 +460,12 @@ class PluginManager{
 	 * @param string|Permission $permission
 	 */
 	public function removePermission($permission){
-		if($permission instanceof Permission){
-			unset($this->permissions[$permission->getName()]);
-		}else{
-			unset($this->permissions[$permission]);
+		$name = $permission instanceof Permission ? $permission->getName() : $permission;
+		unset($this->permissions[$name], $this->defaultPerms[$name], $this->defaultPermsOp[$name]);
+		foreach($this->permSubs as $subs){
+			foreach($subs as $sub){
+				$sub->recalculatePermissions();
+			}
 		}
 	}
 
@@ -646,7 +659,7 @@ class PluginManager{
 				$plugin->getPluginLoader()->enablePlugin($plugin);
 			}catch(\Throwable $e){
 				$this->server->getLogger()->logException($e);
-				$this->disablePlugin($plugin);
+				$this->disablePlugin($plugin, true);
 			}
 		}
 	}
@@ -666,18 +679,18 @@ class PluginManager{
 			}
 			if(is_array($data)){
 				$newCmd = new PluginCommand($key, $plugin);
-				if(isset($data["description"])){
+				if(isset($data["description"]) and is_string($data["description"])){
 					$newCmd->setDescription($data["description"]);
 				}
 
-				if(isset($data["usage"])){
+				if(isset($data["usage"]) and is_string($data["usage"])){
 					$newCmd->setUsage($data["usage"]);
 				}
 
 				if(isset($data["aliases"]) and is_array($data["aliases"])){
 					$aliasList = [];
 					foreach($data["aliases"] as $alias){
-						if(strpos($alias, ":") !== false){
+						if(!is_string($alias) or strpos($alias, ":") !== false){
 							$this->server->getLogger()->critical($this->server->getLanguage()->translateString("pocketmine.plugin.aliasError", [$alias, $plugin->getDescription()->getFullName()]));
 							continue;
 						}
@@ -687,11 +700,11 @@ class PluginManager{
 					$newCmd->setAliases($aliasList);
 				}
 
-				if(isset($data["permission"])){
+				if(isset($data["permission"]) and is_string($data["permission"])){
 					$newCmd->setPermission($data["permission"]);
 				}
 
-				if(isset($data["permission-message"])){
+				if(isset($data["permission-message"]) and is_string($data["permission-message"])){
 					$newCmd->setPermissionMessage($data["permission-message"]);
 				}
 
@@ -703,7 +716,7 @@ class PluginManager{
 	}
 
 	public function disablePlugins(){
-		foreach($this->getPlugins() as $plugin){
+		foreach(array_reverse($this->getPlugins()) as $plugin){
 			$this->disablePlugin($plugin);
 		}
 	}
@@ -711,14 +724,15 @@ class PluginManager{
 	/**
 	 * @param Plugin $plugin
 	 */
-	public function disablePlugin(Plugin $plugin){
+	public function disablePlugin(Plugin $plugin, bool $forceCleanup = false){
 		if($plugin->isEnabled()){
 			try{
 				$plugin->getPluginLoader()->disablePlugin($plugin);
 			}catch(\Throwable $e){
 				$this->server->getLogger()->logException($e);
 			}
-
+		}
+		if($plugin->isEnabled() or $forceCleanup){
 			$this->server->getScheduler()->cancelTasks($plugin);
 			HandlerList::unregisterAll($plugin);
 			foreach($plugin->getDescription()->getPermissions() as $perm){
@@ -734,6 +748,9 @@ class PluginManager{
 		$this->permissions = [];
 		$this->defaultPerms = [];
 		$this->defaultPermsOp = [];
+		$this->permSubs = [];
+		$this->defSubs = [];
+		$this->defSubsOp = [];
 	}
 
 	/**

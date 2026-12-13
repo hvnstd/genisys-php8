@@ -140,7 +140,7 @@ abstract class BaseFullChunk implements FullChunk{
 							continue;
 						}
 
-						if(((int) ($nbt["Pos"][0] >> 4)) !== $this->x or ((int) ($nbt["Pos"][2] >> 4)) !== $this->z){
+						if((((int) floor($nbt["Pos"][0])) >> 4) !== $this->x or (((int) floor($nbt["Pos"][2])) >> 4) !== $this->z){
 							$changed = true;
 							continue; //Fixes entities allocated in wrong chunks.
 						}
@@ -148,6 +148,10 @@ abstract class BaseFullChunk implements FullChunk{
 						if(($entity = Entity::createEntity($nbt["id"], $this, $nbt)) instanceof Entity){
 							$entity->spawnToAll();
 						}else{
+							//Unknown entity id: dropping it silently and
+							//writing the deletion back loses data on
+							//downgrade/plugin removal. At least log it.
+							$this->getProvider()->getLevel()->getServer()->getLogger()->warning("Dropping unknown entity '" . $nbt["id"] . "' in chunk " . $this->x . "," . $this->z);
 							$changed = true;
 							continue;
 						}
@@ -169,6 +173,7 @@ abstract class BaseFullChunk implements FullChunk{
 						}
 
 						if(Tile::createTile($nbt["id"], $this, $nbt) === null){
+							$this->getProvider()->getLevel()->getServer()->getLogger()->warning("Dropping unknown tile '" . $nbt["id"] . "' in chunk " . $this->x . "," . $this->z);
 							$changed = true;
 							continue;
 						}

@@ -85,7 +85,16 @@ class ChunkRequestTask extends AsyncTask{
 		$level = $server->getLevel($this->levelId);
 		if($level instanceof Level and $this->hasResult()){
 			$level->chunkRequestCallback($this->chunkX, $this->chunkZ, $this->getResult(), FullChunkDataPacket::ORDER_LAYERED);
+		}elseif($level instanceof Level){
+			$level->chunkRequestFailed($this->chunkX, $this->chunkZ);
 		}
 	}
 
+
+	public function onFailure(Server $server){
+		$level = $server->getLevel($this->levelId);
+		if($level instanceof Level){
+			$level->chunkRequestFailed($this->chunkX, $this->chunkZ);
+		}
+	}
 }

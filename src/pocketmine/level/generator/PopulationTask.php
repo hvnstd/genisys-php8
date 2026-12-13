@@ -85,6 +85,10 @@ class PopulationTask extends AsyncTask{
 		$chunkC = $this->chunkClass;
 
 		$chunk = $chunkC::fromFastBinary($this->chunk);
+		if($chunk === null){
+			$this->state = false;
+			return;
+		}
 
 		for($i = 0; $i < 9; ++$i){
 			if($i === 4){
@@ -101,7 +105,7 @@ class PopulationTask extends AsyncTask{
 		}
 
 		if($chunk === null){
-			//TODO error
+			$this->state = false;
 			return;
 		}
 
@@ -173,7 +177,7 @@ class PopulationTask extends AsyncTask{
 			$chunk = $chunkC::fromFastBinary($this->chunk, $level->getProvider());
 
 			if($chunk === null){
-				//TODO error
+				$level->chunkAsyncFailed($this->chunkX, $this->chunkZ);
 				return;
 			}
 
@@ -184,7 +188,9 @@ class PopulationTask extends AsyncTask{
 				$c = $this->{"chunk$i"};
 				if($c !== null){
 					$c = $chunkC::fromFastBinary($c, $level->getProvider());
-					$level->generateChunkCallback($c->getX(), $c->getZ(), $c);
+					if($c !== null){
+						$level->generateChunkCallback($c->getX(), $c->getZ(), $c);
+					}
 				}
 			}
 

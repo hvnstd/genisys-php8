@@ -88,6 +88,10 @@ class CommandReader extends Thread{
 	}
 
 	private function readline_callback($line){
+		if($line === null){
+			$this->shutdown = true;
+			return;
+		}
 		if($line !== ""){
 			$this->buffer[] = $line;
 			readline_add_history($line);

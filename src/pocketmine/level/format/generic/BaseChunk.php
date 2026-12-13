@@ -45,7 +45,8 @@ abstract class BaseChunk extends BaseFullChunk implements Chunk{
 	 *
 	 * @throws ChunkException
 	 */
-	protected function __construct($provider, $x, $z, array $sections, array $biomeColors = [], array $heightMap = [], array $entities = [], array $tiles = []){
+	protected function __construct($provider, $x, $z, array $sections, array $biomeColors = [], array $heightMap = [], array $entities = [], array $tiles = [], array $extraData = []){
+		$this->extraData = $extraData;
 		$this->provider = $provider;
 		$this->x = (int) $x;
 		$this->z = (int) $z;

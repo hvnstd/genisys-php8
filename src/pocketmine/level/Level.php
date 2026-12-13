@@ -1166,9 +1166,18 @@ class Level implements ChunkManager, Metadatable{
 	public function saveChunks(){
 		foreach($this->chunks as $chunk){
 			if($chunk->hasChanged()){
-				$this->provider->setChunk($chunk->getX(), $chunk->getZ(), $chunk);
-				$this->provider->saveChunk($chunk->getX(), $chunk->getZ());
-				$chunk->setChanged(false);
+				try{
+					$this->provider->setChunk($chunk->getX(), $chunk->getZ(), $chunk);
+					if($this->provider->saveChunk($chunk->getX(), $chunk->getZ())){
+						$chunk->setChanged(false);
+					}else{
+						$this->server->getLogger()->critical("Failed to save chunk " . $chunk->getX() . "," . $chunk->getZ() . " in level " . $this->getName() . " (will retry on next save)");
+					}
+				}catch(\Throwable $e){
+					//One bad chunk must not abort saving the rest (or
+					//level.dat); keep hasChanged so it retries.
+					$this->server->getLogger()->critical("Error saving chunk " . $chunk->getX() . "," . $chunk->getZ() . ": " . $e->getMessage());
+				}
 			}
 		}
 	}
@@ -2885,6 +2894,11 @@ class Level implements ChunkManager, Metadatable{
 
 			$this->timings->syncChunkSendTimer->stopTiming();
 		}
+	}
+
+	public function chunkRequestFailed($x, $z){
+		$index = Level::chunkHash($x, $z);
+		unset($this->chunkSendTasks[$index], $this->chunkSendQueue[$index]);
 	}
 
 	public function chunkRequestCallback($x, $z, $payload, $ordering = FullChunkDataPacket::ORDER_COLUMNS){

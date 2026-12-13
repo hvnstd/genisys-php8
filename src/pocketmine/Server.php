@@ -1398,6 +1398,17 @@ class Server{
 		if(trim($name) === "" or $this->isLevelGenerated($name)){
 			return false;
 		}
+		$existingPath = $this->getDataPath() . "worlds/" . $name . "/";
+		if(is_dir($existingPath)){
+			$entries = array_diff(scandir($existingPath) ?: [], [".", ".."]);
+			if($entries !== []){
+				//Directory has data but no provider recognized it
+				//(deleted level.dat, mixed formats...). Generating
+				//here would orphan/reset the existing world silently.
+				$this->logger->critical("Refusing to generate level '$name': $existingPath is not empty but no level provider recognizes it. Fix or move it aside manually.");
+				return false;
+			}
+		}
 
 		$seed = $seed === null ? Binary::readInt(@Utils::getRandomBytes(4, false)) : (int) $seed;
 
@@ -1764,12 +1775,12 @@ class Server{
 		$this->netherName = $this->getAdvancedProperty("nether.level-name", "nether");
 		$this->endEnabled = $this->getAdvancedProperty("end.allow-end", false);
 		$this->endName = $this->getAdvancedProperty("end.level-name", "the_end");
-		$this->weatherRandomDurationMin = $this->getAdvancedProperty("level.weather-random-duration-min", 6000);
-		$this->weatherRandomDurationMax = $this->getAdvancedProperty("level.weather-random-duration-max", 12000);
+		$this->weatherRandomDurationMin = max(0, (int) $this->getAdvancedProperty("level.weather-random-duration-min", 6000));
+		$this->weatherRandomDurationMax = max($this->weatherRandomDurationMin, (int) $this->getAdvancedProperty("level.weather-random-duration-max", 12000));
 		$this->hungerHealth = $this->getAdvancedProperty("player.hunger-health", 10);
 		$this->lightningTime = $this->getAdvancedProperty("level.lightning-time", 200);
 		$this->lightningFire = $this->getAdvancedProperty("level.lightning-fire", false);
-		$this->expWriteAhead = $this->getAdvancedProperty("server.experience-cache", 200);
+		$this->expWriteAhead = max(0, min(10000, (int) $this->getAdvancedProperty("server.experience-cache", 200)));
 		$this->aiEnabled = $this->getAdvancedProperty("ai.enable", false);
 		$this->aiConfig = [
 			"cow" => $this->getAdvancedProperty("ai.cow", true),
@@ -1791,8 +1802,8 @@ class Server{
 			"creeperexplode" => $this->getAdvancedProperty("ai.creeper-explode-destroy-block", false),
 			"mobgenerate" => $this->getAdvancedProperty("ai.mobgenerate", false),
 		];
-		$this->inventoryNum = min(91, $this->getAdvancedProperty("player.inventory-num", 36));
-		$this->hungerTimer = $this->getAdvancedProperty("player.hunger-timer", 80);
+		$this->inventoryNum = max(9, min(91, (int) $this->getAdvancedProperty("player.inventory-num", 36)));
+		$this->hungerTimer = max(1, (int) $this->getAdvancedProperty("player.hunger-timer", 80));
 		$this->allowSnowGolem = $this->getAdvancedProperty("server.allow-snow-golem", false);
 		$this->allowIronGolem = $this->getAdvancedProperty("server.allow-iron-golem", false);
 		$this->autoClearInv = $this->getAdvancedProperty("player.auto-clear-inventory", true);
@@ -1808,11 +1819,11 @@ class Server{
 			"queryPlayers" => $this->getAdvancedProperty("dserver.query-players", false),
 			"timer" => $this->getAdvancedProperty("dserver.time", 40),
 			"retryTimes" => $this->getAdvancedProperty("dserver.retry-times", 3),
-			"serverList" => explode(";", $this->getAdvancedProperty("dserver.server-list", ""))
+			"serverList" => explode(";", (string) $this->getAdvancedProperty("dserver.server-list", ""))
 		];
 		$this->redstoneEnabled = $this->getAdvancedProperty("redstone.enable", false);
 		$this->allowFrequencyPulse = $this->getAdvancedProperty("redstone.allow-frequency-pulse", $this->getAdvancedProperty("redstone.frequency-pulse", false));
-		$this->pulseFrequency = $this->getAdvancedProperty("redstone.pulse-frequency", 20);
+		$this->pulseFrequency = max(1, (int) $this->getAdvancedProperty("redstone.pulse-frequency", 20));
 		$this->anviletEnabled = $this->getAdvancedProperty("server.allow-anvilandenchanttable", true);
 		$this->getLogger()->setWrite(!$this->getAdvancedProperty("server.disable-log", false));
 		$this->antiFly = $this->getAdvancedProperty("server.anti-fly", true);
@@ -1822,7 +1833,7 @@ class Server{
 		$this->minecartMovingType = $this->getAdvancedProperty("server.minecart-moving-type", 0);
 		$this->checkMovement = $this->getAdvancedProperty("server.check-movement", true);
 		$this->limitedCreative = $this->getAdvancedProperty("server.limited-creative", true);
-		$this->chunkRadius = $this->getAdvancedProperty("player.chunk-radius", -1);
+		$this->chunkRadius = max(-1, min(32, (int) $this->getAdvancedProperty("player.chunk-radius", -1)));
 		$this->destroyBlockParticle = $this->getAdvancedProperty("server.destroy-block-particle", true);
 		$this->allowSplashPotion = $this->getAdvancedProperty("server.allow-splash-potion", true);
 		$this->fireSpread = $this->getAdvancedProperty("level.fire-spread", false);
@@ -1884,6 +1895,7 @@ class Server{
 	}
 
 	public function generateExpCache($level){
+		$level = max(0, min(10000, (int) $level));
 		for($i = 0; $i <= $level; $i++){
 			$this->getExpectedExperience($i);
 		}
@@ -1908,6 +1920,20 @@ class Server{
 	public function __construct(\ClassLoader $autoloader, \ThreadedLogger $logger, $filePath, $dataPath, $pluginPath, $defaultLang = "unknown"){
 		self::$instance = $this;
 		self::$sleeper = new \Threaded;
+		//Register signals before any heavy startup work so SIGTERM
+		//during plugin/world loading is a graceful shutdown request,
+		//not a default kill with no save. Async delivery means a
+		//hung tick cannot swallow Ctrl+C either (handler only sets
+		//a flag; a second signal force-kills).
+		if(function_exists("pcntl_signal")){
+			if(function_exists("pcntl_async_signals")){
+				pcntl_async_signals(true);
+			}
+			pcntl_signal(SIGTERM, [$this, "handleSignal"]);
+			pcntl_signal(SIGINT, [$this, "handleSignal"]);
+			pcntl_signal(SIGHUP, [$this, "handleSignal"]);
+			$this->dispatchSignals = true;
+		}
 		$this->autoloader = $autoloader;
 		$this->logger = $logger;
 		$this->filePath = $filePath;
@@ -2143,7 +2169,7 @@ class Server{
 			$probe = @socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
 			if($probe !== false){
 				if(!@socket_bind($probe, $bindIp, $this->getPort())){
-					$this->logger->critical("PE UDP port {$bindIp}:{$this->getPort()} is already in use or not bindable: " . socket_strerror(socket_last_error($probe)) . " (another server running? change server-port in server.properties)");
+					socket_close($probe); throw new \RuntimeException("PE UDP port {$bindIp}:{$this->getPort()} is already in use or not bindable (another server running? change server-port in server.properties)");
 				}
 				socket_close($probe);
 			}
@@ -2153,7 +2179,7 @@ class Server{
 				if($probe !== false){
 					socket_set_option($probe, SOL_SOCKET, SO_REUSEADDR, 1);
 					if(!@socket_bind($probe, $bindIp, $javaPortProbe)){
-						$this->logger->critical("Java TCP port {$bindIp}:$javaPortProbe is already in use or not bindable: " . socket_strerror(socket_last_error($probe)) . " (change java-port in pocketmine.yml, or set it to 0 to disable the Java listener)");
+						socket_close($probe); throw new \RuntimeException("Java TCP port {$bindIp}:$javaPortProbe is already in use or not bindable (change java-port in pocketmine.yml, or set it to 0 to disable the Java listener)");
 					}
 					socket_close($probe);
 				}
@@ -2201,7 +2227,9 @@ class Server{
 				}
 				WorldBackup::applyPendingRestore($this->getDataPath(), rtrim($backupDir, "/\\") . DIRECTORY_SEPARATOR, $this->logger);
 			}catch(\Throwable $e){
-				$this->logger->critical("[Backup] Failed to apply pending restore: " . $e->getMessage());
+				//Do not boot on half-restored data and autosave over it.
+				$this->logger->emergency("[Backup] Failed to apply pending restore, aborting startup: " . $e->getMessage());
+				throw $e;
 			}
 
 			foreach((array) $this->getProperty("worlds", []) as $name => $worldSetting){
@@ -2631,6 +2659,10 @@ private function lookupAddress($address) {
 		$this->logger->info("Reloading properties...");
 		$this->properties->reload();
 		$this->advancedConfig->reload();
+		if(isset($this->config)){
+			$this->config->reload();
+		}
+		$this->propertyCache = [];
 		$this->loadAdvancedConfig();
 		$this->applyFrpSettings();
 		$this->maxPlayers = $this->getConfigInt("max-players", 20);
@@ -2688,44 +2720,82 @@ private function lookupAddress($address) {
 		if($this->hasStopped){
 			return;
 		}
-
-		try{
+		$this->hasStopped = true;
+		//Every step isolated: one failing player/level/plugin must not
+		//skip the remaining saves. Order matters too: players and Java
+		//sessions close (container write-back) while plugins are still
+		//enabled and levels still loaded; plugins disable after worlds
+		//are saved.
+		$step = function(string $name, callable $fn){
+			try{
+				$fn();
+			}catch(\Throwable $e){
+				$this->logger->critical("Error during shutdown step '$name': " . $e->getMessage());
+				if($this->logger instanceof MainLogger){
+					$this->logger->logException($e);
+				}
+			}
+		};
+		$step("usage-close", function(){
 			if(!$this->isRunning()){
 				$this->sendUsage(SendUsageTask::TYPE_CLOSE);
 			}
-
-			$this->hasStopped = true;
-
-			$this->shutdown();
+		});
+		$this->shutdown();
+		$step("rcon", function(){
 			if($this->rcon instanceof RCON){
 				$this->rcon->stop();
 			}
-
+		});
+		$step("upnp", function(){
 			if($this->getProperty("network.upnp-forwarding", false) === true){
 				$this->logger->info("[UPnP] Removing port forward...");
 				UPnP::RemovePortForward($this->getPort());
 			}
-
-			$this->getLogger()->debug("Disabling all plugins");
+		});
+		$step("players", function(){
+			foreach($this->players as $player){
+				try{
+					$player->close($player->getLeaveMessage(), $this->getProperty("settings.shutdown-message", "Server closed"));
+				}catch(\Throwable $e){
+					$this->logger->critical("Error closing player " . $player->getName() . ": " . $e->getMessage());
+				}
+			}
+		});
+		$step("network", function(){
+			foreach(isset($this->network) ? $this->network->getInterfaces() : [] as $interface){
+				try{
+					$interface->shutdown();
+				}catch(\Throwable $e){
+					$this->logger->critical("Error stopping network interface: " . $e->getMessage());
+				}
+				$this->network->unregisterInterface($interface);
+			}
+			if(isset($this->synapse) and $this->synapse !== null and $this->isSynapseEnabled()){
+				$this->synapse->shutdown();
+			}
+		});
+		$step("levels", function(){
+			foreach($this->getLevels() as $level){
+				try{
+					//Force-save even when auto-save=off: auto-save only
+					//controls periodic saving, not shutdown persistence.
+					$level->save(true);
+					$this->unloadLevel($level, true);
+				}catch(\Throwable $e){
+					$this->logger->critical("Error unloading level " . $level->getName() . ": " . $e->getMessage());
+				}
+			}
+		});
+		$step("plugins", function(){
 			if(isset($this->pluginManager)){
 				$this->pluginManager->disablePlugins();
 			}
-
-			foreach($this->players as $player){
-				$player->close($player->getLeaveMessage(), $this->getProperty("settings.shutdown-message", "Server closed"));
-			}
-
-			$this->getLogger()->debug("Unloading all levels");
-			foreach($this->getLevels() as $level){
-				$this->unloadLevel($level, true);
-			}
-
-			$this->getLogger()->debug("Removing event handlers");
+		});
+		$step("handlers", function(){
 			HandlerList::unregisterAll();
-
-			//Persist these synchronously before cancelling tasks: earlier
-			//save(true) calls queue async FileWriteTasks, and any still
-			//queued would be dropped by cancelAllTasks() below.
+		});
+		$step("configs", function(){
 			if(isset($this->operators)){
 				$this->operators->save();
 			}
@@ -2735,44 +2805,20 @@ private function lookupAddress($address) {
 			if(isset($this->properties)){
 				$this->properties->save();
 			}
-
-			$this->getLogger()->debug("Stopping all tasks");
+		});
+		$step("scheduler", function(){
 			if(isset($this->scheduler)){
 				$this->scheduler->cancelAllTasks();
 				$this->scheduler->mainThreadHeartbeat(PHP_INT_MAX);
 			}
-
-			$this->getLogger()->debug("Saving properties");
-			if(isset($this->properties)){
-				$this->properties->save();
-			}
-
-			$this->getLogger()->debug("Closing console");
+		});
+		$step("console", function(){
 			if(isset($this->console)){
 				$this->console->shutdown();
 				$this->console->notify();
 			}
-
-			$this->getLogger()->debug("Stopping network interfaces");
-			foreach(isset($this->network) ? $this->network->getInterfaces() : [] as $interface){
-				$interface->shutdown();
-				$this->network->unregisterInterface($interface);
-			}
-
-			if($this->isSynapseEnabled()){
-				$this->getLogger()->debug("Stopping Synapse client");
-				$this->synapse->shutdown();
-			}
-
-			//$this->memoryManager->doObjectCleanup();
-
-			gc_collect_cycles();
-		}catch(\Throwable $e){
-			$this->logger->logException($e);
-			$this->logger->emergency("Crashed while crashing, killing process");
-			@kill(getmypid());
-		}
-
+		});
+		gc_collect_cycles();
 	}
 
 	public function getQueryInformation(){
@@ -2827,6 +2873,13 @@ private function lookupAddress($address) {
 
 	public function handleSignal($signo){
 		if($signo === SIGTERM or $signo === SIGINT or $signo === SIGHUP){
+			if(!$this->isRunning){
+				//Second signal while already shutting down (or hung
+				//in shutdown): stop waiting.
+				$this->logger->emergency("Second signal received, killing process");
+				@kill(getmypid());
+				exit(1);
+			}
 			$this->shutdown();
 		}
 	}
@@ -2873,7 +2926,7 @@ private function lookupAddress($address) {
 	}
 
 	public function crashDump(){
-		if($this->isRunning === false){
+		if($this->isRunning === false and $this->hasStopped){
 			return;
 		}
 		if($this->sendUsageTicker > 0){
@@ -2883,18 +2936,24 @@ private function lookupAddress($address) {
 
 		ini_set("error_reporting", 0);
 		ini_set("memory_limit", -1); //Fix error dump not dumped on memory problems
-		$this->logger->emergency($this->getLanguage()->translateString("pocketmine.crash.create"));
+		$this->logger->emergency($this->baseLang !== null ? $this->getLanguage()->translateString("pocketmine.crash.create") : "Creating crash dump...");
 		try{
 			$dump = new CrashDump($this);
 		}catch(\Throwable $e){
-			$this->logger->critical($this->getLanguage()->translateString("pocketmine.crash.error", $e->getMessage()));
-			return;
+			$this->logger->critical("Could not create crash dump: " . $e->getMessage());
+			//A failed dump must not turn a crash into a clean exit 0
+			//with no save: still shut down and exit non-zero.
+			try{
+				$this->forceShutdown();
+			}catch(\Throwable $ignored){
+			}
+			exit(1);
 		}
 
-		$this->logger->emergency($this->getLanguage()->translateString("pocketmine.crash.submit", [$dump->getPath()]));
+		$this->logger->emergency($this->baseLang !== null ? $this->getLanguage()->translateString("pocketmine.crash.submit", [$dump->getPath()]) : "Crash dump created: " . $dump->getPath());
 
 
-		if($this->getProperty("auto-report.enabled", true) !== false){
+		if(false and $this->getProperty("auto-report.enabled", true) !== false){ //auto-report disabled: encodedData is null and the endpoint was plain http carrying config/phpinfo
 			$report = true;
 			$plugin = $dump->getData()["plugin"];
 			if(is_string($plugin)){
@@ -2930,7 +2989,6 @@ private function lookupAddress($address) {
 
 		$this->forceShutdown();
 		$this->isRunning = false;
-		@kill(getmypid());
 		exit(1);
 	}
 
@@ -3082,29 +3140,52 @@ private function lookupAddress($address) {
 		}
 	}
 
+	/**
+	 * Single flush entry for autosave, /save-all and world backup:
+	 * PE players, Java sessions (window write-back + player data),
+	 * container tiles marked dirty, then levels. Previously each
+	 * caller did a different subset, so e.g. /save-all persisted a
+	 * player's inventory but not the chest they took from (dupe on
+	 * crash) and backups captured Java players up to 5 minutes stale.
+	 */
+	public function flushAllForSave(bool $force = true){
+		foreach($this->players as $player){
+			if($player->isOnline()){
+				$player->save();
+			}
+		}
+		if(isset($this->network)){
+			foreach($this->network->getInterfaces() as $interface){
+				if($interface instanceof \pocketmine\network\java\JavaInterface){
+					foreach($interface->getSessions() as $session){
+						try{
+							$session->flushForSave();
+						}catch(\Throwable $e){
+							$this->logger->critical("Error saving Java session: " . $e->getMessage());
+						}
+					}
+				}
+			}
+		}
+		foreach($this->getLevels() as $level){
+			foreach($level->getTiles() as $tile){
+				if($tile instanceof Container){
+					$tile->markChunkChanged();
+				}
+			}
+			$level->save($force);
+		}
+	}
+
 	public function doAutoSave(){
 		if($this->getAutoSave()){
 			Timings::$worldSaveTimer->startTiming();
 			foreach($this->players as $index => $player){
-				if($player->isOnline()){
-					$player->save(true);
-				}elseif(!$player->isConnected()){
+				if(!$player->isOnline() and !$player->isConnected()){
 					$this->removePlayer($player);
 				}
 			}
-
-			foreach($this->getLevels() as $level){
-				//Container contents live in the tile's inventory object and
-				//are mutated through it, bypassing tile setItem(), so the
-				//chunk may not be marked changed. Mark every chunk holding
-				//a container tile dirty so autosave persists its contents.
-				foreach($level->getTiles() as $tile){
-					if($tile instanceof Container){
-						$tile->markChunkChanged();
-					}
-				}
-				$level->save(false);
-			}
+			$this->flushAllForSave(false);
 			Timings::$worldSaveTimer->stopTiming();
 		}
 	}

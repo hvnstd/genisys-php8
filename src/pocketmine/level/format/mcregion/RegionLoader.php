@@ -234,12 +234,14 @@ class RegionLoader{
 		$this->writeLocationIndex($index);
 	}
 
-	public function writeChunk(FullChunk $chunk){
+	public function writeChunk(FullChunk $chunk) : bool{
 		$this->lastUsed = time();
 		$chunkData = $chunk->toBinary();
-		if($chunkData !== false){
-			$this->saveChunk($chunk->getX() - ($this->getX() * 32), $chunk->getZ() - ($this->getZ() * 32), $chunkData);
+		if($chunkData === false){
+			return false;
 		}
+		$this->saveChunk($chunk->getX() - ($this->getX() * 32), $chunk->getZ() - ($this->getZ() * 32), $chunkData);
+		return true;
 	}
 
 	protected static function getChunkOffset($x, $z){

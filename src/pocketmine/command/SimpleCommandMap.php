@@ -226,7 +226,14 @@ class SimpleCommandMap implements CommandMap{
 		return true;
 	}
 
-	private function dispatchAdvanced(CommandSender $sender, Command $command, $label, array $args, $offset = 0){
+	private function dispatchAdvanced(CommandSender $sender, Command $command, $label, array $args, $offset = 0, &$budget = null){
+		if($budget === null){
+			$budget = 256;
+		}
+		if(--$budget < 0){
+			$sender->sendMessage(TextFormat::RED . "Selector expansion limit exceeded");
+			return;
+		}
 		if(isset($args[$offset])){
 			$argsTemp = $args;
 			switch($args[$offset]){
@@ -237,7 +244,7 @@ class SimpleCommandMap implements CommandMap{
 					}else{
 						foreach($p as $player){
 							$argsTemp[$offset] = $player->getName();
-							$this->dispatchAdvanced($sender, $command, $label, $argsTemp, $offset + 1);
+							$this->dispatchAdvanced($sender, $command, $label, $argsTemp, $offset + 1, $budget);
 						}
 					}
 					break;
@@ -245,7 +252,7 @@ class SimpleCommandMap implements CommandMap{
 					$players = $this->server->getOnlinePlayers();
 					if(count($players) > 0){
 						$argsTemp[$offset] = $players[array_rand($players)]->getName();
-						$this->dispatchAdvanced($sender, $command, $label, $argsTemp, $offset + 1);
+						$this->dispatchAdvanced($sender, $command, $label, $argsTemp, $offset + 1, $budget);
 					}
 					break;
 				case "@p":
@@ -260,18 +267,18 @@ class SimpleCommandMap implements CommandMap{
 						}
 						if($distance != 5){
 							$argsTemp[$offset] = $nearestPlayer->getName();
-							$this->dispatchAdvanced($sender, $command, $label, $argsTemp, $offset + 1);
+							$this->dispatchAdvanced($sender, $command, $label, $argsTemp, $offset + 1, $budget);
 						}else $sender->sendMessage(TextFormat::RED . "No player is near you!");
 					}else $sender->sendMessage(TextFormat::RED . "You must be a player!"); //TODO: add language
 					break;
 				default:
-					$this->dispatchAdvanced($sender, $command, $label, $argsTemp, $offset + 1);
+					$this->dispatchAdvanced($sender, $command, $label, $argsTemp, $offset + 1, $budget);
 			}
 		}else $command->execute($sender, $label, $args);
 	}
 
 	public function dispatch(CommandSender $sender, $commandLine){
-		$args = explode(" ", $commandLine);
+		$args = preg_split('/\s+/', trim($commandLine));
 
 		if(count($args) === 0){
 			return false;

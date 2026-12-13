@@ -93,7 +93,7 @@ class ParticleCommand extends VanillaCommand{
 		$yd = (float) $args[5];
 		$zd = (float) $args[6];
 
-		$count = isset($args[7]) ? max(1, (int) $args[7]) : 1;
+		$count = isset($args[7]) ? min(1000, max(1, (int) $args[7])) : 1;
 
 		$data = isset($args[8]) ? (int) $args[8] : null;
 
