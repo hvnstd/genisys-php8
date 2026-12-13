@@ -29,6 +29,11 @@ class BaseClassLoader extends \Threaded implements ClassLoader{
      * @param ClassLoader $parent
      */
     public function __construct(?ClassLoader $parent = null){
+        if($parent !== null and !($parent instanceof \Threaded)){
+            //ThreadSafe 属性存普通对象在 pmmpthread 下抛 NonThreadSafeValueError
+            throw new \InvalidArgumentException("Parent ClassLoader must extend Threaded");
+        }
+        parent::__construct();
         $this->parent = $parent;
         $this->lookup = new \Threaded;
         $this->classes = new \Threaded;
@@ -117,6 +122,10 @@ class BaseClassLoader extends \Threaded implements ClassLoader{
             //(闭包/[$obj,"method"] 都报 "Invalid callback");
             //loader 实例经 Thread::getSharedGlobals() 传给线程,函数在适配层定义、线程继承
             $g = \pmmp\thread\Thread::getSharedGlobals();
+            if(isset($g["__compat_loader"]) and $g["__compat_loader"] !== $this){
+                //共享槽只有一个,第二个 loader 注册会劫持全进程线程 autoload
+                throw new \RuntimeException("Another ClassLoader is already registered for pmmpthread autoload");
+            }
             $g["__compat_loader"] = $this;
             spl_autoload_register("__compat_autoload", true, $prepend);
         }else{
@@ -137,9 +146,7 @@ class BaseClassLoader extends \Threaded implements ClassLoader{
         if($path !== null){
             include($path);
             if(!class_exists($name, false) and !interface_exists($name, false) and !trait_exists($name, false)){
-	            if($this->getParent() === null){
-		            throw new ClassNotFoundException("Class $name not found");
-	            }
+                //返回 false 而非抛异常:autoload 探活不存在的类不应炸,且不能阻断链上其他加载器
                 return false;
             }
 
@@ -147,11 +154,11 @@ class BaseClassLoader extends \Threaded implements ClassLoader{
 		        $name::onClassLoaded();
 	        }
 	        
-	        $this->classes[] = $name;
+	        if(!in_array($name, $this->classes->toArray(), true)){
+            $this->classes[] = $name;
+        }
 
             return true;
-        }elseif($this->getParent() === null){
-	        throw new ClassNotFoundException("Class $name not found");
         }
 
         return false;

@@ -35,9 +35,9 @@ class DServerTask extends AsyncTask{
 
 
 	public function getInfo($ds, $time = 1){
-		$tmp = explode(":", $ds);
+		$tmp = explode(":", (string) $ds);
 		$ip = $tmp[0];
-		$port = $tmp[1];
+		$port = isset($tmp[1]) ? (int) $tmp[1] : 19132;
 		$client = stream_socket_client("udp://" . $ip . ":" . $port, $errno, $errstr);    //非阻塞Socket
 		if($client){
 			stream_set_timeout($client, 1);
@@ -59,7 +59,7 @@ class DServerTask extends AsyncTask{
 		}
 		if($time < $this->autotimes){
 			return $this->getInfo($ds, $time + 1);
-		}elseif($time = $this->autotimes) return [0, 0];
+		}elseif($time >= $this->autotimes) return [0, 0];
 		return [0, 0];
 	}
 

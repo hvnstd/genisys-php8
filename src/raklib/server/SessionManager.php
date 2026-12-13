@@ -113,7 +113,7 @@ class SessionManager{
 	private function tickProcessor(){
 		$this->lastMeasure = microtime(true);
 
-		while(!$this->shutdown){
+		while(!$this->shutdown and !$this->server->isShutdown()){ //双保险:shutdown 包丢失时靠 server 标志退出,防 join 死锁
 			$start = microtime(true);
 			$max = 5000;
 			while(--$max and $this->receivePacket()) ;
@@ -283,7 +283,9 @@ class SessionManager{
 	}
 
 	public function receiveStream(){
-		if(($packet = $this->server->readMainToThreadPacket()) !== null and strlen($packet) > 1){
+		//PACKET_SHUTDOWN/EMERGENCY 是单字节包,旧 >1 条件使关机包永不处理,
+		//真线程下 ServerHandler::shutdown 的 join 必挂死(shim join 空操作掩盖)
+		if(($packet = $this->server->readMainToThreadPacket()) !== null and strlen($packet) > 0){
 			$id = ord($packet[0]);
 			$offset = 1;
 			if($id === RakLib::PACKET_ENCAPSULATED){

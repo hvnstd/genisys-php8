@@ -117,12 +117,25 @@ class JavaBlockMap{
 	const TORCH_META = ["east" => 1, "west" => 2, "south" => 3, "north" => 4];
 
 	public static function init(){
+		self::initFromPath(Server::getInstance()->getFilePath());
+	}
+
+	/**
+	 * worker 线程入口:静态表每线程一份,init 依赖 Server 实例定位资源,
+	 * worker 里没有 Server(旧做法反射造 Server 壳塞静态 instance,污染该
+	 * worker 后续所有 Server::getInstance())。改为显式传根路径。
+	 * 加载成功后才置 initialized:旧实现先置位,资源读失败时该线程
+	 * 后续翻译静默变空气且永不重试(毒化)。
+	 */
+	public static function initFromPath(string $rootPath){
 		if(self::$initialized){
 			return;
 		}
-		self::$initialized = true;
-		$base = Server::getInstance()->getFilePath() . "src/pocketmine/resources/java1.19.2/";
+		$base = $rootPath . "src/pocketmine/resources/java1.19.2/";
 		$blocks = json_decode(file_get_contents($base . "blocks.json"), true);
+		if(!is_array($blocks)){
+			throw new \RuntimeException("JavaBlockMap: failed to load resources from $base");
+		}
 		foreach($blocks as $block){
 			$name = $block["name"];
 			self::$defaultStates[$name] = (int)$block["defaultState"];
@@ -144,10 +157,14 @@ class JavaBlockMap{
 			}
 		}
 		$items = json_decode(file_get_contents($base . "items.json"), true);
+		if(!is_array($items)){
+			throw new \RuntimeException("JavaBlockMap: failed to load resources from $base");
+		}
 		foreach($items as $item){
 			self::$itemIds[$item["name"]] = (int)$item["id"];
 			self::$itemNames[(int)$item["id"]] = $item["name"];
 		}
+		self::$initialized = true;
 	}
 
 	/* ================================================================

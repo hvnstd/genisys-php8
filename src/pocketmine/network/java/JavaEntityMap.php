@@ -207,9 +207,12 @@ class JavaEntityMap{
 		if(self::$initialized){
 			return;
 		}
-		self::$initialized = true;
 		$file = Server::getInstance()->getFilePath() . "src/pocketmine/resources/java1.19.2/entities.json";
 		$data = json_decode(file_get_contents($file), true);
+		if(!is_array($data)){
+			throw new \RuntimeException("JavaEntityMap: failed to load $file");
+		}
+		self::$initialized = true;
 		foreach($data as $e){
 			if(isset($e["name"], $e["internalId"])){
 				self::$javaIds[$e["name"]] = (int)$e["internalId"];

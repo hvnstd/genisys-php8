@@ -255,46 +255,11 @@ class MainLogger extends \AttachableThreadedLogger{
 			return;
 		}
 		$this->logStream[] = $line;
-		if($this->logStream->count() === 1){
-			$this->synchronized(function(){
-				$this->notify();
-			});
-		}
+		//无条件 notify:count===1 判定有竞态(两生产者都看到 count!=1 无人唤醒)
+		$this->synchronized(function(){
+			$this->notify();
+		});
 	}
-
-	/*public function run(){
-		$this->shutdown = false;
-		if($this->write){
-			$this->logResource = fopen($this->logFile, "a+b");
-			if(!is_resource($this->logResource)){
-				throw new \RuntimeException("Couldn't open log file");
-			}
-
-			while($this->shutdown === false){
-				if(!$this->write) {
-					fclose($this->logResource);
-					break;
-				}
-				$this->synchronized(function(){
-					while($this->logStream->count() > 0){
-						$chunk = $this->logStream->shift();
-						fwrite($this->logResource, $chunk);
-					}
-
-					$this->wait(25000);
-				});
-			}
-
-			if($this->logStream->count() > 0){
-				while($this->logStream->count() > 0){
-					$chunk = $this->logStream->shift();
-					fwrite($this->logResource, $chunk);
-				}
-			}
-
-			fclose($this->logResource);
-		}
-	}*/
 
 	public function run() : void{
 		//不要在此重置 $shutdown:shutdown() 可能在线程被调度前就被调用
@@ -304,14 +269,19 @@ class MainLogger extends \AttachableThreadedLogger{
 
 			while($this->shutdown === false){
 				if(!$this->write) break;
-				$this->synchronized(function(){
+				//先在锁内取空队列到本地,写盘移出锁:磁盘 IO 不阻塞生产者 notify
+				$lines = [];
+				$this->synchronized(function() use (&$lines){
 					while($this->logStream->count() > 0){
-						$chunk = $this->logStream->shift();
-						$this->logResource = file_put_contents($this->logFile, $chunk, FILE_APPEND);
+						$lines[] = $this->logStream->shift();
 					}
-
-					$this->wait(200000);
+					if(count($lines) === 0){
+						$this->wait(200000);
+					}
 				});
+				foreach($lines as $chunk){
+					$this->logResource = file_put_contents($this->logFile, $chunk, FILE_APPEND);
+				}
 			}
 
 			if($this->logStream->count() > 0){

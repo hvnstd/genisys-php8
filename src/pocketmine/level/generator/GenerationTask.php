@@ -34,12 +34,16 @@ class GenerationTask extends AsyncTask{
 
 	public $state;
 	public $levelId;
+	public $chunkX;
+	public $chunkZ;
 	public $chunk;
 	public $chunkClass;
 
 	public function __construct(Level $level, FullChunk $chunk){
 		$this->state = true;
 		$this->levelId = $level->getId();
+		$this->chunkX = $chunk->getX();
+		$this->chunkZ = $chunk->getZ();
 		$this->chunk = $chunk->toFastBinary();
 		$this->chunkClass = get_class($chunk);
 	}
@@ -77,6 +81,9 @@ class GenerationTask extends AsyncTask{
 		$level = $server->getLevel($this->levelId);
 		if($level !== null){
 			if($this->state === false){
+				//worker 无生成器注册(重生/扩容):重注册 + 清队列允许重试,
+				//只重注册不清队列会让该区块永久卡在生成/填充队列里
+				$level->chunkAsyncFailed($this->chunkX, $this->chunkZ);
 				$level->registerGenerator();
 				return;
 			}
@@ -88,6 +95,13 @@ class GenerationTask extends AsyncTask{
 				return;
 			}
 			$level->generateChunkCallback($chunk->getX(), $chunk->getZ(), $chunk);
+		}
+	}
+
+	public function onFailure(Server $server){
+		$level = $server->getLevel($this->levelId);
+		if($level !== null){
+			$level->chunkAsyncFailed($this->chunkX, $this->chunkZ);
 		}
 	}
 }

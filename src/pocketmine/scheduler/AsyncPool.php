@@ -69,11 +69,18 @@ class AsyncPool{
 				$this->workers[$i]->start();
 			}
 			$this->size = $newSize;
+			//新 worker 的 thread store 为空:给它补发全部 Level 的生成器注册,
+			//否则落到新 worker 的 Generation/Population 任务必然 state=false 白死一次
+			foreach($this->server->getLevels() as $level){
+				$level->registerGenerator();
+			}
 		}
 	}
 
 	public function submitTaskToWorker(AsyncTask $task, $worker){
 		if(isset($this->tasks[$task->getTaskId()]) or $task->isGarbage()){
+			//静默丢弃会让调用方以为已提交、onCompletion/onFailure 永不来
+			$this->server->getLogger()->warning("AsyncTask " . (new \ReflectionClass($task))->getShortName() . " dropped: duplicate taskId or already garbage");
 			return;
 		}
 
@@ -94,6 +101,7 @@ class AsyncPool{
 			//既不 finished 也不 terminated,collectTasks 永不回收,结果丢失且泄漏
 			unset($this->tasks[$task->getTaskId()]);
 			unset($this->taskWorkers[$task->getTaskId()]);
+			$this->deliverFailure($task);
 			$task->setGarbage();
 			$this->server->getLogger()->logException($e);
 			return;
@@ -103,6 +111,8 @@ class AsyncPool{
 
 	public function submitTask(AsyncTask $task){
 		if(isset($this->tasks[$task->getTaskId()]) or $task->isGarbage()){
+			//静默丢弃会让调用方以为已提交、onCompletion/onFailure 永不来
+			$this->server->getLogger()->warning("AsyncTask " . (new \ReflectionClass($task))->getShortName() . " dropped: duplicate taskId or already garbage");
 			return;
 		}
 
@@ -142,6 +152,11 @@ class AsyncPool{
 		$this->workers[$worker] = new AsyncWorker($this->server->getLogger(), $worker + 1);
 		$this->workers[$worker]->setClassLoader($this->server->getLoader());
 		$this->workers[$worker]->start();
+		//新 worker store 为空:先补发全部 Level 生成器注册再重投孤儿,
+		//FIFO 保证注册先于孤儿执行,Generation/Population 不再 state=false
+		foreach($this->server->getLevels() as $level){
+			$level->registerGenerator();
+		}
 		foreach($orphans as $task){
 			try{
 				$this->workers[$worker]->stack($task);
@@ -212,13 +227,17 @@ class AsyncPool{
 					//onCompletion 期间新提交的任务也一并取消,避免等到超时
 					$task->cancelRun();
 				}
-				if($task->isFinished() and !$task->isCrashed()){
+				if($task->isFinished() and !$task->isCrashed() and !$task->hasSkippedRun()){
 					$this->deliverCompletion($task);
+					$this->removeTask($task);
+				}elseif($task->isFinished() and $task->hasSkippedRun() and !$task->isCrashed()){
+					$this->deliverFailure($task);
 					$this->removeTask($task);
 				}elseif($task->isTerminated() or $task->isCrashed()){
 					if($task->isCrashed() and !$task->hasLoggedException()){
 						$this->server->getLogger()->critical("Could not execute asynchronous task " . (new \ReflectionClass($task))->getShortName() . ": Task crashed");
 					}
+					$this->deliverFailure($task);
 					$this->removeTask($task, true);
 				}elseif($task->hasCancelledRun()){
 					//已取消且未在运行:可能还没被 worker 取走,run() 会直接跳过 onRun;
@@ -253,11 +272,21 @@ class AsyncPool{
 	 * 每 tick 重复触发 onCompletion(副作用重复执行)且 collectTasks 后续任务全被拖住。
 	 */
 	private function deliverCompletion(AsyncTask $task){
-		if($task->hasCancelledRun()){
+		//只跳过"开始前被取消"的:运行中/完成窗口内 cancelRun 不丢已算出的结果
+		if($task->hasSkippedRun()){
 			return;
 		}
 		try{
 			$task->onCompletion($this->server);
+		}catch(\Throwable $e){
+			$this->server->getLogger()->logException($e);
+		}
+	}
+
+	/** 失败收口:crash/开始前取消/worker 终止时给子类释放 waiter 与队列状态的机会 */
+	private function deliverFailure(AsyncTask $task){
+		try{
+			$task->onFailure($this->server);
 		}catch(\Throwable $e){
 			$this->server->getLogger()->logException($e);
 		}
@@ -278,16 +307,20 @@ class AsyncPool{
 		}
 
 		foreach(array_values($this->tasks) as $task){
-			if($task->isFinished() and !$task->isRunning() and !$task->isCrashed()){
+			if($task->isFinished() and !$task->isRunning() and !$task->isCrashed() and !$task->hasSkippedRun()){
 
 				$this->deliverCompletion($task);
 
+				$this->removeTask($task);
+			}elseif($task->isFinished() and !$task->isRunning() and $task->hasSkippedRun() and !$task->isCrashed()){
+				$this->deliverFailure($task);
 				$this->removeTask($task);
 			}elseif(!$task->isRunning() and ($task->isTerminated() or $task->isCrashed())){
 				//异常详情已由 worker 的 handleException 记录时不再重复记 critical
 				if($task->isCrashed() and !$task->hasLoggedException()){
 					$this->server->getLogger()->critical("Could not execute asynchronous task " . (new \ReflectionClass($task))->getShortName() . ": Task crashed");
 				}
+				$this->deliverFailure($task);
 				$this->removeTask($task, true);
 			}
 		}

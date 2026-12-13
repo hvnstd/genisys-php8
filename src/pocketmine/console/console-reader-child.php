@@ -64,8 +64,6 @@ $thread = new class($channel) extends \pmmp\thread\Thread{
 			}
 			$line = trim($raw);
 			if($line !== ""){
-				//TEMP-PROBE: 记录原始字节与当时输入代码页(调试用,验证后删除)
-				@file_put_contents("console-debug.txt", "CHILD cp=" . (function_exists("sapi_windows_cp_get") ? sapi_windows_cp_get() : "n/a") . " raw=" . bin2hex($raw) . "\n", FILE_APPEND);
 				//GBK/GB18030 字节在本子进程侧即转成 UTF-8,主进程收到的恒为 UTF-8
 				$line = mb_convert_encoding($line, "UTF-8", "GB18030");
 				$channel = $this->channel;

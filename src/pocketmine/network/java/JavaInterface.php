@@ -58,6 +58,12 @@ class JavaInterface implements SourceInterface{
 	 */
 	public function process(){
 		$work = false;
+		JavaChunkCache::sweepStalePending(); //waiter 超时不依赖下一次新请求才触发
+		if(!$this->shutdown and extension_loaded("pmmpthread") and $this->thread->isTerminated()){
+			//bind/listen 失败线程直接终止:不能静默无 Java 监听照常运行
+			$this->shutdown = true;
+			$this->server->getLogger()->critical("[Java] network thread terminated (bind/listen failed?), Java Edition clients cannot connect");
+		}
 		if(method_exists($this->thread, "step")){
 			try{
 				$this->thread->step(); //shim:主线程非阻塞轮询

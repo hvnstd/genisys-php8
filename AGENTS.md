@@ -78,12 +78,15 @@ Get-ChildItem -Recurse -Filter *.php src | ForEach-Object { bin\php\php.exe -l $
 
 ### pmmpthread 真线程迁移(当前架构,启动验证通过)
 
-运行时为 PHP 8.5 ZTS + pmmpthread 6.3,0.14 代码经 `compat/pmmpthread-adapter.php` 适配层桥接到 `pmmp\thread\` 命名空间。**适配依据 ext-pmmpthread 6.3 源码(stubs/)的精确 API,要点:**
+运行时为 PHP 8.5 ZTS + pmmpthread 6.3,0.14 代码经 `compat/pmmpthread-adapter.php` 适配层桥接到 `pmmp\thread\` 命名空间。2026-12-13 在 woe PHP 8.5.0 ZTS + pmmpthread 6.3.0 实测全通(CI lint 1223 + 离线 16/16 + 冒烟 Done 0.17s 双监听/命令/phar/停机),修正了 stubs 时代的几处误判,要点:
 
 - **全局类桥**:适配层定义全局 `Threaded`(extends ThreadSafe + 内部 ThreadSafeArray 实现数组语义)、`Volatile`、`Collectable`(abstract extends Runnable,供 AsyncTask 继承)、`Thread`/`Worker`(补 quit/collector 兼容)、`ThreadedLogger` 家族;`PTHREADS_*` 常量映射到 `pmmp\thread\Thread::*`
 - **autoload 桥(重大坑)**:pmmp 线程里 `spl_autoload_register([$obj,"method"])` 和闭包回调都报 "Invalid callback, no array or string given",**只有字符串函数名可用**;函数经 INHERIT_FUNCTIONS 由线程继承,loader 实例经 `Thread::getSharedGlobals()`(pmmp 的跨线程共享数组)传递——普通 `global` 变量不跨线程
-- **ThreadSafe 属性限制**:不可存数组、普通对象、resource(抛 `NonThreadSafeValueError`);已改:`CommandReader` 的 stdin 用 `STDIN` 常量不存属性、`RakLibServer::$loadPaths` 用 serialize 字符串化、`RakLibServer::$sessionManager` 改为 run() 线程内局部变量(原生架构恢复)、`AsyncTask` 改 `extends \Collectable` + 异常用 `getCurrentThread()` 找 Worker
-- **`foreach` 遍历 ThreadSafe 容器在线程里抛 "Invalid callback"**:BaseClassLoader 的 findClass/addPath 等改用 `toArray()`(offsetGet 逐个取)规避;`AsyncTask::cleanObject` 改显式属性列表(pmmp 属性遍历返回 `\0` 前缀 mangled 名,不可动态访问)
+- **ThreadSafe 属性限制**:不可存数组、普通对象、resource(抛 `NonThreadSafeValueError`),**数组默认值构造即 fatal**(shim 状态须 static 持有,如 JavaNetServer);`RakLibServer::$loadPaths` 用 serialize 字符串化、`RakLibServer::$sessionManager` 改为 run() 线程内局部变量、`AsyncTask` 改 `extends \Collectable` + 异常用 `getCurrentThread()` 找 Worker
+- **子线程里 `STDIN`/`STDOUT` 常量未定义**(CLI 常量不随 INHERIT_CONSTANTS 继承):控制台线程用线程局部 `fopen("php://stdin")` 非阻塞句柄 + fread 切行(fgets 在管道半行时阻塞,quit/join 死锁)
+- **Worker 自带 `shutdown():bool`/`unstack():?Runnable`/`collector(Runnable):bool`**(stubs 误判不存在):空闲 worker 停在 next_task cond_wait,notify 唤不醒,必须原生 shutdown() 才能退出;adapter 覆盖签名必须与原生一致,否则类加载即 fatal
+- **`foreach` ThreadSafeArray 在线程内正常**(旧 "Invalid callback" 记录已不存在);`Threaded::toArray()` 走迭代器保留稀疏键(按 0..count-1 offsetGet 会读空洞丢元素);`AsyncTask::cleanObject` 改显式属性列表(pmmp 属性遍历返回 `\0` 前缀 mangled 名,不可动态访问)
+- **AsyncTask 失败收口**:crash/开始前取消/worker 终止走 `onFailure(Server)`(替代 onCompletion),有 waiter/队列状态的子类必须在此释放(Generation/Population 清区块队列、JavaChunk 释放 waiter);运行中/完成后 cancelRun 不丢结果(skippedRun 快照);worker 重生/扩容后 AsyncPool 补发全部 Level 生成器注册,AsyncWorker::run() 每 worker 初始化 Block/Biome/Item 静态表
 - `run()` 必须声明 `: void`(Runnable 抽象);10 处已批量;`start(int $options)` 必填(0.14 垫片已传)
 - `ThreadManager` 改为普通 PHP 类(仅主线程读写,对象引用同进程天然可见;原 Volatile 动态属性存对象的写法依赖已移除的序列化魔法)
 

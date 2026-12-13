@@ -96,9 +96,7 @@ check("java normal frame", $out === [[0, "\x01"]]);
 $ref = new ReflectionClass("synapse\\network\\synlib\\ServerConnection");
 $conn = $ref->newInstanceWithoutConstructor();
 $bufProp = $ref->getProperty("receiveBuffer");
-$bufProp->setAccessible(true);
 $srvProp = $ref->getProperty("server");
-$srvProp->setAccessible(true);
 $logger = new class{
 	public function error($m){}
 };
@@ -130,10 +128,8 @@ if(function_exists("socket_create_pair")){
 			$rref = new ReflectionClass("pocketmine\\network\\rcon\\RCONInstance");
 			$inst = $rref->newInstanceWithoutConstructor();
 			$stop = $rref->getProperty("stop");
-			$stop->setAccessible(true);
 			$stop->setValue($inst, false);
 			$read = $rref->getMethod("readPacket");
-			$read->setAccessible(true);
 			$body = \pocketmine\utils\Binary::writeLInt(7) . \pocketmine\utils\Binary::writeLInt(3) . "secret\x00\x00";
 			$frame = \pocketmine\utils\Binary::writeLInt(strlen($body)) . $body;
 			socket_write($pair[1], substr($frame, 0, 3)); //先发半截长度字段

@@ -30,12 +30,14 @@ use pocketmine\Server;
  */
 abstract class AsyncTask extends \Collectable{
 
-	/** @var AsyncWorker $worker */
+	/** @deprecated pthreads 魔法属性,pmmpthread 下恒 null;onRun 内用 Thread::getCurrentThread() */
 	public $worker = null;
 
 	private $result = null;
 	private $serialized = false;
 	private $cancelRun = false;
+	/** @var bool run() 入口快照:取消发生在开始前才算跳过执行(运行中/完成后取消不丢结果) */
+	private $skippedRun = false;
 	/** @var int */
 	private $taskId = null;
 
@@ -83,14 +85,15 @@ abstract class AsyncTask extends \Collectable{
 		$this->exceptionLogged = false;
 		$this->running = true;
 
+		$this->skippedRun = $this->cancelRun === true;
 		try{
-			if($this->cancelRun !== true){
+			if(!$this->skippedRun){
 				try{
 					$this->onRun();
 				}catch(\Throwable $e){
 					$this->crashed = true;
 					//pthreads 的魔法 worker 属性已移除,用 getCurrentThread 拿到执行本任务的 Worker
-					$current = class_exists("\\pmmp\\thread\\Thread") ? \pmmp\thread\Thread::getCurrentThread() : null;
+					$current = class_exists("\\pmmp\\thread\\Thread", false) ? \pmmp\thread\Thread::getCurrentThread() : null;
 					if($current instanceof \pmmp\thread\Worker and method_exists($current, "handleException")){
 						$current->handleException($e);
 						$this->exceptionLogged = true;
@@ -112,7 +115,7 @@ abstract class AsyncTask extends \Collectable{
 	 * @return mixed
 	 */
 	public function getResult(){
-		return $this->serialized ? unserialize($this->result) : $this->result;
+		return $this->serialized ? (is_string($this->result) ? unserialize($this->result) : null) : $this->result;
 	}
 
 	public function cancelRun(){
@@ -121,6 +124,11 @@ abstract class AsyncTask extends \Collectable{
 
 	public function hasCancelledRun(){
 		return $this->cancelRun === true;
+	}
+
+	/** 取消是否在 run() 开始前生效(即 onRun 被跳过);运行中取消只置标志供 onRun 轮询 */
+	public function hasSkippedRun() : bool{
+		return $this->skippedRun === true;
 	}
 
 	/**
@@ -135,6 +143,10 @@ abstract class AsyncTask extends \Collectable{
 	 * @param bool  $serialize
 	 */
 	public function setResult($result, $serialize = true){
+		if(!$serialize and !is_scalar($result) and $result !== null){
+			//ThreadSafe 属性存数组/普通对象在 worker 里抛 NonThreadSafeValueError
+			throw new \InvalidArgumentException("AsyncTask result must be scalar/null when not serialized");
+		}
 		$this->result = $serialize ? serialize($result) : $result;
 		$this->serialized = $serialize;
 	}
@@ -198,6 +210,15 @@ abstract class AsyncTask extends \Collectable{
 
 	}
 
+	/**
+	 * 失败收口(主线程):onRun 抛异常(crashed)、开始前被取消(skipped)、
+	 * 或 worker 终止导致任务丢失时由 AsyncPool 调用,替代 onCompletion。
+	 * 有 waiter/队列状态的子类必须在此释放,否则调用方永久卡死。
+	 */
+	public function onFailure(Server $server){
+
+	}
+
 	public function cleanObject(){
 		//清理基类 + 子类全部声明属性(子类常持有 chunk/tiles 等大字符串,
 		//旧实现只清基类 6 个,任务对象被池外引用时内存不释放)。
@@ -208,7 +229,7 @@ abstract class AsyncTask extends \Collectable{
 		// - isGarbage/isFinished/running 不清:保持"已回收、不可复用"语义,
 		//   否则 submitTask 的 isGarbage 守卫失效,被清过的任务可被重新提交。
 		// - typed 非 nullable 属性写 null 会抛 TypeError,逐个 catch 跳过。
-		$keep = ["isGarbage" => true, "isFinished" => true, "running" => true];
+		$keep = ["isGarbage" => true, "isFinished" => true, "running" => true, "skippedRun" => true, "crashed" => true];
 		$class = new \ReflectionClass($this);
 		while($class !== false){
 			$names = [];

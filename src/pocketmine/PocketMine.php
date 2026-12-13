@@ -501,13 +501,15 @@ namespace pocketmine {
 
 	$logger->info("Stopping other threads");
 
+	//看门狗必须在 quit 循环之前启动:任一线程 quit/join 挂死时靠它兜底强杀,
+	//旧顺序 killer 在循环之后,挂死时永远启动不了
+	$killer = new ServerKiller(25); //含 quit 循环全程:Java/RakLib 正常停机实测约 5-8s,8s 会误杀
+	$killer->start();
+
 	foreach(ThreadManager::getInstance()->getAll() as $id => $thread){
 		$logger->debug("Stopping " . (new \ReflectionClass($thread))->getShortName() . " thread");
 		$thread->quit();
 	}
-
-	$killer = new ServerKiller(8);
-	$killer->start();
 
 	$logger->shutdown();
 	$logger->join();

@@ -38,6 +38,13 @@ class SynapseClient extends Thread{
 			$this->mainPath = \getcwd() . DIRECTORY_SEPARATOR;
 		}
 
+		if(!extension_loaded("pmmpthread") and !extension_loaded("pthreads")){
+			//shim 模式 start() 是空操作且无 step() 轮询兜底:明确报错禁用,
+			//而不是静默不工作 + internalQueue 无界积压
+			$this->shutdown = true;
+			$logger->error("Synapse requires pmmpthread (ZTS); disabled in single-thread shim mode");
+			return;
+		}
 		$this->start();
 	}
 
@@ -156,6 +163,9 @@ class SynapseClient extends Thread{
 	}
 
 	public function pushMainToThreadPacket($str){
+		if($this->shutdown or $this->internalQueue->count() >= 10000){
+			return; //队列水位:对端卡死时丢弃,不无界积压撑爆内存
+		}
 		$this->internalQueue[] = $str;
 	}
 
@@ -164,6 +174,9 @@ class SynapseClient extends Thread{
 	}
 
 	public function pushThreadToMainPacket($str){
+		if($this->externalQueue->count() >= 10000){
+			return;
+		}
 		$this->externalQueue[] = $str;
 	}
 

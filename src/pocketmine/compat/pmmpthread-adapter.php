@@ -19,11 +19,18 @@
 
 /*
  * pmmpthread 6.x 兼容层:为 pthreads 3.x 风格的 0.14 代码提供全局类与常量。
- * 依据 ext-pmmpthread 6.3 源码(stubs/)编写,关键事实:
- *  - ThreadSafe 是基类(仅 IteratorAggregate),ThreadSafeArray final 提供 ArrayAccess/Countable
+ * 依据 ext-pmmpthread 6.3 实测(woe PHP 8.5 ZTS 反射+冒烟)编写,关键事实:
+ *  - ThreadSafe 是基类(IteratorAggregate),ThreadSafeArray final 提供 ArrayAccess/Countable
  *  - Runnable(abstract, isRunning/isTerminated/run(): void)→ Thread → Worker
- *  - 无 Volatile/Collectable/Threaded/quit/isWorking;ThreadSafe 属性不可存数组/普通对象
- *  - start(int $options) 必填;PTHREADS_* 常量已移至 pmmp\thread\Thread::
+ *  - Worker 自带 shutdown():bool/unstack():?Runnable/collector(Runnable):bool/
+ *    collect(?callable):int/stack(Runnable):int;空闲 worker 停在 next_task cond_wait,
+ *    notify 唤不醒,必须 shutdown() 才能退出(旧 stubs 误判不存在,关机挂死实证)
+ *  - Thread 无 quit/shutdown;start(int $options) 必填,join() 无参;
+ *    子线程里 STDIN/STDOUT 常量未定义(CLI 常量不继承),用 php://stdin 局部句柄
+ *  - ThreadSafe 属性不可存数组/普通对象/resource,数组默认值构造即 fatal
+ *    (shim 状态须 static 持有);Volatile 在此只是 Threaded 别名,
+ *    不具备 pthreads 时代"可存普通对象"语义,插件勿按旧语义用
+ *  - PTHREADS_* 常量已移至 pmmp\thread\Thread::(INHERIT_NONE=0)
  */
 
 if(extension_loaded("pmmpthread")){
@@ -93,14 +100,15 @@ if(extension_loaded("pmmpthread")){
 			}
 
 			/**
-			 * 转成线程本地普通数组(线程里不要用 foreach 遍历 ThreadSafe 容器,
-			 * pmmp 的迭代器在线程上下文会抛 "Invalid callback")
+			 * 转成线程本地普通数组。必须走迭代器保留稀疏键:旧实现按
+			 * 0..count-1 逐个 offsetGet,removePath unset 中间键后读到
+			 * 空洞 null 且丢最后一个元素(6.3 实测)。线程内 foreach
+			 * ThreadSafeArray 正常(旧记录的 Invalid callback 已不存在)。
 			 */
 			public function toArray() : array{
 				$out = [];
-				$n = count($this->data);
-				for($i = 0; $i < $n; ++$i){
-					$out[$i] = $this->data[$i]; //保留键:removePath 按键 unset
+				foreach($this->data as $k => $v){
+					$out[$k] = $v;
 				}
 				return $out;
 			}
@@ -122,6 +130,8 @@ if(extension_loaded("pmmpthread")){
 					return $this->data->merge($from);
 				}elseif($from instanceof \pmmp\thread\ThreadSafeArray){
 					return $this->data->merge($from);
+				}elseif($from instanceof Threaded){
+					return $this->data->merge($from->toArray());
 				}
 				return false;
 			}
@@ -187,10 +197,14 @@ if(extension_loaded("pmmpthread")){
 			 * pmmpthread 无 quit,用 notify + join 等价实现。
 			 */
 			public function quit(){
+				//注意:quit 只 notify+join,不置任何退出标志——子类循环必须
+				//自己查标志/wait 在本对象上,否则 join 挂死(RakLib/MainLogger
+				//走各自 shutdown 路径,勿对它们调 quit)
 				$this->synchronized(function(){
 					$this->notify();
 				});
-				if(!$this->isJoined()){
+				$current = \pmmp\thread\Thread::getCurrentThread();
+				if($current !== $this and $this->isStarted() and !$this->isJoined() and !$this->isTerminated()){
 					$this->join();
 				}
 				return true;
@@ -228,40 +242,34 @@ if(extension_loaded("pmmpthread")){
 			}
 
 			/**
-			 * pthreads 3.x Worker::shutdown() 兼容:pmmpthread 无此方法,
-			 * 等价为 notify + join(等已 stack 的任务跑完后 worker 退出)。
-			 * 不声明返回类型,理由同 Thread::shutdown()。
+			 * pmmpthread 6.3 实测(反射):Worker 自带 shutdown() : bool /
+			 * unstack() : ?Runnable / collector(Runnable) : bool / collect(?callable) : int,
+			 * 旧适配层按 stubs 误判为不存在,无返回类型的 shutdown 覆盖直接 fatal。
+			 * shutdown 语义:置关机标志,worker 跑完已 stack 任务后退出;这里再 join 等它真退
+			 * (pocketmine\Worker::quit 走 notify+join,不经此路;自线程调用不 join 防死锁)。
 			 */
-			public function shutdown(){
-				$this->synchronized(function(){
-					$this->notify();
-				});
+			public function shutdown() : bool{
+				$result = parent::shutdown();
 				$current = \pmmp\thread\Thread::getCurrentThread();
-				if($current !== $this and !$this->isJoined() and !$this->isTerminated()){
+				if($current !== $this and $this->isStarted() and !$this->isJoined()){
 					$this->join();
 				}
-				return true;
+				return $result;
+			}
+
+			public function unstack() : ?\pmmp\thread\Runnable{
+				return parent::unstack();
 			}
 
 			/**
-			 * pthreads 3.x Worker::unstack() 兼容:pmmpthread 无法从队列摘除任务,
-			 * 已 stack 的任务只能等它跑完(或靠 AsyncTask::cancelRun 跳过执行)。
-			 * 恒返回 null 表示没有摘下任何任务。
+			 * 0.14 的 AsyncPool::removeTask 在任务完成后调 collector($task):
+			 * 先置 AsyncTask 的 garbage 标志(池的 isGarbage 守卫靠它),再走原生收集。
 			 */
-			public function unstack($task = null){
-				return null;
-			}
-
-			/**
-			 * 0.14 的 AsyncPool::removeTask 在任务完成后调 collector($task);
-			 * pmmpthread 中任务收集走 collect(callable),这里保持调用兼容。
-			 */
-			public function collector($collectable = null) : bool{
-				if($collectable !== null and method_exists($collectable, "setGarbage")){
+			public function collector(\pmmp\thread\Runnable $collectable) : bool{
+				if(method_exists($collectable, "setGarbage")){
 					$collectable->setGarbage();
-					return true;
 				}
-				return parent::collector();
+				return parent::collector($collectable);
 			}
 
 			public function isWorking(){
@@ -350,6 +358,10 @@ if(extension_loaded("pmmpthread")){
 			}
 
 			public function addAttachment(\LoggerAttachment $attachment){
+				if(!($attachment instanceof \ThreadedLoggerAttachment)){
+					//普通对象存 ThreadSafe 属性抛 NonThreadSafeValueError,明确拒绝
+					throw new \InvalidArgumentException("LoggerAttachment must extend ThreadedLoggerAttachment in pmmpthread mode");
+				}
 				if($this->attachment instanceof \ThreadedLoggerAttachment){
 					$this->attachment->addAttachment($attachment);
 				}elseif($this->attachment instanceof \LoggerAttachment){
@@ -409,6 +421,10 @@ if(extension_loaded("pmmpthread")){
 			private $handlerAttachment = null;
 
 			public function addAttachment(\LoggerAttachment $attachment){
+				if(!($attachment instanceof \ThreadedLoggerAttachment)){
+					//普通对象存 ThreadSafe 属性抛 NonThreadSafeValueError,明确拒绝
+					throw new \InvalidArgumentException("LoggerAttachment must extend ThreadedLoggerAttachment in pmmpthread mode");
+				}
 				if($this->attachment instanceof \ThreadedLoggerAttachment){
 					$this->attachment->addAttachment($attachment);
 				}elseif($attachment instanceof \ThreadedLoggerAttachment){

@@ -168,7 +168,6 @@ class CrashDump{
 
 			$reflection = new \ReflectionClass(PluginBase::class);
 			$file = $reflection->getProperty("file");
-			$file->setAccessible(true);
 			foreach($this->server->getPluginManager()->getPlugins() as $plugin){
 				$filePath = \pocketmine\cleanPath($file->getValue($plugin));
 				if(strpos($error["file"], $filePath) === 0){
