@@ -35,7 +35,7 @@ class PigAI{
 		$this->dif = $this->AIHolder->getServer()->getDifficulty();
 		//$this->getLogger()->info("猪数量：".count($this->plugin->Pig));
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
-			foreach($level->getEntities() as $zo){
+			foreach($level->getEntitiesByClasses([Pig::class]) as $zo){
 				if($zo::NETWORK_ID == Pig::NETWORK_ID){
 					if($this->AIHolder->willMove($zo)){
 						if(!isset($this->AIHolder->Pig[$zo->getId()])){
@@ -162,7 +162,7 @@ class PigAI{
 
 	public function PigRandomWalk(){
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
-			foreach($level->getEntities() as $zo){
+			foreach($level->getEntitiesByClasses([Pig::class]) as $zo){
 				if($zo::NETWORK_ID == Pig::NETWORK_ID){
 					if(isset($this->AIHolder->Pig[$zo->getId()])){
 						$zom = &$this->AIHolder->Pig[$zo->getId()];

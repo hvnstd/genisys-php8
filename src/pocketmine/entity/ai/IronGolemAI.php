@@ -77,7 +77,7 @@ class IronGolemAI{
 		$this->dif = $this->AIHolder->getServer()->getDifficulty();
 		//$this->getLogger()->info("僵尸数量：".count($this->plugin->irongolem));
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
-			foreach ($level->getEntities() as $zo){
+			foreach ($level->getEntitiesByClasses([Zombie::class]) as $zo){
 				if($zo instanceof Zombie){
 					if ($this->AIHolder->willMove($zo)) {
 						if (!isset($this->AIHolder->irongolem[$zo->getId()])){
@@ -207,7 +207,7 @@ class IronGolemAI{
 	 */
 	public function ZombieHateFinder() {
 		foreach ($this->AIHolder->getServer()->getLevels () as $level) {
-			foreach ($level->getEntities() as $zo) {
+			foreach ($level->getEntitiesByClasses([Zombie::class]) as $zo) {
 				if ($zo instanceof Zombie) {
 					if (isset($this->AIHolder->irongolem[$zo->getId()])) {
 						$zom = &$this->AIHolder->irongolem[$zo->getId()];
@@ -243,7 +243,7 @@ class IronGolemAI{
 	 */
 	public function ZombieHateWalk() {
 		foreach ($this->AIHolder->getServer()->getLevels () as $level) {
-			foreach ($level->getEntities() as $zo) {
+			foreach ($level->getEntitiesByClasses([Zombie::class]) as $zo) {
 				if ($zo instanceof Zombie) {
 					if (isset($this->AIHolder->irongolem[$zo->getId()])) {
 						$zom = &$this->AIHolder->irongolem[$zo->getId()];
@@ -253,7 +253,7 @@ class IronGolemAI{
 							$zom['canjump'] = true;
 
 							//僵尸碰撞检测 by boybook
-							foreach ($level->getEntities() as $zo0) {
+							foreach ($level->getEntitiesByClasses([Zombie::class]) as $zo0) {
 								if ($zo0 instanceof Zombie and !($zo0 == $zo)) {
 									if ($zo->distance($zo0) <= $this->width * 2) {
 										$dx = $zo->x - $zo0->x;
@@ -393,7 +393,7 @@ class IronGolemAI{
 	 */
 	public function ZombieRandomWalk() {
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
-			foreach ($level->getEntities() as $zo) {
+			foreach ($level->getEntitiesByClasses([Zombie::class]) as $zo) {
 				if ($zo instanceof Zombie) {
 					if (isset($this->AIHolder->irongolem[$zo->getId()])) {
 						$zom = &$this->AIHolder->irongolem[$zo->getId()];
@@ -540,7 +540,7 @@ class IronGolemAI{
 	 */
 	public function ZombieFire() {
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
-			foreach ($level->getEntities() as $zo){
+			foreach ($level->getEntitiesByClasses([Zombie::class]) as $zo){
 				if ($zo instanceof Zombie) {
 					//var_dump($p->getLevel()->getTime());
 					if(0 < $level->getTime() and $level->getTime() < 13500){

@@ -68,7 +68,7 @@ class RaidAI{
 	public function RaidTick(){
 		$this->tickRaids();
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
-			foreach($level->getEntities() as $zo){
+			foreach($level->getEntitiesByClasses([Pillager::class, Vindicator::class, Evoker::class, Ravager::class, Vex::class, Warden::class, Guardian::class]) as $zo){
 				if(!$zo->isAlive()){
 					continue;
 				}
@@ -105,7 +105,7 @@ class RaidAI{
 	private function findTarget(Entity $zo, $radius, $villagers = true){
 		$best = null;
 		$bestDist = $radius;
-		foreach($zo->getLevel()->getEntities() as $e){
+		foreach($zo->getLevel()->getEntitiesByClasses([Player::class, Villager::class, IronGolem::class]) as $e){
 			if($e === $zo or !$e->isAlive()){
 				continue;
 			}
@@ -242,7 +242,7 @@ class RaidAI{
 		//召唤恼鬼:场上恼鬼少于 3 只时每约 15 秒召 2 只
 		if($st["cd2"] <= 0){
 			$vexCount = 0;
-			foreach($zo->getLevel()->getEntities() as $e){
+			foreach($zo->getLevel()->getEntitiesByClasses([Vex::class]) as $e){
 				if($e instanceof Vex and $e->isAlive()){
 					$vexCount++;
 				}
@@ -289,7 +289,7 @@ class RaidAI{
 		//振动感知简化:非潜行 16 格、潜行 6 格内被感知
 		$best = null;
 		$bestDist = PHP_INT_MAX;
-		foreach($zo->getLevel()->getEntities() as $e){
+		foreach($zo->getLevel()->getEntitiesByClasses([Player::class]) as $e){
 			if(!($e instanceof Player) or !$e->isAlive() or !$e->isSurvival()){
 				continue;
 			}
@@ -394,7 +394,7 @@ class RaidAI{
 			}
 			$level = $p->getLevel();
 			$villagers = [];
-			foreach($level->getEntities() as $e){
+			foreach($level->getEntitiesByClasses([Villager::class]) as $e){
 				if($e instanceof Villager and $e->isAlive() and $e->distance($p) <= 48){
 					$villagers[] = $e;
 				}
@@ -443,7 +443,7 @@ class RaidAI{
 			}
 			//村民存活判定
 			$villagersAlive = 0;
-			foreach($level->getEntities() as $e){
+			foreach($level->getEntitiesByClasses([Villager::class]) as $e){
 				if($e instanceof Villager and $e->isAlive()
 					and abs($e->getX() - $raid["cx"]) < 64 and abs($e->getZ() - $raid["cz"]) < 64){
 					$villagersAlive++;

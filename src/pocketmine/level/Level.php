@@ -166,6 +166,9 @@ class Level implements ChunkManager, Metadatable{
 	/** @var Entity[] */
 	private $entities = [];
 
+	/** @var Entity[][] NETWORK_ID => id => Entity,AI 全量扫描改走此索引 */
+	private $entitiesByNetworkId = [];
+
 	/** @var Entity[] */
 	public $updateEntities = [];
 	/** @var Tile[] */
@@ -865,18 +868,20 @@ class Level implements ChunkManager, Metadatable{
 		if(($currentTick % 2) === 0) $this->tickChunks();
 		$this->timings->doTickTiles->stopTiming();
 
+		$chunkPlayersCache = [];
 		if(count($this->changedBlocks) > 0){
 			if(count($this->players) > 0){
 				foreach($this->changedBlocks as $index => $blocks){
 					unset($this->chunkCache[$index]);
 					Level::getXZ($index, $chunkX, $chunkZ);
+					$chunkPlayers = $chunkPlayersCache[$index] ?? ($chunkPlayersCache[$index] = $this->getChunkPlayers($chunkX, $chunkZ));
 					if(count($blocks) > 512){
 						$chunk = $this->getChunk($chunkX, $chunkZ);
-						foreach($this->getChunkPlayers($chunkX, $chunkZ) as $p){
+						foreach($chunkPlayers as $p){
 							$p->onChunkChanged($chunk);
 						}
 					}else{
-						$this->sendBlocks($this->getChunkPlayers($chunkX, $chunkZ), $blocks, UpdateBlockPacket::FLAG_ALL);
+						$this->sendBlocks($chunkPlayers, $blocks, UpdateBlockPacket::FLAG_ALL);
 					}
 				}
 			}else{
@@ -911,7 +916,7 @@ class Level implements ChunkManager, Metadatable{
 
 		foreach($this->chunkPackets as $index => $entries){
 			Level::getXZ($index, $chunkX, $chunkZ);
-			$chunkPlayers = $this->getChunkPlayers($chunkX, $chunkZ);
+			$chunkPlayers = $chunkPlayersCache[$index] ?? ($chunkPlayersCache[$index] = $this->getChunkPlayers($chunkX, $chunkZ));
 			if(count($chunkPlayers) > 0){
 				foreach($entries as $pk){
 					Server::broadcastPacket($chunkPlayers, $pk);
@@ -1438,22 +1443,25 @@ class Level implements ChunkManager, Metadatable{
 	 * @return Block
 	 */
 	public function getBlock(Vector3 $pos, $cached = true){
-		$pos = $pos->floor();
-		$index = Level::blockHash($pos->x, $pos->y, $pos->z);
-		$loaded = $pos->y >= 0 and $pos->y < 128 and isset($this->chunks[$chunkIndex = Level::chunkHash(((int) $pos->x) >> 4, ((int) $pos->z) >> 4)]);
+		//内联 floor,避免每调用分配一个 Vector3(getBlocksAround 每实体每 tick 调 ~18 次)
+		$x = (int) floor($pos->x);
+		$y = (int) floor($pos->y);
+		$z = (int) floor($pos->z);
+		$index = Level::blockHash($x, $y, $z);
+		$loaded = $y >= 0 and $y < 128 and isset($this->chunks[$chunkIndex = Level::chunkHash($x >> 4, $z >> 4)]);
 		if($cached and $loaded and isset($this->blockCache[$index])){
 			return $this->blockCache[$index];
 		}elseif($loaded){
-			$fullState = $this->chunks[$chunkIndex]->getFullBlock(((int) $pos->x) & 0x0f, ((int) $pos->y) & 0x7f, ((int) $pos->z) & 0x0f);
+			$fullState = $this->chunks[$chunkIndex]->getFullBlock($x & 0x0f, $y & 0x7f, $z & 0x0f);
 		}else{
 			$fullState = 0;
 		}
 
 		$block = clone $this->blockStates[$fullState & 0xfff];
 
-		$block->x = $pos->x;
-		$block->y = $pos->y;
-		$block->z = $pos->z;
+		$block->x = $x;
+		$block->y = $y;
+		$block->z = $z;
 		$block->level = $this;
 
 		if($loaded){ //越界/未加载 Air 不入缓存,防 blockHash y 掩码撞键毒化
@@ -2054,6 +2062,34 @@ class Level implements ChunkManager, Metadatable{
 	 */
 	public function getEntities(){
 		return $this->entities;
+	}
+
+	/**
+	 * 按 NETWORK_ID 索引取实体子集(id => Entity)。变体借模型与本体同
+	 * NETWORK_ID,故结果是谓词匹配集的超集,调用方仍须做 instanceof 精确过滤。
+	 * @param int[] $networkIds
+	 * @return Entity[]
+	 */
+	public function getEntitiesByNetworkIds(array $networkIds){
+		$out = [];
+		foreach($networkIds as $id){
+			if(isset($this->entitiesByNetworkId[$id])){
+				$out += $this->entitiesByNetworkId[$id];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * @param string[] $classes 实体类名(::class),取其 NETWORK_ID 索引子集
+	 * @return Entity[]
+	 */
+	public function getEntitiesByClasses(array $classes){
+		$ids = [];
+		foreach($classes as $class){
+			$ids[$class::NETWORK_ID] = true;
+		}
+		return $this->getEntitiesByNetworkIds(array_keys($ids));
 	}
 
 	/**
@@ -2869,6 +2905,7 @@ class Level implements ChunkManager, Metadatable{
 		}
 
 		unset($this->entities[$entity->getId()]);
+		unset($this->entitiesByNetworkId[$entity::NETWORK_ID][$entity->getId()]);
 		unset($this->updateEntities[$entity->getId()]);
 	}
 
@@ -2885,6 +2922,7 @@ class Level implements ChunkManager, Metadatable{
 			$this->players[$entity->getId()] = $entity;
 		}
 		$this->entities[$entity->getId()] = $entity;
+		$this->entitiesByNetworkId[$entity::NETWORK_ID][$entity->getId()] = $entity;
 	}
 
 	/**

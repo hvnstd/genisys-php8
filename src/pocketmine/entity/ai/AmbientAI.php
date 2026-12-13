@@ -54,7 +54,7 @@ class AmbientAI{
 
 	public function AmbientTick(){
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
-			foreach($level->getEntities() as $zo){
+			foreach($level->getEntitiesByClasses([ShulkerBullet::class, Shulker::class, Bee::class, Goat::class, PolarBear::class, Endermite::class, Pufferfish::class, Axolotl::class, Frog::class, Allay::class]) as $zo){
 				if(!$zo->isAlive() or $zo->closed){
 					continue;
 				}

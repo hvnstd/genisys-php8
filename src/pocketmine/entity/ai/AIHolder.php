@@ -42,6 +42,8 @@ use pocketmine\entity\WitherSkeleton;
 use pocketmine\entity\Stray;
 use pocketmine\entity\Husk;
 use pocketmine\entity\Horse;
+use pocketmine\entity\Donkey;
+use pocketmine\entity\Mule;
 use pocketmine\entity\Phantom;
 use pocketmine\entity\Drowned;
 use pocketmine\entity\WanderingTrader;
@@ -647,7 +649,7 @@ class AIHolder{
 
 	public function RotationTimer(){
 		foreach($this->getServer()->getLevels() as $level){
-			foreach($level->getEntities() as $entity){
+			foreach($level->getEntitiesByClasses([Zombie::class, Creeper::class, Skeleton::class, Cow::class, Pig::class, Sheep::class, Chicken::class, Witch::class, Mooshroom::class, Ocelot::class, Wolf::class, PigZombie::class, Phantom::class, Drowned::class, Horse::class, Donkey::class, Mule::class, WanderingTrader::class]) as $entity){
 				if($entity instanceof Zombie or $entity instanceof Creeper or $entity instanceof Skeleton or $entity instanceof Cow or $entity instanceof Pig or $entity instanceof Sheep or $entity
 					instanceof Chicken or $entity instanceof Witch or $entity instanceof Mooshroom or $entity instanceof Ocelot or $entity instanceof Wolf or $entity instanceof PigZombie or $entity instanceof Phantom or $entity instanceof Drowned or $entity instanceof AbstractHorse or $entity instanceof WanderingTrader
 				){
@@ -1058,7 +1060,7 @@ class AIHolder{
 						$zoC = [];
 						/** @var Entity[] $cowc */
 						$cowc = [];
-						foreach($level->getEntities() as $zo){
+						foreach($level->getEntitiesByClasses([Zombie::class, Cow::class]) as $zo){
 							if($zo instanceof Zombie) $zoC[] = $zo;
 							if($zo instanceof Cow) $cowc[] = $zo;
 						}
@@ -1098,7 +1100,7 @@ class AIHolder{
 						if($level->getDimension() == Level::DIMENSION_NETHER){
 							//下界自然生成(要塞/堡垒区域未单独识别,全下界低概率+数量上限)
 							$counts = ["ws" => 0, "piglin" => 0, "brute" => 0, "hoglin" => 0, "strider" => 0];
-							foreach($level->getEntities() as $zo){
+							foreach($level->getEntitiesByClasses([WitherSkeleton::class, PiglinBrute::class, Piglin::class, Hoglin::class, Strider::class]) as $zo){
 								if($zo instanceof WitherSkeleton) $counts["ws"]++;
 								if($zo instanceof PiglinBrute) $counts["brute"]++;
 								elseif($zo instanceof Piglin) $counts["piglin"]++;
@@ -1126,7 +1128,7 @@ class AIHolder{
 							$biomeId = $level->getBiomeId((int) $v3->x, (int) $v3->z);
 							$witchCount = 0;
 							$strayCount = 0;
-							foreach($level->getEntities() as $zo){
+							foreach($level->getEntitiesByClasses([Witch::class, Stray::class]) as $zo){
 								if($zo instanceof Witch) $witchCount++;
 								if($zo instanceof Stray) $strayCount++;
 							}
@@ -1148,7 +1150,7 @@ class AIHolder{
 						//实体第二批自然生成(每45秒每玩家一次判定,低概率+上限)
 						$biomeId2 = $level->getBiomeId((int) $v3->x, (int) $v3->z);
 						$counts = ["horse" => 0, "phantom" => 0, "drowned" => 0, "trader" => 0];
-						foreach($level->getEntities() as $zo){
+						foreach($level->getEntitiesByClasses([Horse::class, Donkey::class, Mule::class, Phantom::class, Drowned::class, WanderingTrader::class]) as $zo){
 							if($zo instanceof AbstractHorse) $counts["horse"]++;
 							if($zo instanceof Phantom) $counts["phantom"]++;
 							if($zo instanceof Drowned) $counts["drowned"]++;

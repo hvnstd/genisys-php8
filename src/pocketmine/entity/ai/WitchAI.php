@@ -55,7 +55,7 @@ class WitchAI{
 
 	public function WitchTick(){
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
-			foreach($level->getEntities() as $zo){
+			foreach($level->getEntitiesByClasses([Witch::class]) as $zo){
 				if(!($zo instanceof Witch) or !$zo->isAlive()){
 					continue;
 				}

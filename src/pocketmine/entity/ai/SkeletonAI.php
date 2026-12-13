@@ -85,7 +85,7 @@ class SkeletonAI{
 		$this->dif = $this->AIHolder->getServer()->getDifficulty();
 		//$this->getLogger()->info("僵尸数量：".count($this->plugin->Skeleton));
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
-			foreach ($level->getEntities() as $zo){
+			foreach ($level->getEntitiesByClasses([Skeleton::class]) as $zo){
 				if($zo instanceof Skeleton){
 					if ($this->AIHolder->willMove($zo)) {
 						if (!isset($this->AIHolder->Skeleton[$zo->getId()])){
@@ -212,7 +212,7 @@ class SkeletonAI{
 
 	public function SkeletonHateFinder() {
 		foreach ($this->AIHolder->getServer()->getLevels () as $level) {
-			foreach ($level->getEntities() as $zo) {
+			foreach ($level->getEntitiesByClasses([Skeleton::class]) as $zo) {
 				if ($zo instanceof Skeleton) {
 					if (isset($this->AIHolder->Skeleton[$zo->getId()])) {
 						$zom = &$this->AIHolder->Skeleton[$zo->getId()];
@@ -244,7 +244,7 @@ class SkeletonAI{
 
 	public function SkeletonHateWalk() {
 		foreach ($this->AIHolder->getServer()->getLevels () as $level) {
-			foreach ($level->getEntities() as $zo) {
+			foreach ($level->getEntitiesByClasses([Skeleton::class]) as $zo) {
 				if ($zo instanceof Skeleton) {
 					if (isset($this->AIHolder->Skeleton[$zo->getId()])) {
 						$zom = &$this->AIHolder->Skeleton[$zo->getId()];
@@ -254,7 +254,7 @@ class SkeletonAI{
 							$zom['canjump'] = true;
 
 							//僵尸碰撞检测 by boybook
-							foreach ($level->getEntities() as $zo0) {
+							foreach ($level->getEntitiesByClasses([Skeleton::class]) as $zo0) {
 								if ($zo0 instanceof Skeleton and !($zo0 == $zo)) {
 									if ($zo->distance($zo0) <= $this->width * 2) {
 										$dx = $zo->x - $zo0->x;
@@ -388,7 +388,7 @@ class SkeletonAI{
 
 	public function SkeletonRandomWalk() {
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
-			foreach ($level->getEntities() as $zo) {
+			foreach ($level->getEntitiesByClasses([Skeleton::class]) as $zo) {
 				if ($zo instanceof Skeleton) {
 					if (isset($this->AIHolder->Skeleton[$zo->getId()])) {
 						$zom = &$this->AIHolder->Skeleton[$zo->getId()];
@@ -600,7 +600,7 @@ class SkeletonAI{
 	
 	public function SkeletonFire() {
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
-			foreach ($level->getEntities() as $zo){
+			foreach ($level->getEntitiesByClasses([Skeleton::class]) as $zo){
 				if ($zo instanceof Skeleton and !($zo instanceof WitherSkeleton)) { //凋灵骷髅免疫火焰/日晒
 					//var_dump($p->getLevel()->getTime());
 					/* Don't use time directly

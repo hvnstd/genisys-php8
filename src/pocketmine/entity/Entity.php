@@ -1418,18 +1418,17 @@ abstract class Entity extends Location implements Metadatable{
 
 	protected function checkBlockCollision(){
 		$vector = new Vector3(0, 0, 0);
+		$trackPlates = !$this->isPlayer and $this->level->getServer()->redstoneEnabled;
 
 		foreach($blocksaround = $this->getBlocksAround() as $block){
 			$block->onEntityCollide($this);
-			if($this->getLevel()->getServer()->redstoneEnabled and !$this->isPlayer){
-				if($block instanceof PressurePlate){
-					$this->activatedPressurePlates[Level::blockHash($block->x, $block->y, $block->z)] = $block;
-				}
+			if($trackPlates and $block instanceof PressurePlate){
+				$this->activatedPressurePlates[Level::blockHash($block->x, $block->y, $block->z)] = $block;
 			}
 			$block->addVelocityToEntity($this, $vector);
 		}
 
-		if($this->getLevel()->getServer()->redstoneEnabled and !$this->isPlayer){
+		if($trackPlates and count($this->activatedPressurePlates) > 0){
 			/** @var \pocketmine\block\PressurePlate $block **/
 			foreach($this->activatedPressurePlates as $key => $block){
 				if(!isset($blocksaround[$key])) $block->checkActivation();
