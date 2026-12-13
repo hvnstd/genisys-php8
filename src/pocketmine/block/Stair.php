@@ -142,9 +142,12 @@ abstract class Stair extends Transparent{
 			2 => 1,
 			3 => 3,
 		];
-		$this->meta = ($this->meta & 0x08) | ($faces[$player->getDirection()] & 0x03); //bit3=石材装饰材质载体,放置保留
+		$this->meta = ($this->meta & 0x08) | ($faces[$player !== null ? $player->getDirection() & 3 : 0] & 0x03); //bit3=材质载体;player 可为 null(插件/Java 放置)
 		if(($fy > 0.5 and $face !== 1) or $face === 0){
 			$this->meta |= 0x04; //Upside-down stairs
+		}
+		if($this->getLevel() === null){
+			return false;
 		}
 		$this->getLevel()->setBlock($block, $this, true, true);
 

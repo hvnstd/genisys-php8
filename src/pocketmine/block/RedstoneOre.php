@@ -43,6 +43,9 @@ class RedstoneOre extends Solid{
 	}
 
 	public function onUpdate($type){
+		if($this->getLevel() === null){
+			return false;
+		}
 		if($type === Level::BLOCK_UPDATE_NORMAL or $type === Level::BLOCK_UPDATE_TOUCH){
 			$this->getLevel()->setBlock($this, Block::get(Item::GLOWING_REDSTONE_ORE, $this->meta));
 			$this->getLevel()->scheduleUpdate($this, 30); //到期复原,防永久发光

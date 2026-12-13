@@ -99,6 +99,8 @@ class Enchantment{
 	const TYPE_FISHING_LURE = 24;
 	//25 = 冰霜行者(未实现,预留与原版数值 id 对齐)
 	const TYPE_MENDING = 26; //经验修补(回移植;原版数值 id 26,宝藏附魔,附魔台不出)
+	const TYPE_BINDING_CURSE = 27; //绑定诅咒(砂轮不可去除)
+	const TYPE_VANISHING_CURSE = 28; //消失诅咒(砂轮不可去除)
 
 	const RARITY_COMMON = 0;
 	const RARITY_UNCOMMON = 1;
@@ -169,6 +171,8 @@ class Enchantment{
 		self::$enchantments[self::TYPE_FISHING_FORTUNE] = new Enchantment(self::TYPE_FISHING_FORTUNE, "%enchantment.fishing.fortune", self::RARITY_UNCOMMON, self::ACTIVATION_EQUIP, self::SLOT_FISHING_ROD);
 		self::$enchantments[self::TYPE_FISHING_LURE] = new Enchantment(self::TYPE_FISHING_LURE, "%enchantment.fishing.lure", self::RARITY_UNCOMMON, self::ACTIVATION_EQUIP, self::SLOT_FISHING_ROD);
 		self::$enchantments[self::TYPE_MENDING] = new Enchantment(self::TYPE_MENDING, "%enchantment.mending", self::RARITY_RARE, self::ACTIVATION_EQUIP, self::SLOT_ALL);
+		self::$enchantments[self::TYPE_BINDING_CURSE] = new Enchantment(self::TYPE_BINDING_CURSE, "%enchantment.binding_curse", self::RARITY_MYTHIC, self::ACTIVATION_EQUIP, self::SLOT_ALL);
+		self::$enchantments[self::TYPE_VANISHING_CURSE] = new Enchantment(self::TYPE_VANISHING_CURSE, "%enchantment.vanishing_curse", self::RARITY_MYTHIC, self::ACTIVATION_EQUIP, self::SLOT_ALL);
 
 	}
 

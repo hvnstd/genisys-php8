@@ -93,6 +93,9 @@ class Observer extends RedstoneSource{
 				$this->meta = [Vector3::SIDE_NORTH, Vector3::SIDE_EAST, Vector3::SIDE_SOUTH, Vector3::SIDE_WEST][$player->getDirection() & 3];
 			}
 		}
+		if($this->getLevel() === null){
+			return false;
+		}
 		$this->getLevel()->setBlock($block, $this, true, true);
 		self::$lastSeen[$this->hash()] = $this->frontState();
 		return true;
@@ -100,11 +103,22 @@ class Observer extends RedstoneSource{
 
 	public function onBreak(Item $item){
 		unset(self::$lastSeen[$this->hash()]);
+		if($this->getLevel() === null){
+			return false;
+		}
+		//清理脉冲 tempData:不清则同坐标新观察者会继承旧的 on/off 调度状态
+		$this->getLevel()->setBlockTempData($this, null);
+		$wasPulsing = $this->isPulsing();
 		$back = $this->getSide(Vector3::getOppositeSide($this->getFacing()));
 		$this->getLevel()->setBlock($this, new Air(), true, true);
-		if($back->getId() === self::REDSTONE_WIRE){
-			$back->calcSignal(0, RedstoneWire::OFF);
+		if($wasPulsing){
+			if($back->getId() === self::REDSTONE_WIRE){
+				$back->calcSignal(0, RedstoneWire::OFF);
+			}else{
+				$this->deactivateBlockWithoutWire($back);
+			}
 		}
+		return true;
 	}
 
 	public function getDrops(Item $item) : array{
@@ -112,7 +126,8 @@ class Observer extends RedstoneSource{
 	}
 
 	private function hash() : string{
-		return $this->getLevel()->getId() . ":" . Level::blockHash((int) $this->x, (int) $this->y, (int) $this->z);
+		$levelId = $this->getLevel() !== null ? $this->getLevel()->getId() : -1;
+		return $levelId . ":" . Level::blockHash((int) $this->x, (int) $this->y, (int) $this->z);
 	}
 
 	private function frontState() : string{
@@ -121,6 +136,9 @@ class Observer extends RedstoneSource{
 	}
 
 	public function onUpdate($type){
+		if($this->getLevel() === null){
+			return false;
+		}
 		if($type === Level::BLOCK_UPDATE_SCHEDULED){
 			$temp = $this->getLevel()->getBlockTempData($this);
 			if($temp === "observer_on"){
@@ -134,7 +152,7 @@ class Observer extends RedstoneSource{
 			return Level::BLOCK_UPDATE_SCHEDULED;
 		}
 		if($type === Level::BLOCK_UPDATE_NORMAL and $this->canCalc()){
-			if($this->isPulsing() and $this->getLevel()->getBlockTempData($this) === null){
+			if($this->isPulsing() and empty($this->getLevel()->getBlockTempData($this))){ //getBlockTempData 缺失返回 0 不是 null,=== null 恒假会让脉冲卡死恒输出
 				//脉冲中卸载/重启:关断调度丢失,补排防恒输出15卡死
 				$this->getLevel()->setBlockTempData($this, "observer_off");
 				$this->getLevel()->scheduleUpdate($this, 2);
@@ -157,6 +175,9 @@ class Observer extends RedstoneSource{
 	}
 
 	private function setPulse(bool $on){
+		if($this->getLevel() === null){
+			return;
+		}
 		$this->meta = ($this->meta & 0x7) | ($on ? 0x8 : 0);
 		$this->getLevel()->setBlock($this, $this, true, false);
 		$back = $this->getSide(Vector3::getOppositeSide($this->getFacing()));

@@ -13,6 +13,7 @@
 | test-known-bugs.php | 已知 bug 回归（metadata DATA_TYPE_LONG、CraftingData 行优先） |
 | test-config-corrupt.php | 损坏配置备份（polyfill 顶层标量/数字键数组判损坏、合法配置不误伤） |
 | test-protocol-bughunt.php | 协议/事务 bug 回归（功能方块输出复制、关窗蒸发、NBT 合并、容器锁、NBT 畸形包） |
+| test-deep-audit-entities.php | 实体/红石/载体深审回归（袭击状态机、蜂箱/砂轮、台阶载体、观察者/比较器/标靶、刷怪维度、AI 状态清理） |
 
 新增离线测试时：文件名用 `test-*.php`、失败必须 `exit(1)`，并同步加进 `tests/ci.sh` 的 `OFFLINE_TESTS` 与 `.github/workflows/ci.yml`。
 

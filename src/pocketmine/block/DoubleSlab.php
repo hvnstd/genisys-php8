@@ -23,6 +23,8 @@ namespace pocketmine\block;
 
 use pocketmine\item\Item;
 use pocketmine\item\Tool;
+use pocketmine\math\AxisAlignedBB;
+use pocketmine\Player;
 
 class DoubleSlab extends Solid{
 
@@ -41,6 +43,12 @@ class DoubleSlab extends Solid{
 	}
 
 	public function getName() : string{
+		if($this->meta === 10 or $this->meta === 11){
+			return "Mangrove Slab"; //红树台阶载体 43:10 下半 / 43:11 上半
+		}
+		if($this->meta === 12){
+			return "Double Mangrove Slab";
+		}
 		static $names = [
 			0 => "Stone",
 			1 => "Sandstone",
@@ -55,8 +63,11 @@ class DoubleSlab extends Solid{
 	}
 
 	public function getDrops(Item $item) : array {
-		if(BlockCarrier::isCarrier($this->id, $this->meta)){
-			return [[$this->id, $this->meta, 1]]; //载体台阶(如红树43:10)只掉1个自身,防翻倍
+		if($this->meta === 10 or $this->meta === 11){
+			return [[$this->id, 10, 1]]; //红树单台阶掉 1 个自身
+		}
+		if($this->meta === 12){
+			return [[$this->id, 10, 2]]; //红树双台阶掉 2 个
 		}
 		if($item->isPickaxe() >= 1){
 			return [
@@ -67,4 +78,31 @@ class DoubleSlab extends Solid{
 		}
 	}
 
+	protected function recalculateBoundingBox(){
+		if($this->meta === 10){
+			return new AxisAlignedBB($this->x, $this->y, $this->z, $this->x + 1, $this->y + 0.5, $this->z + 1);
+		}
+		if($this->meta === 11){
+			return new AxisAlignedBB($this->x, $this->y + 0.5, $this->z, $this->x + 1, $this->y + 1, $this->z + 1);
+		}
+		return parent::recalculateBoundingBox();
+	}
+
+	public function place(Item $item, Block $block, Block $target, $face, $fx, $fy, $fz, ?Player $player = null){
+		if(($this->meta !== 10 and $this->meta !== 11) or $this->getLevel() === null){
+			return parent::place($item, $block, $target, $face, $fx, $fy, $fz, $player);
+		}
+		//红树台阶单台阶放置特判:叠到已有红树单台阶上合并为双台阶 43:12
+		if($block->getId() === self::DOUBLE_SLAB and ($block->getDamage() === 10 or $block->getDamage() === 11)){
+			return $this->getLevel()->setBlock($block, Block::get(self::DOUBLE_SLAB, 12), true, true);
+		}
+		if($face === 1 and $target->getId() === self::DOUBLE_SLAB and $target->getDamage() === 10){
+			return $this->getLevel()->setBlock($target, Block::get(self::DOUBLE_SLAB, 12), true, true);
+		}
+		if($face === 0 and $target->getId() === self::DOUBLE_SLAB and $target->getDamage() === 11){
+			return $this->getLevel()->setBlock($target, Block::get(self::DOUBLE_SLAB, 12), true, true);
+		}
+		$this->meta = ($face === 0 or ($face !== 1 and $fy > 0.5)) ? 11 : 10;
+		return $this->getLevel()->setBlock($block, $this, true, true);
+	}
 }

@@ -64,6 +64,11 @@ class NetherAI{
 		}
 	}
 
+	/** 实体 close 时统一清理本 AI 状态(AIHolder::forgetEntity 调用) */
+	public function forgetEntity($entityId){
+		unset($this->state[$entityId]);
+	}
+
 	public function NetherTick(){
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
 			foreach($level->getEntitiesByClasses([PiglinBrute::class, Piglin::class, Hoglin::class, Strider::class, Wither::class]) as $zo){

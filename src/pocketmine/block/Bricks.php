@@ -68,18 +68,20 @@ class Bricks extends Solid{
 		if(!$this->isTarget() or $this->getLevel() === null){
 			return;
 		}
+		$old = self::targetStrength($this);
 		$key = $this->getLevel()->getId() . ":" . Level::blockHash((int) $this->x, (int) $this->y, (int) $this->z);
 		self::$targetPower[$key] = [max(1, min(15, $strength)), $this->getLevel()->getServer()->getTick() + $durationTicks];
 		$this->getLevel()->scheduleUpdate($this, $durationTicks);
-		$this->notifyNeighbors();
+		$this->notifyNeighbors($old);
 	}
 
 	public function onUpdate($type){
 		if($type === Level::BLOCK_UPDATE_SCHEDULED and $this->isTarget()){
 			if(self::targetStrength($this) === 0){
 				$key = $this->getLevel()->getId() . ":" . Level::blockHash((int) $this->x, (int) $this->y, (int) $this->z);
+				$old = self::$targetPower[$key][0] ?? 0;
 				unset(self::$targetPower[$key]);
-				$this->notifyNeighbors();
+				$this->notifyNeighbors($old);
 			}else{
 				//重击刷新了到期时间但旧调度先到:按剩余重排,防恒通电
 				$key = $this->getLevel()->getId() . ":" . Level::blockHash((int) $this->x, (int) $this->y, (int) $this->z);
@@ -93,22 +95,57 @@ class Bricks extends Solid{
 		return true;
 	}
 
-	private function notifyNeighbors(){
+	/**
+	 * 标靶功率变化通知全套邻居:红石线(强度下降先 OFF 再 ON,线 ON 只升不降)、
+	 * 门/活板门/栅栏门/TNT/红石灯/发射器/投掷器/中继器(经 powerNeighbor)、
+	 * 活塞/漏斗/比较器(经 notifyRedstone 在 powerNeighbor 内)。
+	 */
+	private function notifyNeighbors($oldStrength = 0){
+		if($this->getLevel() === null){
+			return;
+		}
+		$strength = self::targetStrength($this);
 		foreach([Vector3::SIDE_DOWN, Vector3::SIDE_UP, Vector3::SIDE_NORTH, Vector3::SIDE_SOUTH, Vector3::SIDE_WEST, Vector3::SIDE_EAST] as $side){
 			$neighbor = $this->getSide($side);
 			if($neighbor->getId() === self::REDSTONE_WIRE){
 				/** @var RedstoneWire $neighbor */
-				$strength = self::targetStrength($this);
+				if($strength < $oldStrength){
+					$neighbor->calcSignal(0, RedstoneWire::OFF); //下降先清线再灌新强度
+				}
 				if($strength > 0){
 					$neighbor->calcSignal($strength, RedstoneWire::ON);
-				}else{
+				}elseif($strength >= $oldStrength){
 					$neighbor->calcSignal(0, RedstoneWire::OFF);
 				}
+			}elseif($strength > 0){
+				RedstoneSource::powerNeighbor($this, $neighbor, true);
 			}else{
-				RedstoneSource::notifyRedstone($neighbor);
+				RedstoneSource::powerNeighbor($this, $neighbor, false);
 			}
 		}
 		$this->getLevel()->updateAround($this);
+	}
+
+	public function onBreak(Item $item){
+		if($this->getLevel() === null){
+			return false;
+		}
+		if($this->isTarget()){
+			//破坏清表 + 通知邻居关断,不留幽灵电源
+			$key = $this->getLevel()->getId() . ":" . Level::blockHash((int) $this->x, (int) $this->y, (int) $this->z);
+			$old = self::$targetPower[$key][0] ?? 0;
+			unset(self::$targetPower[$key]);
+			$this->getLevel()->setBlock($this, new Air(), true, true);
+			if($old > 0){
+				$this->notifyNeighbors($old);
+			}
+			return true;
+		}
+		if(FunctionalBlocks::isFunctional($this->id, $this->meta)){
+			FunctionalBlocks::onBreak($this); //清状态+掉落讲台书/唱片
+		}
+		BlockCarrier::onBreakCarrier($this);
+		return $this->getLevel()->setBlock($this, new Air(), true, true);
 	}
 
 	public function getResistance(){

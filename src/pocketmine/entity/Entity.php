@@ -1650,6 +1650,11 @@ abstract class Entity extends Location implements Metadatable{
 		if(!$this->closed){
 			$this->server->getPluginManager()->callEvent(new EntityDespawnEvent($this));
 			$this->closed = true;
+			//统一清理 AI 状态数组(按 eid 索引,不清会泄漏且 eid 复用时串状态)
+			$aiHolder = $this->server !== null ? $this->server->getAIHolder() : null;
+			if($aiHolder !== null){
+				$aiHolder->forgetEntity($this->getId());
+			}
 			$this->removeEffect(Effect::HEALTH_BOOST);
 			$this->despawnFromAll();
 			if($this->linkedType != 0){
@@ -1663,7 +1668,7 @@ abstract class Entity extends Location implements Metadatable{
 			}
 		}
 
-		if($this->getLevel()->getServer()->redstoneEnabled){
+		if($this->getLevel() !== null and $this->getLevel()->getServer()->redstoneEnabled){
 			/** @var \pocketmine\block\PressurePlate $block **/
 			foreach($this->activatedPressurePlates as $key => $block){
 				$block->checkActivation();

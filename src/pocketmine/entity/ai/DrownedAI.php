@@ -5,6 +5,8 @@ namespace pocketmine\entity\ai;
 use pocketmine\entity\Arrow;
 use pocketmine\entity\Drowned;
 use pocketmine\entity\Entity;
+use pocketmine\event\entity\EntityDamageByEntityEvent;
+use pocketmine\event\entity\EntityDamageEvent;
 use pocketmine\math\Vector3;
 use pocketmine\nbt\tag\CompoundTag;
 use pocketmine\nbt\tag\DoubleTag;
@@ -14,8 +16,8 @@ use pocketmine\Player;
 use pocketmine\scheduler\CallbackTask;
 
 /**
- * 溺尸补充 AI(ZombieAI 已驱动其陆地近战):
- * - 水中向目标游泳追击(ZombieAI 的 ifjump 不处理水)
+ * 溺尸独占 AI(ZombieAI 已排除溺尸,防双驱动互相覆盖位置/yaw):
+ * - 水中向目标游泳追击;陆地 ifjump 追击 + 近战
  * - 带三叉戟的溺尸在 5-16 格距离周期性投掷(简化为箭实体,伤害走 Arrow 管线)
  */
 class DrownedAI{
@@ -44,11 +46,12 @@ class DrownedAI{
 				}
 				if(!isset($this->AIHolder->Drowned[$zo->getId()])){
 					$this->AIHolder->Drowned[$zo->getId()] = [
-						'yaw' => $zo->yaw, 'pitch' => 0, 'throwCd' => 40,
+						'yaw' => $zo->yaw, 'pitch' => 0, 'throwCd' => 40, 'meleeCd' => 0,
 					];
 				}
 				$st = &$this->AIHolder->Drowned[$zo->getId()];
 				if($st['throwCd'] > 0) $st['throwCd'] -= 5;
+				if(($st['meleeCd'] ?? 0) > 0) $st['meleeCd'] -= 5;
 
 				$target = $this->findTarget($zo);
 				if($target === null){
@@ -70,6 +73,23 @@ class DrownedAI{
 							$zo->getY() + $dy / $len * $step,
 							$zo->getZ() + $dz / $len * $step
 						));
+					}
+				}
+
+				//陆地追击+近战(原 ZombieAI 驱动部分,现由本 AI 独占)
+				if(!$zo->isInsideOfWater()){
+					if($dist > 1.6){
+						$len = sqrt($dx * $dx + $dz * $dz);
+						if($len > 0.001){
+							$pos = new Vector3($zo->getX() + $dx / $len * 0.45, floor($zo->getY()) + 1, $zo->getZ() + $dz / $len * 0.45);
+							$zy = $this->AIHolder->ifjump($zo->getLevel(), $pos, true);
+							if($zy !== false){
+								$zo->setPosition(new Vector3($pos->x, $zy - 1, $pos->z));
+							}
+						}
+					}elseif(($st['meleeCd'] ?? 0) <= 0){
+						$target->attack(3.0, new EntityDamageByEntityEvent($zo, $target, EntityDamageEvent::CAUSE_ENTITY_ATTACK, 3.0));
+						$st['meleeCd'] = 20;
 					}
 				}
 
