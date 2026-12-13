@@ -35,25 +35,22 @@ class JavaFraming{
 	 * @param int $threshold 压缩阈值,JavaFraming::NO_COMPRESSION 表示未启用压缩
 	 */
 	public static function encodePacket(int $packetId, string $payload, int $threshold = JavaFraming::NO_COMPRESSION) : string{
-		$id = new JavaBinaryStream();
-		$id->writeVarInt($packetId);
-		$inner = $id->getBuffer() . $payload;
-
-		if($threshold >= 0){
-			if(strlen($inner) >= $threshold){
-				$dataLen = new JavaBinaryStream();
-				$dataLen->writeVarInt(strlen($inner));
-				$body = $dataLen->getBuffer() . zlib_encode($inner, ZLIB_ENCODING_DEFLATE);
-			}else{
-				$body = "\x00" . $inner;
-			}
-		}else{
-			$body = $inner;
+		//热路径(每包必经):不建流对象,帧头/包 ID 用静态 VarInt 编码,
+		//各段一次 implode 拼装,避免 payload 被 inner/body/frame 逐层拷贝
+		$idBytes = JavaBinaryStream::encodeVarInt($packetId);
+		$innerLen = strlen($idBytes) + strlen($payload);
+		if($threshold >= 0 and $innerLen >= $threshold){
+			$body = JavaBinaryStream::encodeVarInt($innerLen)
+				. zlib_encode($idBytes . $payload, ZLIB_ENCODING_DEFLATE);
+			return JavaBinaryStream::encodeVarInt(strlen($body)) . $body;
 		}
-
-		$frame = new JavaBinaryStream();
-		$frame->writeVarInt(strlen($body));
-		return $frame->getBuffer() . $body;
+		$prefix = $threshold >= 0 ? "\x00" : ""; //已启用压缩但本帧未压缩:数据长度 0
+		return implode("", [
+			JavaBinaryStream::encodeVarInt(strlen($prefix) + $innerLen),
+			$prefix,
+			$idBytes,
+			$payload,
+		]);
 	}
 
 	/**

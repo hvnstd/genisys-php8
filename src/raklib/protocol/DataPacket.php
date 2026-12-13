@@ -57,8 +57,8 @@ abstract class DataPacket extends Packet{
                 break;
             }
             $offset = 0;
-			$data = substr($this->buffer, $this->offset);
-            $packet = EncapsulatedPacket::fromBinary($data, false, $offset);
+            //原地偏移解析,不再逐子包 substr 拷贝剩余缓冲
+            $packet = EncapsulatedPacket::fromBinaryAt($this->buffer, $this->offset, false, $offset);
             $this->offset += $offset;
             if(strlen($packet->buffer) === 0){
                 break;

@@ -50,24 +50,35 @@ class EncapsulatedPacket{
      * @return EncapsulatedPacket
      */
     public static function fromBinary($binary, $internal = false, &$offset = null){
+        return self::fromBinaryAt($binary, 0, $internal, $offset);
+    }
+
+    /**
+     * 从 $binary 的 $start 偏移处解析一个封装包,$offset 返回消费字节数。
+     * DataPacket::decode 用此免去逐子包 substr 拷贝剩余缓冲(子包越多拷贝越平方)。
+     */
+    public static function fromBinaryAt($binary, $start, $internal = false, &$offset = null){
 
 	    $packet = new EncapsulatedPacket();
         $binary = (string) $binary;
-        if($binary === ""){
+        $total = strlen($binary);
+        if($start >= $total){
             $packet->reliability = 0;
             $packet->buffer = "";
+            $offset = 0;
             return $packet;
         }
+        $base = $start;
 
-        $flags = ord($binary[0]);
+        $flags = ord($binary[$base]);
         $packet->reliability = $reliability = ($flags & 0b11100000) >> 5;
         $packet->hasSplit = $hasSplit = ($flags & 0b00010000) > 0;
         if($internal){
-            $length = Binary::readInt(substr($binary, 1, 4));
-            $packet->identifierACK = Binary::readInt(substr($binary, 5, 4));
+            $length = Binary::readInt(substr($binary, $base + 1, 4));
+            $packet->identifierACK = Binary::readInt(substr($binary, $base + 5, 4));
             $offset = 9;
         }else{
-            $length = (int) ceil(Binary::readShort(substr($binary, 1, 2)) / 8);
+            $length = (int) ceil(Binary::readShort(substr($binary, $base + 1, 2)) / 8);
             $offset = 3;
 	        $packet->identifierACK = null;
         }
@@ -90,29 +101,29 @@ class EncapsulatedPacket{
 
 		if($reliability > 0){
 			if($reliability >= 2 and $reliability !== 5){
-				$packet->messageIndex = Binary::readLTriad(substr($binary, $offset, 3));
+				$packet->messageIndex = Binary::readLTriad(substr($binary, $base + $offset, 3));
 				$offset += 3;
 			}
 
 			if($reliability <= 4 and $reliability !== 2){
-				$packet->orderIndex = Binary::readLTriad(substr($binary, $offset, 3));
+				$packet->orderIndex = Binary::readLTriad(substr($binary, $base + $offset, 3));
 				$offset += 3;
-				$packet->orderChannel = ord($binary[$offset++]);
+				$packet->orderChannel = ord($binary[$base + $offset++]);
 			}
 		}
 
         if($hasSplit){
-            $packet->splitCount = Binary::readInt(substr($binary, $offset, 4));
+            $packet->splitCount = Binary::readInt(substr($binary, $base + $offset, 4));
             $offset += 4;
-            $packet->splitID = Binary::readShort(substr($binary, $offset, 2));
+            $packet->splitID = Binary::readShort(substr($binary, $base + $offset, 2));
             $offset += 2;
-            $packet->splitIndex = Binary::readInt(substr($binary, $offset, 4));
+            $packet->splitIndex = Binary::readInt(substr($binary, $base + $offset, 4));
             $offset += 4;
         }
 
         //声明长度可大于实际剩余(截断/畸形包):钳制到实际字节,offset 不越过包尾
-        $length = max(0, min($length, strlen($binary) - $offset));
-        $packet->buffer = $length > 0 ? substr($binary, $offset, $length) : "";
+        $length = max(0, min($length, $total - $base - $offset));
+        $packet->buffer = $length > 0 ? substr($binary, $base + $offset, $length) : "";
         $packet->length = $length;
         $offset += $length;
 
