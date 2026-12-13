@@ -46,18 +46,18 @@ $csc = file_get_contents($root . "/src/pocketmine/network/protocol/ContainerSetC
 check("ContainerSetContent count 钳制", substr_count($csc, "count too large") >= 2);
 $ce = file_get_contents($root . "/src/pocketmine/network/protocol/CraftingEventPacket.php");
 check("CraftingEvent size 超限抛异常", substr_count($ce, "size out of range") >= 2);
-check("Java 开窗查 PE viewer", substr_count($js, "self::hasPeViewer($tile)") >= 4);
+check("Java 开窗查 PE viewer", substr_count($js, 'self::hasPeViewer($tile)') >= 4);
 check("Java 潜影盒嵌套拦截", strpos($js, "chestIsShulker") !== false);
 check("PE 窗口距离失效校验", strpos($pl, "防远程搬空已开容器") !== false);
 check("PE addWindow 关旧容器窗", strpos($pl, "同时只保留一个容器窗口") !== false);
 check("PE 死亡关窗", strpos($pl, "死亡关全部容器窗口") !== false);
-check("PE 盔甲槽类型校验", strpos($pl, "getArmorType() - 1 === $packet->slot") !== false);
-check("PE 合成包长度校验", strpos($pl, "count($packet->input) < 9") !== false);
+check("PE 盔甲槽类型校验", strpos($pl, 'getArmorType() - 1 === $packet->slot') !== false);
+check("PE 合成包长度校验", strpos($pl, 'count($packet->input) < 9') !== false);
 check("PE 潜影盒嵌套拦截", strpos($pl, "潜影盒不得嵌套潜影盒") !== false);
 $ench = file_get_contents($root . "/src/pocketmine/inventory/EnchantInventory.php");
 check("附魔换物品重roll+关窗viewer+空entries守卫",
 	strpos($ench, "换物品必须重 roll") !== false and strpos($ench, "还有其他 viewer") !== false
-	and strpos($ench, "isset($this->entries[$i])") !== false);
+	and strpos($ench, 'isset($this->entries[$i])') !== false);
 $base = file_get_contents($root . "/src/pocketmine/inventory/BaseInventory.php");
 check("addItem 事件取消余量加回", substr_count($base, "余量加回") >= 1);
 foreach(["BrewingStand", "Hopper", "Dispenser", "Dropper"] as $t){

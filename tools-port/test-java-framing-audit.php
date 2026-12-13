@@ -223,7 +223,7 @@ checkResult("JavaSession close delegates to interface", strpos($sessionCloseBody
 // JavaSession::close() delegates bookkeeping to JavaInterface::closeSession;
 // the interface's explicit player-close path owns the C command.
 checkResult("player close enqueues socket close", strpos($playerCloseBody, '$this->forceCloseSession(') !== false && strpos($interfaceSource, '$this->dropConnection($sessionId);') !== false);
-checkResult("socket close removes pending send queue", strpos($netSource, 'unset($clients[$cid], $sendBuf[$cid], $clientAddr[$cid], $lastActivity[$cid]);') !== false);
+checkResult("socket close removes pending send queue", strpos($netSource, 'unset($idBySocket[spl_object_id($clients[$cid])], $clients[$cid], $sendBuf[$cid], $clientAddr[$cid], $lastActivity[$cid]);') !== false);
 
 echo "== packet id resources ==\n";
 $resourceDir = __DIR__ . "/../src/pocketmine/resources/java1.19.2";
