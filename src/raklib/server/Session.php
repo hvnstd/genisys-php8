@@ -111,19 +111,6 @@ class Session{
 		$this->lastUpdate = microtime(true);
 		$this->startTime = microtime(true);
 		$this->isActive = false;
-
-		//发送背压:未确认队列无界增长说明对端不读/不回 ACK,断开慢消费者防内存耗尽
-		//(原误置于构造器:队列恒空永不触发,且 $time 未定义;移至 update 才生效)
-		if(count($this->recoveryQueue) > 8192){
-			$this->disconnect("send queue overflow");
-			return;
-		}
-		foreach($this->splitTimes as $splitID => $splitTime){
-			if($time - $splitTime > 30){
-				unset($this->splitPackets[$splitID], $this->splitTimes[$splitID]);
-			}
-		}
-
 		$this->windowStart = -1;
 		$this->windowEnd = self::$WINDOW_SIZE;
 
@@ -154,6 +141,18 @@ class Session{
 			return;
 		}
 		$this->isActive = false;
+
+		//发送背压:未确认队列无界增长说明对端不读/不回 ACK,断开慢消费者防内存耗尽
+		//(原误置于构造器:队列恒空永不触发,且 $time 未定义;移至 update 才生效)
+		if(count($this->recoveryQueue) > 8192){
+			$this->disconnect("send queue overflow");
+			return;
+		}
+		foreach($this->splitTimes as $splitID => $splitTime){
+			if($time - $splitTime > 30){
+				unset($this->splitPackets[$splitID], $this->splitTimes[$splitID]);
+			}
+		}
 
 		if(count($this->ACKQueue) > 0){
 			$pk = new ACK();
