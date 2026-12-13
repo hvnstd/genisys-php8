@@ -38,6 +38,8 @@ class RCONInstance extends Thread{
 	private $password;
 	private $maxClients;
 	private $waiting;
+	/** @var bool 主线程已写回 response(空输出也是合法响应,不能用 response!=="" 判定) */
+	public $responseReady = false;
 
 	/** @var MainLogger */
 	private $logger;
@@ -276,9 +278,15 @@ class RCONInstance extends Thread{
 								}
 								if(strlen($payload) > 0){
 									$this->cmd = ltrim($payload);
-									$this->synchronized(function(){
+									$this->responseReady = false;
+									//带超时等待:旧 wait() 无超时,停机时主线程不再 check()
+									//通知,worker 永久挂在 wait、quit() join 死锁
+									$deadline = microtime(true) + 10;
+									$this->synchronized(function() use ($deadline){
 										$this->waiting = true;
-										$this->wait();
+										while(!$this->responseReady and $this->stop !== true and microtime(true) < $deadline){
+											$this->wait(100000);
+										}
 									});
 									$this->waiting = false;
 									$this->writePacket($client, $requestID, 0, str_replace("\n", "\r\n", trim($this->response)));

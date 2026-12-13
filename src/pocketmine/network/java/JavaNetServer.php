@@ -36,6 +36,11 @@ class JavaNetServer extends Thread{
 	//单连接发送缓冲上限:慢读客户端不消费时缓冲无界增长会吃光内存,超限断开该连接;
 	//单帧上限约 2MiB、出生区块突发为数 MiB 量级,8MiB 已留足余量
 	const MAX_SEND_BUFFER = 8388608; //8MiB
+	//跨线程队列水位:主线程长阻塞时网络线程入站 R 包无界积压、网络线程卡死时
+	//主线程出站 S 包无界积压,都会吃光内存。数据包(S/R)超限丢弃(TCP 客户端
+	//会因协议错位断开重连,优于整服 OOM);控制包(Q/C/O/D)绕过水位防关机
+	//死锁与会话表泄漏
+	const MAX_QUEUE_PACKETS = 16384;
 
 	/** @var \ThreadedLogger */
 	private $logger;
@@ -489,7 +494,18 @@ class JavaNetServer extends Thread{
 		return $this->internalQueue;
 	}
 
+	/** @var int 水位丢弃计数(双线程近似递增,仅诊断) */
+	private $droppedQueuePackets = 0;
+
+	public function getDroppedQueuePackets(){
+		return $this->droppedQueuePackets;
+	}
+
 	public function pushMainToThreadPacket($str){
+		if($str !== "" and $str[0] === "S" and $this->internalQueue->count() >= self::MAX_QUEUE_PACKETS){
+			++$this->droppedQueuePackets;
+			return;
+		}
 		$this->internalQueue[] = $str;
 	}
 
@@ -498,6 +514,10 @@ class JavaNetServer extends Thread{
 	}
 
 	public function pushThreadToMainPacket($str){
+		if($str !== "" and $str[0] === "R" and $this->externalQueue->count() >= self::MAX_QUEUE_PACKETS){
+			++$this->droppedQueuePackets;
+			return;
+		}
 		$this->externalQueue[] = $str;
 	}
 

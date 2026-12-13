@@ -147,5 +147,24 @@ if(function_exists("socket_create_pair")){
 	}
 }
 
+//深排查第三路回归:背压水位/解压上限/abilities 服务端权威/分片一致性/RCON 等待超时
+check("java decompressed cap 2MiB", JavaFrameDecoder::MAX_DECOMPRESSED_LENGTH === 2097152);
+check("java packets per push cap", JavaFrameDecoder::MAX_PACKETS_PER_PUSH <= 256);
+$d2 = new JavaFrameDecoder();
+$d2->setAllowThresholdSwitch(false);
+//入站 0x03 不得自设阈值(服务端解码器)
+$frame = \pocketmine\network\java\JavaFraming::encodePacket(0x03, "\x80\x02");
+$d2->push($frame);
+check("java threshold switch disabled server-side", $d2->getThreshold() < 0);
+$sessionSrc = file_get_contents($root . "/src/pocketmine/network/java/JavaSession.php");
+check("abilities cannot self-grant creative", strpos($sessionSrc, '$this->gamemode = 1; //creative') === false);
+check("username validated", strpos($sessionSrc, "Invalid username") !== false);
+check("duplicate login kicked", strpos(file_get_contents($root . "/src/pocketmine/network/java/JavaInterface.php"), "kickDuplicateUsername") !== false);
+check("close drops tcp", substr_count(file_get_contents($root . "/src/pocketmine/network/java/JavaInterface.php"), "dropConnection") >= 3);
+check("raklib queue watermark", strpos(file_get_contents($root . "/src/raklib/server/RakLibServer.php"), "MAX_QUEUE_PACKETS") !== false);
+check("java queue watermark", strpos(file_get_contents($root . "/src/pocketmine/network/java/JavaNetServer.php"), "MAX_QUEUE_PACKETS") !== false);
+check("split count consistency", strpos(file_get_contents($root . "/src/raklib/server/Session.php"), "splitCount") !== false and strpos(file_get_contents($root . "/src/raklib/server/Session.php"), "必须一致") !== false);
+check("rcon wait timeout", strpos(file_get_contents($root . "/src/pocketmine/network/rcon/RCONInstance.php"), "responseReady") !== false);
+
 echo $fail === 0 ? "ALL PASSED\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

@@ -128,6 +128,7 @@ class RCON{
 			}elseif($this->workers[$n]->isWaiting()){
 				if($this->workers[$n]->response !== ""){
 					$this->server->getLogger()->info($this->workers[$n]->response);
+					$this->workers[$n]->responseReady = true;
 					$this->workers[$n]->synchronized(function(RCONInstance $thread){
 						$thread->notify();
 					}, $this->workers[$n]);
@@ -143,6 +144,7 @@ class RCON{
 					}
 
 					$this->workers[$n]->response = $response->getMessage();
+					$this->workers[$n]->responseReady = true;
 					$this->workers[$n]->synchronized(function(RCONInstance $thread){
 						$thread->notify();
 					}, $this->workers[$n]);

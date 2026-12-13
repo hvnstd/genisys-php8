@@ -38,8 +38,9 @@ class SERVER_HANDSHAKE_DataPacket extends Packet{
 		["0.0.0.0", 0, 4],
 		["0.0.0.0", 0, 4],
 		["0.0.0.0", 0, 4],
+		["0.0.0.0", 0, 4],
 		["0.0.0.0", 0, 4]
-    ];
+    ]; //10 项:旧表 9 项循环 10 次每次握手 warning+少 6 字节
     
     public $sendPing;
     public $sendPong;

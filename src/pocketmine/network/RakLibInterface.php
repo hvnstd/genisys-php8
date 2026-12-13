@@ -156,11 +156,21 @@ class RakLibInterface implements ServerInstance, AdvancedSourceInterface{
 					}
 				}
 			}catch(\Throwable $e){
-				$logger = $this->server->getLogger();
-				if(\pocketmine\DEBUG > 1 and isset($pk)){
-					$logger->debug("Exception in packet " . get_class($pk) . " 0x" . bin2hex($packet->buffer));
+				//畸形包异常日志限速:旧代码每包 logException 含堆栈,截断包可刷爆日志
+				static $errWindow = 0;
+				static $errCount = 0;
+				$nowE = time();
+				if($nowE !== $errWindow){
+					$errWindow = $nowE;
+					$errCount = 0;
 				}
-				$logger->logException($e);
+				if(++$errCount <= 5){
+					$logger = $this->server->getLogger();
+					if(\pocketmine\DEBUG > 1 and isset($pk)){
+						$logger->debug("Exception in packet " . get_class($pk) . " 0x" . bin2hex($packet->buffer));
+					}
+					$logger->logException($e);
+				}
 			}
 		}
 	}

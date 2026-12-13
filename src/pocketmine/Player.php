@@ -1699,10 +1699,12 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 		$revert = false;
 
 		if($this->server->checkMovement){
-			if(($distanceSquared / ($tickDiff ** 2)) > 200){
+			//速度上限按模式:旧 200=14.1格/tick≈283格/秒形同虚设;tickDiff 封顶防卡顿瞬移
+			$speedCap = $this->isCreative() ? 25.0 : 2.25;
+			if(($distanceSquared / (min(5, max(1, $tickDiff)) ** 2)) > $speedCap){
 				$revert = true;
 			}else{
-				if($this->chunk === null or !$this->chunk->isGenerated()){
+				if(true){ //目的地区块一律查生成,旧代码只查当前区块可走进未生成区
 					$chunk = $this->level->getChunk(((int) $newPos->x >> 4), ((int) $newPos->z >> 4), false);
 					if($chunk === null or !$chunk->isGenerated()){
 						$revert = true;
@@ -2170,9 +2172,10 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 	public $eatCoolDown = 0;
 
 	public function eatFoodInHand(){
-		if($this->eatCoolDown + 2000 >= time() || !$this->spawned){
-			return;
+		if($this->eatCoolDown + 2 >= time() || !$this->spawned){
+			return; //吃食冷却 2 秒(旧代码从未赋值且单位错,可瞬吃整组)
 		}
+		$this->eatCoolDown = time();
 
 		$items = [ //TODO: move this to item classes
 			Item::APPLE => 4,
@@ -2760,7 +2763,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 					break;
 				}
 
-				$this->setSkin($packet->skin, $packet->skinName);
+				$this->setSkin($packet->skin, substr((string)$packet->skinName, 0, 64));
 
 				$this->server->getPluginManager()->callEvent($ev = new PlayerPreLoginEvent($this, "Plugin reason"));
 				if($ev->isCancelled()){
@@ -2773,7 +2776,13 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 
 				break;
 			case ProtocolInfo::MOVE_PLAYER_PACKET:
-				if($this->linkedEntity instanceof Entity){
+				if(!is_finite($packet->x) or !is_finite($packet->y) or !is_finite($packet->z)
+					or !is_finite($packet->yaw) or !is_finite($packet->pitch)
+					or abs($packet->x) > 30000000 or abs($packet->z) > 30000000 or $packet->y < -64 or $packet->y > 512){
+					break; //NaN/越界坐标毒化玩家与载具位置且无法自愈
+				}
+				if($this->linkedEntity instanceof Entity
+					and ($packet->x - $this->linkedEntity->x) ** 2 + ($packet->z - $this->linkedEntity->z) ** 2 <= 100){ //载具位移钳制,防骑乘任意传送
 					$entity = $this->linkedEntity;
 					if($entity instanceof Boat){
 						$entity->setPosition($this->temporalVector->setComponents($packet->x, $packet->y - 0.3, $packet->z));
@@ -2893,7 +2902,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 				if($packet->face >= 0 and $packet->face <= 5){ //Use Block, place
 					$this->setDataFlag(self::DATA_FLAGS, self::DATA_FLAG_ACTION, false);
 
-					if(!$this->canInteract($blockVector->add(0.5, 0.5, 0.5), 13) or $this->isSpectator()){
+					if(!$this->canInteract($blockVector->add(0.5, 0.5, 0.5), $this->isCreative() ? 13 : 7) or $this->isSpectator()){
 
 					}elseif($this->isCreative()){
 						$item = $this->inventory->getItemInHand();
@@ -3218,7 +3227,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 
 				switch($packet->action){
 					case PlayerActionPacket::ACTION_START_BREAK:
-						if($this->lastBreak !== PHP_INT_MAX or $pos->distanceSquared($this) > 10000){
+						if($this->lastBreak !== PHP_INT_MAX or $pos->distanceSquared($this) > 49){ //旧 100 格可远程灭火
 							break;
 						}
 						$target = $this->level->getBlock($pos);
@@ -3557,6 +3566,11 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 				break;
 			}
 
+				//Interact 统一距离校验:船/矿车/右键旧路径无校验可全图远程销毁/驯马/命名
+				if($target instanceof Entity and $packet->action !== InteractPacket::ACTION_LEAVE_VEHICLE
+					and !$this->canInteract($target, $this->isCreative() ? 13 : 8)){
+					break;
+				}
 				$cancelled = false;
 
 				if($target instanceof Player and $this->server->getConfigBoolean("pvp", true) === false
@@ -5332,6 +5346,9 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 	}
 
 	public function removeWindow(Inventory $inventory){
+		//关窗清待处理事务:旧代码事务跨关窗/传送/容器破坏存活,可复制+远程提取
+		$this->currentTransaction = null;
+		$this->craftingType = 0;
 		$inventory->close($this);
 		if(isset($this->windows[$inventory])){
 			$id = $this->windows[$inventory];

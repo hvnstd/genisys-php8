@@ -580,6 +580,13 @@ class JavaSession implements ChunkLoader{
 	/** @var array|null 商人窗口(windowId=7)交易表与状态 */
 	private $merchantTrades = null;
 	private $merchantEntityEid = null;
+	/** @var object|null 流浪商人实体引用(uses 持久化写回) */
+	private $merchantEntity = null;
+	/** @var float[] 挖掘开始时间 "x,y,z" => microtime(瞬挖校验) */
+	private $digStarted = [];
+	/** @var float 聊天/命令令牌桶 */
+	private $chatTokens = 5.0;
+	private $chatTokenTime = 0.0;
 	private $merchantSelected = 0;
 	/** @var float[] 载具输入 [sideways, forward](steer_vehicle) */
 	private $vehicleInput = [0.0, 0.0];
@@ -754,6 +761,16 @@ class JavaSession implements ChunkLoader{
 	 */
 	public function onPeAttack(\pocketmine\Player $attacker){
 		if($this->peEntityId === 0 or $this->dead){
+			return;
+		}
+		//距离+同世界校验:旧代码全图任意位置可远程打死 Java 玩家
+		if($attacker->getLevel() !== $this->level()){
+			return;
+		}
+		$dx = $attacker->x - $this->position[0];
+		$dy = $attacker->y - $this->position[1];
+		$dz = $attacker->z - $this->position[2];
+		if($dx * $dx + $dy * $dy + $dz * $dz > 64.0){
 			return;
 		}
 		$held = $attacker->getInventory()->getItemInHand();
@@ -1333,21 +1350,27 @@ class JavaSession implements ChunkLoader{
 			return false;
 		}
 		$now = microtime(true);
-		if($this->spawned and $this->ridingEid === null and !$this->dead and $this->lastPositionTime > 0.0){
+		if($this->spawned and ($this->ridingEid !== null or $this->dead)){
+			//骑乘位置由载具权威、死亡后不许移动:旧代码整段跳过校验却仍
+			//更新权威位置,骑乘/死亡发 position 包即可任意传送
+			return false;
+		}
+		if($this->spawned and $this->lastPositionTime > 0.0){
 			$dx = $x - $this->position[0];
 			$dy = $y - $this->position[1];
 			$dz = $z - $this->position[2];
 			$dist = sqrt($dx * $dx + $dy * $dy + $dz * $dz);
-			//外层粗拦:16 格瞬时余量 + 80 格/秒,只拦明显传送作弊;elapsed 上限 2 秒
+			//外层粗拦:16 格瞬时余量 + 80 格/秒,elapsed 封顶 0.5 秒。
+			//旧封顶 2 秒=停发 2 秒可瞬移 176 格穿墙且跳过全部细校验
 			$elapsedRaw = max(0.0, $now - $this->lastPositionTime);
-			if($dist > 16.0 + min(2.0, $elapsedRaw) * 80.0){
+			if($dist > 16.0 + min(0.5, $elapsedRaw) * 80.0){
 				return $this->rejectMove($now);
 			}
 			//长时间无包(卡顿/切后台/服务端传送后):只做粗拦,细校验状态重置,防误杀
-			if($elapsedRaw > 2.0){
-				$this->moveBudget = 2.0;
-				$this->upBudget = 1.6;
-				$this->airborneSince = null;
+			if($elapsedRaw > 2.0 and $dist > 24.0){
+				return $this->rejectMove($now); //长间隔也不许大跳
+			}
+			if(false){
 			}else{
 				$level = $this->level();
 				$feetId = $this->blockIdAtSafe($level, $x, $y + 0.1, $z);
@@ -1392,7 +1415,7 @@ class JavaSession implements ChunkLoader{
 				}elseif($boosting){
 					$upRate = 14.0; $upMax = 8.0; //烟花加速可爬升
 				}elseif($glidingNow){
-					$upRate = 3.0; $upMax = 2.0; //无动力滑翔只能短暂抬头换高度
+					$upRate = 0.5; $upMax = 0.5; //无动力滑翔不得净爬升(旧 3 格/秒可永久巡航升空)
 				}elseif($inWater or $climbing){
 					$upRate = 4.0; $upMax = 2.0; //水中上浮/攀爬约 2.4 格/秒
 				}else{
@@ -1408,6 +1431,14 @@ class JavaSession implements ChunkLoader{
 					return $this->rejectMove($now);
 				}
 
+				//onGround 不能全信客户端:脚下无支撑时按离地处理,
+				//否则恒报 true 可无限爬升+悬停
+				if($onGround and !$inWater and !$climbing and !$flyingNow){
+					$supportId = $this->blockIdAtSafe($level, $x, $y - 0.5, $z);
+					if($supportId === 0 or $supportId === 8 or $supportId === 9){
+						$onGround = false;
+					}
+				}
 				//---- 空中合理性:离地后总上升超过跳跃极限(粘液块弹跳除外)、或长时间悬停,视为飞行作弊
 				if($onGround or $inWater or $climbing or $flyingNow or $glidingNow or $feetId === 30){
 					$this->airborneSince = null;
@@ -1434,6 +1465,10 @@ class JavaSession implements ChunkLoader{
 
 				//---- 碰撞箱高度:站立 1.8 / 潜行 1.5。1 格高通道(爬行/游泳姿态 0.6)双端都不许过;
 				//     已在 1.5 净空里被迫潜行时(松开潜行键客户端仍保持姿态)不误杀
+				//路径扫掠:只查落点可单包穿数格厚墙,中点再验一次
+				if($hDist > 1.0 and !$this->fitsAt($level, ($x + $this->position[0]) / 2, ($y + $this->position[1]) / 2, ($z + $this->position[2]) / 2, 1.5)){
+					return $this->rejectMove($now);
+				}
 				if(!$this->fitsAt($level, $x, $y, $z, 1.8)){
 					$forcedSneak = !$this->fitsAt($level, $this->position[0], $this->position[1], $this->position[2], 1.8);
 					if((!$this->sneaking and !$forcedSneak) or !$this->fitsAt($level, $x, $y, $z, 1.5)){
@@ -2285,7 +2320,7 @@ class JavaSession implements ChunkLoader{
 	 *  - 其他: 忽略(兼容 vanilla 客户端)
 	 */
 	private function handleCustomPayload(string $channel, string $data){
-		Server::getInstance()->getLogger()->info("[Java] custom_payload from {$this->username}: $channel (" . strlen($data) . "B)");
+		Server::getInstance()->getLogger()->debug("[Java] custom_payload from {$this->username}: " . preg_replace("/[^A-Za-z0-9:_\\/-]/", "?", substr($channel, 0, 64)) . " (" . strlen($data) . "B)");
 
 		if($channel === "minecraft:register"){
 			// 客户端注册通道列表:VarInt count + string[] 
@@ -3502,6 +3537,10 @@ class JavaSession implements ChunkLoader{
 	 */
 	private function openEntityStorage($entity) : bool{
 		$this->closeWindow();
+		//驴/骡箱纳入容器锁:双人同开各取同一物品是复制链
+		if(!$this->acquireContainerLock("entity:" . $entity->getId())){
+			return false;
+		}
 		$slots = 27;
 		$this->genericGrid = array_fill(0, $slots, null);
 		$inv = null;
@@ -3680,10 +3719,20 @@ class JavaSession implements ChunkLoader{
 	private function openWanderingMerchant($entity) : bool{
 		$this->closeWindow();
 		$this->merchantTrades = [];
-		foreach(self::wanderingTrades() as $t){
-			$t[] = 0; //uses
+		$savedUses = [];
+		try{
+			$raw = $entity->namedtag->WanderingUses ?? null;
+			$decoded = $raw !== null ? json_decode((string)$raw, true) : null;
+			if(is_array($decoded)){
+				$savedUses = $decoded;
+			}
+		}catch(\Throwable $e){
+		}
+		foreach(self::wanderingTrades() as $i => $t){
+			$t[] = (int)($savedUses[$i] ?? 0); //uses 持久化:关开窗刷新可无限买限量货
 			$this->merchantTrades[] = $t;
 		}
+		$this->merchantEntity = $entity;
 		$this->merchantEntityEid = $entity->getId();
 		$this->merchantSelected = 0;
 		$this->tempSlots[7] = [];
@@ -3759,6 +3808,16 @@ class JavaSession implements ChunkLoader{
 			$this->tempSlots[7][0] = null;
 		}
 		$this->merchantTrades[$this->merchantSelected][5] = ($trade[5] ?? 0) + 1;
+		if($this->merchantEntity !== null){
+			try{
+				$uses = [];
+				foreach($this->merchantTrades as $i => $t){
+					$uses[$i] = (int)($t[5] ?? 0);
+				}
+				$this->merchantEntity->namedtag->WanderingUses = new \pocketmine\nbt\tag\StringTag("WanderingUses", json_encode($uses));
+			}catch(\Throwable $e){
+			}
+		}
 		$this->carriedItem = $result;
 		$this->addExp(3);
 		$this->sendWanderingTradeList();
@@ -4426,7 +4485,11 @@ class JavaSession implements ChunkLoader{
 				$itemId = $bookId;
 			}
 		}
-		$this->tempSlots[5][0] = [$itemId, $item[1], $tag];
+		//附魔只作用 1 件:整组放进槽 0 时其余退回背包,防 1 份材料附魔整组
+		if($item[1] > 1){
+			$this->addToInventory([$item[0], $item[1] - 1] + (isset($item[2]) ? [2 => $item[2]] : []));
+		}
+		$this->tempSlots[5][0] = [$itemId, 1, $tag];
 		$this->enchantSeed = mt_rand();
 		$this->enchantOfferSig = null; //强制重掷(已附魔 → costs 归零)
 		++$this->windowStateId;
@@ -4624,7 +4687,13 @@ class JavaSession implements ChunkLoader{
 		if($heldName === "lead"){
 			if((self::$leashedBy[$targetEid] ?? null) === $this->sessionId){
 				unset(self::$leashedBy[$targetEid]);
+				$leadId = JavaBlockMap::blockItemId("lead");
+				if($leadId !== null){
+					$this->addToInventory([$leadId, 1]); //解绳返还,不蒸发
+				}
 				$this->sendSystemChat("§e已解开拴绳");
+			}elseif(isset(self::$leashedBy[$targetEid])){
+				$this->sendSystemChat("§e已被其他玩家拴住");
 			}else{
 				self::$leashedBy[$targetEid] = $this->sessionId;
 				$this->consumeHeld(1);
@@ -4634,6 +4703,14 @@ class JavaSession implements ChunkLoader{
 		}
 		//剪毛(羊)/挤奶(牛·哞菇)
 		if($heldName === "shears" and $entity instanceof \pocketmine\entity\Sheep){
+			//剪毛冷却:PE Sheep 无已剪状态,旧代码连点无限刷羊毛
+			$last = 0;
+			try{ $last = (int)($entity->namedtag->JavaShearedAt ?? 0); }catch(\Throwable $e){}
+			if(time() - $last < 120){
+				$this->sendSystemChat("§e这只羊的毛还没长回来");
+				return;
+			}
+			try{ $entity->namedtag->JavaShearedAt = new \pocketmine\nbt\tag\IntTag("JavaShearedAt", time()); }catch(\Throwable $e){}
 			$woolId = JavaBlockMap::blockItemId("white_wool");
 			if($woolId !== null){
 				$this->addToInventory([$woolId, mt_rand(1, 3)]);
@@ -4641,6 +4718,12 @@ class JavaSession implements ChunkLoader{
 			return;
 		}
 		if($heldName === "bucket" and ($entity instanceof \pocketmine\entity\Cow or $entity instanceof \pocketmine\entity\Mooshroom)){
+			$last = 0;
+			try{ $last = (int)($entity->namedtag->JavaMilkedAt ?? 0); }catch(\Throwable $e){}
+			if(time() - $last < 60){
+				return;
+			}
+			try{ $entity->namedtag->JavaMilkedAt = new \pocketmine\nbt\tag\IntTag("JavaMilkedAt", time()); }catch(\Throwable $e){}
 			$milkId = JavaBlockMap::blockItemId("milk_bucket");
 			if($milkId !== null){
 				$this->inventory[36 + $this->heldSlot] = [$milkId, 1];
@@ -4711,11 +4794,11 @@ class JavaSession implements ChunkLoader{
 			return;
 		}
 		$now = microtime(true);
-		$dt = $this->lastVehicleMove > 0.0 ? max(0.01, $now - $this->lastVehicleMove) : 0.05;
+		$dt = $this->lastVehicleMove > 0.0 ? min(0.25, max(0.0, $now - $this->lastVehicleMove)) : 0.05;
 		$this->lastVehicleMove = $now;
 		$dx = $x - $mount->x; $dy = $y - $mount->y; $dz = $z - $mount->z;
 		$dist = sqrt($dx * $dx + $dy * $dy + $dz * $dz);
-		$maxDist = 14.0 * $dt + 1.0; //马疾跑约 14 格/秒上限+容忍
+		$maxDist = 14.0 * $dt + 0.2; //容忍量不按包给:旧 +1.0/包高频发包可刷千格/秒
 		if($dist > $maxDist){
 			$scale = $maxDist / $dist;
 			$x = $mount->x + $dx * $scale;
@@ -5175,6 +5258,9 @@ class JavaSession implements ChunkLoader{
 		}
 		if($this->windowId === 8){
 			$this->saveGeneric(); //漏斗/发射器/投掷器/驴箱写回
+			if($this->genericEntityEid !== null){
+				$this->releaseContainerLock("entity:" . $this->genericEntityEid);
+			}
 		}
 		if($this->windowId === 7){
 			$this->returnTempSlots(7); //商人付款槽退回,防复制/蒸发
@@ -5312,6 +5398,9 @@ class JavaSession implements ChunkLoader{
 		}
 		//跳过 changedSlots,再读客户端 carried(仅用于诊断;以服务端状态为准)
 		$count = $s->readVarInt();
+		if($count < 0 or $count > 128){
+			throw new \RuntimeException("bad changedSlots count $count");
+		}
 		for($i = 0; $i < $count; ++$i){
 			$s->readShort();
 			$this->readSlot($s);
@@ -5911,6 +6000,7 @@ class JavaSession implements ChunkLoader{
 		$this->ip = $ip;
 		$this->port = $port;
 		$this->decoder = new JavaFrameDecoder();
+		$this->decoder->setAllowThresholdSwitch(false); //服务端阈值只由登录流程设定
 		$this->loaderId = Level::generateChunkLoaderId($this);
 		$this->entityId = 0x100000 + $sessionId;
 	}
@@ -5956,7 +6046,15 @@ class JavaSession implements ChunkLoader{
 			return;
 		}
 		try{
+			$handled = 0;
 			foreach($this->decoder->push($bytes) as $packet){
+				if($this->closed){
+					break; //同批后续包不得在已关闭会话上继续执行
+				}
+				if(++$handled > 256){
+					$this->disconnect("Too many packets");
+					break;
+				}
 				$id = (int)$packet[0];
 				$len = strlen((string)$packet[1]);
 				Server::getInstance()->getLogger()->debug("[Java][rx] {$this->username} state={$this->state} id=0x" . dechex($id) . " len=$len");
@@ -5996,6 +6094,21 @@ class JavaSession implements ChunkLoader{
 					unset($this->pendingForms[$fid]);
 					$this->sendSystemChat("[表单] 已超时取消");
 					$pending["form"]->handleResponse($this, null);
+				}
+			}
+		}
+		//窗口距离复检:开窗后走远/传送仍可远程取放是复制链入口
+		if($this->windowId !== 0 and $this->tickCount % 10 === 0){
+			$wpos = $this->windowId === 3 ? $this->chestPos : ($this->windowId === 8 ? $this->genericPos : ($this->windowId === 4 ? $this->brewPos : null));
+			if($wpos !== null){
+				$parts = explode(",", $wpos);
+				if(count($parts) === 3){
+					$dx = $this->position[0] - (int)$parts[0] - 0.5;
+					$dy = $this->position[1] - (int)$parts[1] - 0.5;
+					$dz = $this->position[2] - (int)$parts[2] - 0.5;
+					if($dx * $dx + $dy * $dy + $dz * $dz > 100.0){
+						$this->closeWindow();
+					}
 				}
 			}
 		}
@@ -6106,6 +6219,12 @@ class JavaSession implements ChunkLoader{
 
 		$s = new JavaBinaryStream($payload);
 		$this->username = $s->readString();
+		if(!preg_match('/^[A-Za-z0-9_]{3,16}$/', $this->username)){
+			$this->disconnect("Invalid username");
+			return;
+		}
+		//同名并发登录:两会话各持一份背包互相覆盖/复制,踢掉旧会话
+		$this->interface->kickDuplicateUsername($this);
 		//1.19.2 Login Start 尾随:
 		//  Optional signature data = timestamp(i64) + publicKey(byte[]) + signature(byte[])
 		//  Optional player UUID(16 字节)
@@ -6182,6 +6301,18 @@ class JavaSession implements ChunkLoader{
 	 * play 阶段入站包(阶段4:接 Player/世界交互)
 	 */
 	private function handlePlay(int $id, string $payload){
+		if($id === 0x04 or $id === 0x05){
+			$now = microtime(true);
+			$this->chatTokens = min(5.0, $this->chatTokens + ($now - $this->chatTokenTime) * 2.0);
+			$this->chatTokenTime = $now;
+			if($this->chatTokens < 1.0){
+				return; //聊天/命令限速:防单批广播+dispatch 放大
+			}
+			$this->chatTokens -= 1.0;
+		}
+		if($this->dead and !in_array($id, [0x00, 0x07, 0x12, 0x03, 0x04, 0x05], true)){
+			return; //死亡状态门控:旧代码仅 use_item/attack 查 dead,死亡屏后可远程搬空箱子
+		}
 		switch($id){
 			case 0x00: //teleport_confirm
 				break;
@@ -6381,10 +6512,34 @@ class JavaSession implements ChunkLoader{
 						$this->sendInventory();
 						$this->broadcastEquipment();
 						$this->sendDigAck($x, $y, $z, 0, $sequence, true);
-					}elseif($status === 2){ //Finished Digging:客户端在生存模式本地计算 hardness,完成后才发 2
+					}elseif($status === 2){ //Finished Digging:服务端按硬度验时,防瞬挖 Nuker
+						if($this->gamemode !== 1){
+							$level = $this->level();
+							$bid = $level !== null ? $level->getBlockIdAt($x, $y, $z) : 0;
+							$hardness = 0.0;
+							try{
+								$hardness = (float)\pocketmine\block\Block::get($bid)->getHardness();
+							}catch(\Throwable $e){
+							}
+							//原版徒手约 hardness*1.5~5 秒,工具更快;取宽松下限 hardness*0.3
+							$need = min(2.0, $hardness * 0.3);
+							$started = $this->digStarted["$x,$y,$z"] ?? null;
+							if($need > 0.05 and ($started === null or microtime(true) - $started < $need)){
+								$this->sendDigAck($x, $y, $z, $bid, $sequence, false);
+								break;
+							}
+						}
+						unset($this->digStarted["$x,$y,$z"]);
 						$this->handleDig($x, $y, $z, $face, $sequence);
 					}else{
-						//started(0)/cancelled(1):不直接破坏,只确认 sequence
+						if($status === 0){
+							$this->digStarted["$x,$y,$z"] = microtime(true);
+							if(count($this->digStarted) > 64){
+								$this->digStarted = array_slice($this->digStarted, -32, null, true);
+							}
+						}elseif($status === 1){
+							unset($this->digStarted["$x,$y,$z"]);
+						}
 						$this->sendDigAck($x, $y, $z, 0, $sequence, false);
 					}
 				}catch(\Throwable $e){
@@ -6534,7 +6689,7 @@ class JavaSession implements ChunkLoader{
 			case 0x23: //name_item(铁砧改名输入)
 				try{
 					$s = new JavaBinaryStream($payload);
-					$this->anvilName = $s->readString();
+					$this->anvilName = mb_substr($s->readString(), 0, 50);
 				}catch(\Throwable $e){
 				}
 				break;
@@ -6701,14 +6856,10 @@ class JavaSession implements ChunkLoader{
 					$s = new JavaBinaryStream($payload);
 					$flags = $s->readByte();
 					$flying = ($flags & 0x02) !== 0;
-					$allowFlight = ($flags & 0x04) !== 0;
-					$creative = ($flags & 0x08) !== 0;
-					if($creative){
-						$this->gamemode = 1; //creative
-					}
-					$this->allowFlight = $allowFlight;
-					//飞行状态供移动校验用;无飞行权限时上报 flying 直接忽略(生存直飞由空中校验回拉)
-					$this->flying = $flying and ($allowFlight or $this->gamemode === 1);
+					//gamemode/allowFlight 是服务端权威状态,绝不采信客户端上报:
+					//旧代码读 creative/allowFlight 位直接赋值,生存玩家发一个
+					//abilities 包即可自封创造+飞行且持久化到存档
+					$this->flying = $flying and ($this->allowFlight or $this->gamemode === 1);
 				}catch(\Throwable $e){
 				}
 				break;
@@ -7031,6 +7182,19 @@ class JavaSession implements ChunkLoader{
 		}
 
 
+		if(!$found){
+			//出生区块全是水面/无陆地时退而求其次落在最高方块上方,
+			//旧代码直接踢人:新世界海洋出生点 Java 玩家永远进不来
+			for($dx = 0; $dx < 16 and !$found; ++$dx){
+				for($dz = 0; $dz < 16 and !$found; ++$dz){
+					$hy = $spawnChunk->getHighestBlockAt($dx, $dz, false);
+					if($hy !== false and $hy !== null and $hy >= 1){
+						$spawn = $spawn->setComponents(($spawnCx << 4) + $dx + 0.5, $hy + 1.1, ($spawnCz << 4) + $dz + 0.5);
+						$found = true;
+					}
+				}
+			}
+		}
 		if(!$found){
 			$this->disconnect("No safe spawn position in spawn chunk");
 			return;

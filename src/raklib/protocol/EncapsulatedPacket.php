@@ -108,7 +108,8 @@ class EncapsulatedPacket{
 			if($reliability <= 4 and $reliability !== 2){
 				$packet->orderIndex = Binary::readLTriad(substr($binary, $base + $offset, 3));
 				$offset += 3;
-				$packet->orderChannel = ord($binary[$base + $offset++]);
+				$packet->orderChannel = $base + $offset < strlen($binary) ? ord($binary[$base + $offset]) : 0;
+				++$offset; //截断包越界读旧代码 warning+ValueError 刷日志
 			}
 		}
 

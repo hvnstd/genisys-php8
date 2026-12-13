@@ -53,7 +53,7 @@ abstract class DataPacket extends Packet{
 
         $count = 0;
         while(!$this->feof()){
-            if(++$count > 512){ //单个 UDP 包内子包数上限,防畸形小包刷 CPU
+            if(++$count > 64){ //单个 UDP 包内子包数上限(512 可被单报塞满放大),防畸形小包刷 CPU
                 break;
             }
             $offset = 0;
