@@ -35,7 +35,7 @@ class DrownedAI{
 
 	public function DrownedTick(){
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
-			foreach($level->getEntities() as $zo){
+			foreach($level->getEntitiesByClasses([Drowned::class]) as $zo){
 				if(!($zo instanceof Drowned) or !$zo->isAlive()){
 					continue;
 				}

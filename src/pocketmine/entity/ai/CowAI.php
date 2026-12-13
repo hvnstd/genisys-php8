@@ -47,7 +47,7 @@ class CowAI{
 		$this->dif = $this->AIHolder->getServer()->getDifficulty();
 		//$this->getLogger()->info("牛数量：".count($this->plugin->Cow));
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
-			foreach($level->getEntities() as $zo){
+			foreach($level->getEntitiesByClasses([Cow::class, Mooshroom::class, Pig::class, Sheep::class, Ocelot::class, Wolf::class, WanderingTrader::class]) as $zo){
 				if((($zo::NETWORK_ID == Cow::NETWORK_ID) or ($zo::NETWORK_ID == Mooshroom::NETWORK_ID) or ($zo::NETWORK_ID == Pig::NETWORK_ID) or ($zo::NETWORK_ID == Sheep::NETWORK_ID) or
 					($zo::NETWORK_ID == Ocelot::NETWORK_ID) or ($zo::NETWORK_ID == Wolf::NETWORK_ID) or ($zo instanceof WanderingTrader))
 					and !($zo instanceof AbstractHorse and $zo->getLinkedEntity() !== null)){
@@ -176,7 +176,7 @@ class CowAI{
 
 	public function CowRandomWalk(){
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
-			foreach($level->getEntities() as $zo){
+			foreach($level->getEntitiesByClasses([Cow::class, Mooshroom::class, Pig::class, Sheep::class, Ocelot::class, Wolf::class, WanderingTrader::class]) as $zo){
 				if(($zo::NETWORK_ID == Cow::NETWORK_ID) or ($zo::NETWORK_ID == Mooshroom::NETWORK_ID) or ($zo::NETWORK_ID == Pig::NETWORK_ID) or ($zo::NETWORK_ID == Sheep::NETWORK_ID) or
 					($zo::NETWORK_ID == Ocelot::NETWORK_ID) or ($zo::NETWORK_ID == Wolf::NETWORK_ID)){
 					if(isset($this->AIHolder->Cow[$zo->getId()])){

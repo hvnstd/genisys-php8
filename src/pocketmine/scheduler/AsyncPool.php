@@ -201,7 +201,10 @@ class AsyncPool{
 
 		$deadline = microtime(true) + 30.0;
 		while(count($this->tasks) > 0){
-			foreach(array_values($this->tasks) as $task){
+			if(count($this->tasks) === 0){
+			return;
+		}
+		foreach(array_values($this->tasks) as $task){
 				if($task->isRunning()){
 					continue;
 				}

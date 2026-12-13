@@ -79,7 +79,7 @@ class ZombieAI{
 		$this->dif = $this->AIHolder->getServer()->getDifficulty();
 		//$this->getLogger()->info("僵尸数量：".count($this->plugin->zombie));
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
-			foreach ($level->getEntities() as $zo){
+			foreach ($level->getEntitiesByClasses([Zombie::class, PigZombie::class]) as $zo){
 				if($zo::NETWORK_ID == Zombie::NETWORK_ID or $zo::NETWORK_ID == PigZombie::NETWORK_ID){
 					if ($this->AIHolder->willMove($zo)) {
 						if (!isset($this->AIHolder->zombie[$zo->getId()])){
@@ -212,7 +212,7 @@ class ZombieAI{
 	 */
 	public function ZombieHateFinder() {
 		foreach ($this->AIHolder->getServer()->getLevels () as $level) {
-			foreach ($level->getEntities() as $zo) {
+			foreach ($level->getEntitiesByClasses([Zombie::class, PigZombie::class]) as $zo) {
 				if ($zo::NETWORK_ID == Zombie::NETWORK_ID) {
 					if (isset($this->AIHolder->zombie[$zo->getId()])) {
 						$zom = &$this->AIHolder->zombie[$zo->getId()];
@@ -248,7 +248,7 @@ class ZombieAI{
 	 */
 	public function ZombieHateWalk() {
 		foreach ($this->AIHolder->getServer()->getLevels () as $level) {
-			foreach ($level->getEntities() as $zo) {
+			foreach ($level->getEntitiesByClasses([Zombie::class, PigZombie::class]) as $zo) {
 				if ($zo::NETWORK_ID == Zombie::NETWORK_ID or $zo::NETWORK_ID == PigZombie::NETWORK_ID) {
 					if (isset($this->AIHolder->zombie[$zo->getId()])) {
 						$zom = &$this->AIHolder->zombie[$zo->getId()];
@@ -259,7 +259,7 @@ class ZombieAI{
 
 							//僵尸碰撞检测 by boybook
 							/*
-							foreach ($level->getEntities() as $zo0) {
+							foreach ($level->getEntitiesByClasses([Zombie::class, PigZombie::class]) as $zo0) {
 								if ($zo0 instanceof Zombie and !($zo0 == $zo)) {
 									if ($zo->distance($zo0) <= $this->width * 2) {
 										$dx = $zo->x - $zo0->x;
@@ -400,7 +400,7 @@ $xxx =0;$zzz=0;
 	 */
 	public function ZombieRandomWalk() {
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
-			foreach ($level->getEntities() as $zo) {
+			foreach ($level->getEntitiesByClasses([Zombie::class, PigZombie::class]) as $zo) {
 				if ($zo::NETWORK_ID == Zombie::NETWORK_ID or $zo::NETWORK_ID == PigZombie::NETWORK_ID) {
 					if (isset($this->AIHolder->zombie[$zo->getId()])) {
 						$zom = &$this->AIHolder->zombie[$zo->getId()];
@@ -531,7 +531,7 @@ $xxx =0;$zzz=0;
 	 */
 	public function ZombieFire() {
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
-			foreach ($level->getEntities() as $zo){
+			foreach ($level->getEntitiesByClasses([Zombie::class, PigZombie::class]) as $zo){
 				if ($zo::NETWORK_ID == Zombie::NETWORK_ID and !($zo instanceof Husk) and !($zo instanceof \pocketmine\entity\Drowned)) { //尸壳/溺尸白天不燃烧
 					//var_dump($p->getLevel()->getTime());
 					/* Don't use time directly

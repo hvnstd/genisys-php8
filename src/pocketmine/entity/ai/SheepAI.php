@@ -43,7 +43,7 @@ class SheepAI{
 		$this->dif = $this->AIHolder->getServer()->getDifficulty();
 		//$this->getLogger()->info("羊数量：".count($this->plugin->Sheep));
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
-			foreach($level->getEntities() as $zo){
+			foreach($level->getEntitiesByClasses([Sheep::class]) as $zo){
 				if($zo instanceof Sheep){
 					if($this->AIHolder->willMove($zo)){
 						if(!isset($this->AIHolder->Sheep[$zo->getId()])){
@@ -164,7 +164,7 @@ class SheepAI{
 
 	public function SheepRandomWalk(){
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
-			foreach($level->getEntities() as $zo){
+			foreach($level->getEntitiesByClasses([Sheep::class]) as $zo){
 				if($zo instanceof Sheep){
 					if(isset($this->AIHolder->Sheep[$zo->getId()])){
 						$zom = &$this->AIHolder->Sheep[$zo->getId()];

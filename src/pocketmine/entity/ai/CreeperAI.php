@@ -74,7 +74,7 @@ class CreeperAI{
 		$this->dif = $this->AIHolder->getServer()->getDifficulty();
 		//$this->getLogger()->info("苦力怕数量：".count($this->plugin->Creeper));
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
-			foreach ($level->getEntities() as $zo){
+			foreach ($level->getEntitiesByClasses([Creeper::class]) as $zo){
 				if($zo instanceof Creeper){	
 					if ($this->AIHolder->willMove($zo)) {
 						if (!isset($this->AIHolder->Creeper[$zo->getId()])){
@@ -207,7 +207,7 @@ class CreeperAI{
 	 */
 	public function CreeperHateFinder() {
 		foreach ($this->AIHolder->getServer()->getLevels () as $level) {
-			foreach ($level->getEntities() as $zo) {
+			foreach ($level->getEntitiesByClasses([Creeper::class]) as $zo) {
 				if ($zo instanceof Creeper) {
 					if (isset($this->AIHolder->Creeper[$zo->getId()])) {
 						$zom = &$this->AIHolder->Creeper[$zo->getId()];
@@ -243,7 +243,7 @@ class CreeperAI{
 	 */
 	public function CreeperHateWalk() {
 		foreach ($this->AIHolder->getServer()->getLevels () as $level) {
-			foreach ($level->getEntities() as $zo) {
+			foreach ($level->getEntitiesByClasses([Creeper::class]) as $zo) {
 				if ($zo instanceof Creeper) {
 					if (isset($this->AIHolder->Creeper[$zo->getId()])) {
 						$zom = &$this->AIHolder->Creeper[$zo->getId()];
@@ -253,7 +253,7 @@ class CreeperAI{
 							$zom['canjump'] = true;
 
 							//苦力怕碰撞检测 by boybook
-							foreach ($level->getEntities() as $zo0) {
+							foreach ($level->getEntitiesByClasses([Creeper::class]) as $zo0) {
 								if ($zo0 instanceof Creeper and !($zo0 == $zo)) {
 									if ($zo->distance($zo0) <= $this->width * 2) {
 										$dx = $zo->x - $zo0->x;
@@ -393,7 +393,7 @@ class CreeperAI{
 	 */
 	public function CreeperRandomWalk() {
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
-			foreach ($level->getEntities() as $zo) {
+			foreach ($level->getEntitiesByClasses([Creeper::class]) as $zo) {
 				if ($zo instanceof Creeper) {
 					if (isset($this->AIHolder->Creeper[$zo->getId()])) {
 						$zom = &$this->AIHolder->Creeper[$zo->getId()];

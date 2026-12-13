@@ -31,7 +31,7 @@ class PhantomAI{
 
 	public function PhantomTick(){
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
-			foreach($level->getEntities() as $zo){
+			foreach($level->getEntitiesByClasses([Phantom::class]) as $zo){
 				if(!($zo instanceof Phantom) or !$zo->isAlive()){
 					continue;
 				}

@@ -66,7 +66,7 @@ class NetherAI{
 
 	public function NetherTick(){
 		foreach($this->AIHolder->getServer()->getLevels() as $level){
-			foreach($level->getEntities() as $zo){
+			foreach($level->getEntitiesByClasses([PiglinBrute::class, Piglin::class, Hoglin::class, Strider::class, Wither::class]) as $zo){
 				if(!$zo->isAlive()){
 					continue;
 				}
@@ -165,7 +165,7 @@ class NetherAI{
 		}
 
 		//找附近掉落的金锭
-		foreach($zo->getLevel()->getEntities() as $e){
+		foreach($zo->getLevel()->getEntitiesByClasses([DroppedItem::class]) as $e){
 			if($e instanceof DroppedItem and $e->isAlive() and $e->getItem()->getId() === Item::GOLD_INGOT and $zo->distance($e) <= 8){
 				if($zo->distance($e) <= 1.5){
 					$item = $e->getItem();

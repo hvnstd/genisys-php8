@@ -43,7 +43,7 @@ class ChickenAI{
 		$this->dif = $this->AIHolder->getServer()->getDifficulty();
 		//$this->getLogger()->info("雞数量：".count($this->plugin->Chicken));
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
-			foreach ($level->getEntities() as $zo){
+			foreach ($level->getEntitiesByClasses([Chicken::class]) as $zo){
 				if($zo instanceof Chicken){
 					if ($this->AIHolder->willMove($zo)) {
 						if (!isset($this->AIHolder->Chicken[$zo->getId()])){
@@ -169,7 +169,7 @@ class ChickenAI{
 
 	public function ChickenRandomWalk() {
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
-			foreach ($level->getEntities() as $zo) {
+			foreach ($level->getEntitiesByClasses([Chicken::class]) as $zo) {
 				if ($zo instanceof Chicken) {
 					if (isset($this->AIHolder->Chicken[$zo->getId()])) {
 						$zom = &$this->AIHolder->Chicken[$zo->getId()];
