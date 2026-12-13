@@ -77,7 +77,14 @@ class Bricks extends Solid{
 	public function onUpdate($type){
 		if($type === Level::BLOCK_UPDATE_SCHEDULED and $this->isTarget()){
 			if(self::targetStrength($this) === 0){
+				$key = $this->getLevel()->getId() . ":" . Level::blockHash((int) $this->x, (int) $this->y, (int) $this->z);
+				unset(self::$targetPower[$key]);
 				$this->notifyNeighbors();
+			}else{
+				//重击刷新了到期时间但旧调度先到:按剩余重排,防恒通电
+				$key = $this->getLevel()->getId() . ":" . Level::blockHash((int) $this->x, (int) $this->y, (int) $this->z);
+				$remain = (self::$targetPower[$key][1] ?? 0) - $this->getLevel()->getServer()->getTick();
+				$this->getLevel()->scheduleUpdate($this, max(1, $remain));
 			}
 		}
 		if(FunctionalBlocks::isFunctional($this->id, $this->meta)){

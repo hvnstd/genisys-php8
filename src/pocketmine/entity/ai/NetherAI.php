@@ -166,7 +166,7 @@ class NetherAI{
 
 		//找附近掉落的金锭
 		foreach($zo->getLevel()->getEntitiesByClasses([DroppedItem::class]) as $e){
-			if($e instanceof DroppedItem and $e->isAlive() and $e->getItem()->getId() === Item::GOLD_INGOT and $zo->distance($e) <= 8){
+			if($e instanceof DroppedItem and !$e->closed and $e->isAlive() and $e->getItem()->getId() === Item::GOLD_INGOT and $zo->distance($e) <= 8){
 				if($zo->distance($e) <= 1.5){
 					$item = $e->getItem();
 					if($item->getCount() > 1){
@@ -299,7 +299,7 @@ class NetherAI{
 		}
 		$speed = 0.7;
 		$level = $zo->getLevel();
-		$chunk = $level->getChunk(((int) $zo->getX()) >> 4, ((int) $zo->getZ()) >> 4, true);
+		$chunk = $level->getChunk(((int) floor($zo->getX())) >> 4, ((int) floor($zo->getZ())) >> 4, true);
 		if($chunk === null){
 			return;
 		}

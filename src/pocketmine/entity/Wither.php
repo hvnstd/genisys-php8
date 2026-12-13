@@ -23,8 +23,8 @@ class Wither extends Ghast{
 	}
 
 	public function initEntity(){
-		$this->setMaxHealth(300);
 		parent::initEntity();
+		$this->setMaxHealth(300); //须在Ghast(10)之后
 	}
 
 	public function getDrops(){

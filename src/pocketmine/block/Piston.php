@@ -58,6 +58,15 @@ class Piston extends Solid{
 		self::PUMPKIN_STEM => true, self::MELON_STEM => true, self::SUGARCANE_BLOCK => true,
 		self::CACTUS => true, self::DOUBLE_PLANT => true, self::RAIL => true,
 		self::POWERED_RAIL => true, self::DETECTOR_RAIL => true, self::ACTIVATOR_RAIL => true,
+		//多格方块只推一半会留孤儿半块,按脆弱处理
+		self::BED_BLOCK => true, self::DOOR_BLOCK => true, self::IRON_DOOR_BLOCK => true,
+		self::SPRUCE_DOOR_BLOCK => true, self::BIRCH_DOOR_BLOCK => true, self::JUNGLE_DOOR_BLOCK => true,
+		self::ACACIA_DOOR_BLOCK => true, self::DARK_OAK_DOOR_BLOCK => true,
+		self::STONE_PRESSURE_PLATE => true, self::WOODEN_PRESSURE_PLATE => true,
+		self::LIGHT_WEIGHTED_PRESSURE_PLATE => true, self::HEAVY_WEIGHTED_PRESSURE_PLATE => true,
+		self::TRAPDOOR => true, self::IRON_TRAPDOOR => true,
+		self::FENCE_GATE => true, self::FENCE_GATE_SPRUCE => true, self::FENCE_GATE_BIRCH => true,
+		self::FENCE_GATE_JUNGLE => true, self::FENCE_GATE_DARK_OAK => true, self::FENCE_GATE_ACACIA => true,
 	];
 
 	public function __construct($meta = 0){
@@ -81,7 +90,8 @@ class Piston extends Solid{
 	}
 
 	public function getFacing() : int{
-		return $this->meta & 0x7;
+		$f = $this->meta & 0x7;
+		return $f <= 5 ? $f : Vector3::SIDE_NORTH; //非法meta6/7防自推
 	}
 
 	public function isExtended() : bool{
@@ -172,6 +182,10 @@ class Piston extends Solid{
 		$queue = [$this->getSide($facing)];
 		while(!empty($queue)){
 			$block = array_shift($queue);
+			if($block->y < 0 or $block->y >= 128
+				or $this->getLevel()->getChunk(((int) floor($block->x)) >> 4, ((int) floor($block->z)) >> 4, false) === null){
+				return null; //越界/未加载区块读作Air会删方块或强行生成覆盖
+			}
 			$hash = Level::blockHash((int) $block->x, (int) $block->y, (int) $block->z);
 			if(isset($seen[$hash])){
 				continue;
@@ -215,6 +229,10 @@ class Piston extends Solid{
 		//校验每个移动方块的目标格:为空/可破坏/同在移动列表内
 		foreach($move as $block){
 			$dest = $block->getSide($facing);
+			if($dest->y < 0 or $dest->y >= 128
+				or $this->getLevel()->getChunk(((int) floor($dest->x)) >> 4, ((int) floor($dest->z)) >> 4, false) === null){
+				return null;
+			}
 			$destHash = Level::blockHash((int) $dest->x, (int) $dest->y, (int) $dest->z);
 			if(isset($seen[$destHash])){
 				continue;
@@ -282,7 +300,7 @@ class Piston extends Solid{
 		}
 		$this->meta &= ~0x8;
 		$level->setBlock($this, $this, true, false);
-		if($this->isSticky()){
+		if($this->isSticky() and $level->getBlock($headPos)->getId() === self::AIR){
 			$front = $headPos->getSide($facing);
 			$block = $level->getBlock($front);
 			$id = $block->getId();

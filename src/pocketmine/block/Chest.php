@@ -113,6 +113,9 @@ class Chest extends Transparent{
 
 		if(!$isShulker and $item->hasCustomBlockData()){
 			foreach($item->getCustomBlockData() as $key => $v){
+				if($key === \pocketmine\item\ShulkerBox::TILE_MARKER or $key === "pairx" or $key === "pairz"){
+					continue; //防普通箱子伪造潜影标记转化
+				}
 				$nbt->{$key} = $v;
 			}
 		}

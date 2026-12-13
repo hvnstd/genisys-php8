@@ -33,12 +33,13 @@ class AcaciaWoodStairs extends Stair{
 	}
 
 	public function getName() : string{
-		return "Acacia Wood Stairs";
+		$shape = BlockCarrier::shapeCarrierName($this->id, $this->meta);
+		return $shape !== null ? BlockCarrier::SHAPE_CARRIERS[$shape][1] : "Acacia Wood Stairs";
 	}
 
 	public function getDrops(Item $item) : array {
 		return [
-			[$this->id, 0, 1],
+			[$this->id, BlockCarrier::shapeCarrierName($this->id, $this->meta) !== null ? 8 : 0, 1],
 		];
 	}
 

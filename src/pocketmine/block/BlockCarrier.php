@@ -524,6 +524,12 @@ class BlockCarrier{
 		if($e[0] === "copper_ore" or $e[0] === "deepslate_copper_ore"){
 			return [[\pocketmine\item\Item::RAW_COPPER, 0, mt_rand(2, 5)]]; //与石材族 drop 规格一致(2-5)
 		}
+		if($e[0] === "deepslate_iron_ore"){
+			return [[\pocketmine\item\Item::RAW_IRON, 0, 1]];
+		}
+		if($e[0] === "deepslate_gold_ore"){
+			return [[\pocketmine\item\Item::RAW_GOLD, 0, 1]];
+		}
 		if(($e[3] ?? null) === false){
 			return []; //如强化深板岩
 		}

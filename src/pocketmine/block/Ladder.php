@@ -104,6 +104,10 @@ class Ladder extends Transparent{
 
 
 	public function place(Item $item, Block $block, Block $target, $face, $fx, $fy, $fz, ?Player $player = null){
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			$this->getLevel()->setBlock($block, $this, true, true); //脚手架载体保meta,不变梯子
+			return true;
+		}
 		if($target->isTransparent() === false){
 			$faces = [
 				2 => 2,
@@ -151,7 +155,7 @@ class Ladder extends Transparent{
 
 	public function getDrops(Item $item) : array {
 		return [
-			[$this->id, 0, 1],
+			[$this->id, BlockCarrier::isCarrier($this->id, $this->meta) ? $this->meta : 0, 1],
 		];
 	}
 }

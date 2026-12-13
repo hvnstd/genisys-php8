@@ -79,6 +79,20 @@ class Comparator extends RedstoneSource{
 		return $from->equals($this->getSide($this->getDirection())) and $this->getStrength() > 0;
 	}
 
+	//只向输出面供能,防线OFF重算时全向误触发(开门/点TNT)
+	public function activate(array $ignore = []){
+		if($this->canCalc() and $this->getStrength() > 0){
+			$this->maxStrength = $this->getStrength();
+			$this->activateBlock($this->getSide($this->getDirection()));
+		}
+	}
+
+	public function deactivate(array $ignore = []){
+		if($this->canCalc()){
+			$this->deactivateBlock($this->getSide($this->getDirection()));
+		}
+	}
+
 	public function place(Item $item, Block $block, Block $target, $face, $fx, $fy, $fz, ?Player $player = null){
 		$down = $this->getSide(Vector3::SIDE_DOWN);
 		if($down instanceof Transparent and $down->getId() != Block::INACTIVE_REDSTONE_LAMP and $down->getId() != Block::ACTIVE_REDSTONE_LAMP){
@@ -234,16 +248,16 @@ class Comparator extends RedstoneSource{
 			$front = $this->getSide($dir);
 			if($front->getId() === self::REDSTONE_WIRE){
 				/** @var RedstoneWire $front */
+				if($output < $old){
+					$front->calcSignal(0, RedstoneWire::OFF); //线ON只升不降,先清再灌
+				}
 				if($output > 0){
 					$front->calcSignal($output, RedstoneWire::ON);
-				}else{
-					$front->calcSignal(0, RedstoneWire::OFF);
 				}
-			}else{
+			}elseif($output > 0){
 				$this->activateBlockWithoutWire($front);
-				if($output === 0){
-					$this->deactivateBlockWithoutWire($front);
-				}
+			}else{
+				$this->deactivateBlockWithoutWire($front); //关断不再先激活
 			}
 			$this->getLevel()->updateAround($this);
 		}

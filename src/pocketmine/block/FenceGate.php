@@ -103,7 +103,7 @@ class FenceGate extends Transparent implements ElectricalAppliance{
 
 	public function getDrops(Item $item) : array {
 		return [
-			[$this->id, 0, 1],
+			[$this->id, $this->meta & 0x08, 1], //保留载体物种位
 		];
 	}
 
@@ -114,7 +114,7 @@ class FenceGate extends Transparent implements ElectricalAppliance{
 			2 => 1,
 			3 => 2,
 		];
-		if($player !== null) $this->meta = ($faces[$player instanceof Player ? $player->getDirection() : 0] & 0x03) | ((~$this->meta) & 0x04);
+		if($player !== null) $this->meta = ($this->meta & 0x08) | ($faces[$player instanceof Player ? $player->getDirection() : 0] & 0x03) | ((~$this->meta) & 0x04); //保留载体位
 		else $this->meta ^= 0x04;
 		$this->getLevel()->setBlock($this, $this, true);
 		$this->level->addSound(new DoorSound($this));

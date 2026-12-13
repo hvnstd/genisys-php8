@@ -62,7 +62,7 @@ class FunctionalBlocks{
 				}
 				return true;
 			case 5: //制箭台:木棍+羽毛+燧石 -> 箭(村民工作站语义保留)
-				if(self::takeFromInventory($player, Item::STICK, -1, 1) and self::takeFromInventory($player, Item::FEATHER, -1, 1) and self::takeFromInventory($player, Item::FLINT, -1, 1)){
+				if(self::hasInInventory($player, Item::STICK) and self::hasInInventory($player, Item::FEATHER) and self::hasInInventory($player, Item::FLINT) and self::takeFromInventory($player, Item::STICK, -1, 1) and self::takeFromInventory($player, Item::FEATHER, -1, 1) and self::takeFromInventory($player, Item::FLINT, -1, 1)){ //先全查再扣,防部分消耗蒸发
 					self::give($player, Item::get(Item::ARROW, 0, 4));
 					$player->sendMessage("§a制箭台:制成 4 支箭");
 				}else{
@@ -243,6 +243,18 @@ class FunctionalBlocks{
 			$held->setCount($held->getCount() - 1);
 			$inv->setItem($slot, $held);
 		}
+	}
+
+	private static function hasInInventory(Player $player, int $id) : bool{
+		if($player->isCreative()){
+			return true;
+		}
+		foreach($player->getInventory()->getContents() as $it){
+			if($it->getId() === $id and $it->getCount() >= 1){
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static function takeFromInventory(Player $player, int $id, int $meta, int $count) : bool{

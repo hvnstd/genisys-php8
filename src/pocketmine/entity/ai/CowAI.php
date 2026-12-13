@@ -50,7 +50,8 @@ class CowAI{
 			foreach($level->getEntitiesByClasses([Cow::class, Mooshroom::class, Pig::class, Sheep::class, Ocelot::class, Wolf::class, WanderingTrader::class]) as $zo){
 				if((($zo::NETWORK_ID == Cow::NETWORK_ID) or ($zo::NETWORK_ID == Mooshroom::NETWORK_ID) or ($zo::NETWORK_ID == Pig::NETWORK_ID) or ($zo::NETWORK_ID == Sheep::NETWORK_ID) or
 					($zo::NETWORK_ID == Ocelot::NETWORK_ID) or ($zo::NETWORK_ID == Wolf::NETWORK_ID) or ($zo instanceof WanderingTrader))
-					and !($zo instanceof AbstractHorse and $zo->getLinkedEntity() !== null)){
+					and !($zo instanceof AbstractHorse and $zo->getLinkedEntity() !== null)
+					and !($zo instanceof \pocketmine\entity\Hoglin or $zo instanceof \pocketmine\entity\Strider or $zo instanceof \pocketmine\entity\Goat or $zo instanceof \pocketmine\entity\PolarBear or $zo instanceof \pocketmine\entity\Ravager)){ //自有AI的借模型实体不双驱动
 					if($this->AIHolder->willMove($zo)){
 						if(!isset($this->AIHolder->Cow[$zo->getId()])){
 							$this->AIHolder->Cow[$zo->getId()] = array(
@@ -81,6 +82,9 @@ class CowAI{
 								'knockBack' => false,
 							);
 							$zom = &$this->AIHolder->Cow[$zo->getId()];
+						if(abs($zom['x'] - $zo->getX()) > 3 or abs($zom['z'] - $zo->getZ()) > 3){
+							$zom['x'] = $zo->getX(); $zom['y'] = $zo->getY(); $zom['z'] = $zo->getZ(); //骑乘/传送后防回弹
+						}
 							$zom['x'] = $zo->getX();
 							$zom['y'] = $zo->getY();
 							$zom['z'] = $zo->getZ();

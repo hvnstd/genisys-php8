@@ -54,7 +54,7 @@ class ThrownEnderPearl extends Projectile{
 			return;
 		}
 		$owner = $this->shootingEntity;
-		if($owner instanceof Player and $owner->isAlive() and !$owner->closed){
+		if($owner instanceof Player and $owner->isAlive() and !$owner->closed and $owner->getLevel() === $this->level){ //切维度/死亡后失效
 			$owner->teleport(new \pocketmine\level\Position($this->x, $this->y, $this->z, $this->level));
 			if($owner->isSurvival()){
 				$owner->attack(5, new \pocketmine\event\entity\EntityDamageEvent($owner, \pocketmine\event\entity\EntityDamageEvent::CAUSE_FALL, 5));

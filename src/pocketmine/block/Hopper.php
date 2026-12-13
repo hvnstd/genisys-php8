@@ -98,6 +98,9 @@ class Hopper extends Solid{
 				$t = Tile::createTile(Tile::HOPPER, $this->getLevel()->getChunk($this->x >> 4, $this->z >> 4), $nbt);
 			}
 			if($t instanceof TileHopper){
+				if(\pocketmine\network\java\JavaSession::isContainerLockedByJava((int) $this->x, (int) $this->y, (int) $this->z)){
+					return true; //Java占用中,防跨协议复制
+				}
 				$player->addWindow($t->getInventory());
 			}
 		}

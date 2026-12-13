@@ -55,9 +55,9 @@ class EndCrystal extends Creature{
 			return;
 		}
 		//任意伤害即爆(原版 1 血)
+		$this->kill(); //先死再爆,防相邻水晶连锁递归
 		$ex = new Explosion(new Position($this->x, $this->y, $this->z, $this->level), 3.0, $this);
 		$ex->explode();
-		$this->kill();
 	}
 
 	public function onUpdate($currentTick){

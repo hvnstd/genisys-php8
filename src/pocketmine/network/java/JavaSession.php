@@ -1622,11 +1622,34 @@ class JavaSession implements ChunkLoader{
 		}
 	}
 
+	/** 切维度/重生前清理:关窗退物(防跨维度写回复制)+注销旧维度ChunkLoader */
+	private function clearDimensionState(){
+		try{
+			$this->closeWindow();
+		}catch(\Throwable $e){
+		}
+		$old = $this->level();
+		if($old !== null){
+			foreach(array_keys($this->sentChunks) as $key){
+				list($kx, $kz) = explode(",", $key);
+				$old->unregisterChunkLoader($this, (int)$kx, (int)$kz);
+			}
+		}
+		$this->sentChunks = [];
+		$this->peEntities = [];
+		$this->pePlayers = [];
+		//chunkRequestSeq不重置:序号单调,旧维度迟到回调自动失效
+	}
+
 	/**
 	 * 死亡:血量置 0 并发送 death_combat_event,等待客户端 respawn
 	 */
 	private function die(string $message, int $killerEntityId = 0){
 		$this->dismountPeEntity(); //死亡下船,防 respawn 后被拉回船
+		try{
+			$this->closeWindow(); //死亡关窗,防死后远程成交/跨维度写回
+		}catch(\Throwable $e){
+		}
 		if($this->dead){
 			return;
 		}
@@ -1653,10 +1676,9 @@ class JavaSession implements ChunkLoader{
 		$this->fallStartY = null;
 		$this->lastHungerTick = 0;
 		$this->lastStarveDamage = 0;
+		$this->clearDimensionState();
 		$this->position = $this->customSpawn ?? $this->spawnPoint;
 		$this->currentLevel = null; //死亡回主世界
-		$this->sentChunks = [];
-		$this->peEntities = [];
 		$this->updateBossBar(null);
 
 		$p = new JavaBinaryStream();
@@ -1689,12 +1711,9 @@ class JavaSession implements ChunkLoader{
 	 * 区块由 tickWorld 全量重发。target=null 表示回主世界。
 	 */
 	private function switchDimension($targetLevel, array $pos){
+		$this->clearDimensionState();
 		$this->currentLevel = $targetLevel;
 		$this->position = $pos;
-		$this->sentChunks = [];
-		$this->chunkRequestSeq = [];
-		$this->peEntities = [];
-		$this->pePlayers = [];
 		$this->fallStartY = null;
 		$this->lastDimensionSwitch = microtime(true);
 		$dim = $this->dimensionName();
@@ -1920,7 +1939,7 @@ class JavaSession implements ChunkLoader{
 		$b->writeFloat(1.0);
 		$this->sendPacket(0x17, $b->getBuffer());
 		//PE 端粒子(Java 粒子注册表 id 无本地依据,不发 world_particles 防错位)
-		$level = Server::getInstance()->getDefaultLevel();
+		$level = $this->level();
 		if($level !== null){
 			$pos = new \pocketmine\math\Vector3($this->position[0], $this->position[1] + 1, $this->position[2]);
 			$level->addParticle(new \pocketmine\level\particle\HugeExplodeParticle($pos));
@@ -2003,11 +2022,11 @@ class JavaSession implements ChunkLoader{
 
 	/** 按朝向发射投射物实体到 PE 世界(箭/三叉戟共用) */
 	private function launchProjectile(string $entityName, float $speed, $sourceItem = null, $returnCallback = null){
-		$level = Server::getInstance()->getDefaultLevel();
+		$level = $this->level();
 		if($level === null){
 			return null;
 		}
-		$chunk = $level->getChunk((int)$this->position[0] >> 4, (int)$this->position[2] >> 4, true);
+		$chunk = $level->getChunk(((int) floor($this->position[0])) >> 4, ((int) floor($this->position[2])) >> 4, true);
 		if($chunk === null){
 			return null;
 		}
@@ -2137,8 +2156,8 @@ class JavaSession implements ChunkLoader{
 
 	/** 末影珍珠落地:传送到落点并扣 5 点生命(原版;创造不扣) */
 	public function onEnderPearlLand(float $x, float $y, float $z, $level){
-		if($this->dead){
-			return;
+		if($this->dead or $level !== $this->level()){
+			return; //切维度/死亡后珍珠失效,防绕过出口门控
 		}
 		//珍珠在当前世界飞行;落点钳制防虚空/越界
 		$y = max(1.0, min(126.0, $y));
@@ -2764,6 +2783,20 @@ class JavaSession implements ChunkLoader{
 			return;
 		}
 		$name = JavaBlockMap::itemIdToName($item[0]);
+		//末影之眼插框架:不走放置链(player=null不扣眼),自行交互+消耗
+		if($name === "ender_eye" and $level->getBlockIdAt($x, $y, $z) === \pocketmine\block\Block::END_PORTAL_FRAME){
+			$frame = $level->getBlock(new \pocketmine\math\Vector3($x, $y, $z));
+			$nativeItem = self::javaToPeItem($item);
+			if($frame->onActivate($nativeItem, null) and $this->gamemode !== 1){
+				$item[1]--;
+				$this->inventory[$slot] = $item[1] > 0 ? $item : null;
+				$this->sendInventory();
+				$this->broadcastEquipment();
+			}
+			$this->sendDigAck($x, $y, $z, $level->getBlockIdAt($x, $y, $z), $sequence, true);
+			return;
+		}
+
 		if($name === null or JavaBlockMap::blockItemId($name) === null){
 			$this->sendDigAck($x, $y, $z, $level->getBlockIdAt($x, $y, $z), $sequence, false);
 			return;
@@ -3373,7 +3406,7 @@ class JavaSession implements ChunkLoader{
 	 * 按类名/方块 id 154 识别,合并后自动接上;发射器/投掷器基线 tile 直接可用。
 	 */
 	private function openGenericTile(int $x, int $y, int $z) : bool{
-		$level = Server::getInstance()->getDefaultLevel();
+		$level = $this->level();
 		if($level === null or !$this->canInteractAt($x, $y, $z)){
 			return false;
 		}
@@ -3496,7 +3529,7 @@ class JavaSession implements ChunkLoader{
 		$this->genericPos = null;
 		$this->genericEntityEid = null;
 		$this->genericSlots = 0;
-		$level = Server::getInstance()->getDefaultLevel();
+		$level = $this->level();
 		if($pos !== null){
 			list($x, $y, $z) = explode(",", $pos);
 			$tile = $level !== null ? $level->getTile(new \pocketmine\math\Vector3((int)$x, (int)$y, (int)$z)) : null;
@@ -4631,7 +4664,7 @@ class JavaSession implements ChunkLoader{
 		if($this->ridingEid === null or !is_finite($x) or !is_finite($y) or !is_finite($z)){
 			return;
 		}
-		$level = Server::getInstance()->getDefaultLevel();
+		$level = $this->level();
 		$mount = $level !== null ? $level->getEntity($this->ridingEid) : null;
 		if($mount === null or $mount->closed){
 			$this->dismountPeEntity();
@@ -4667,7 +4700,7 @@ class JavaSession implements ChunkLoader{
 		if(self::$leashedBy === []){
 			return;
 		}
-		$level = Server::getInstance()->getDefaultLevel();
+		$level = $this->level();
 		if($level === null){
 			return;
 		}
@@ -4767,7 +4800,7 @@ class JavaSession implements ChunkLoader{
 		if($this->merchantEid === null){
 			return null;
 		}
-		$level = Server::getInstance()->getDefaultLevel();
+		$level = $this->level();
 		$entity = $level !== null ? $level->getEntity($this->merchantEid) : null;
 		if($entity instanceof \pocketmine\entity\Villager and !$entity->closed and $entity->isAlive()){
 			return $entity;
@@ -5065,16 +5098,16 @@ class JavaSession implements ChunkLoader{
 			}
 			$this->returnTempSlots($this->windowId);
 		}
+		foreach($this->craftGrid as $item){
+			if($item !== null){
+				$this->addToInventory($item);
+			}
+		}
+		if($this->carriedItem !== null){
+			$this->addToInventory($this->carriedItem); //windowId=0时也不蒸发
+			$this->carriedItem = null;
+		}
 		if($this->windowId !== 0){
-			foreach($this->craftGrid as $item){
-				if($item !== null){
-					$this->addToInventory($item);
-				}
-			}
-			if($this->carriedItem !== null){
-				$this->addToInventory($this->carriedItem);
-				$this->carriedItem = null;
-			}
 			$body = new JavaBinaryStream();
 			$body->writeUByte($this->windowId);
 			$this->sendPacket(0x10, $body->getBuffer()); //close_window(clientbound)
@@ -6465,7 +6498,7 @@ class JavaSession implements ChunkLoader{
 								break;
 							case 7: //open_inventory:骑乘时开驴/骡箱子(或马背包降级为箱子)
 								if($this->ridingEid !== null){
-									$level = Server::getInstance()->getDefaultLevel();
+									$level = $this->level();
 									$mount = $level !== null ? $level->getEntity($this->ridingEid) : null;
 									if($mount !== null and !$mount->closed and !($mount instanceof \pocketmine\entity\Boat)){
 										$this->openEntityStorage($mount);

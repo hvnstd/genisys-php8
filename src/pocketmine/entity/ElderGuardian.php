@@ -20,7 +20,7 @@ class ElderGuardian extends Guardian{
 	}
 
 	public function initEntity(){
-		$this->setMaxHealth(80);
 		parent::initEntity();
+		$this->setMaxHealth(80); //须在Guardian(30)之后
 	}
 }
