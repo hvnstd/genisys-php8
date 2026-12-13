@@ -60,7 +60,8 @@ class Bed extends Transparent{
 	}
 
 	public function onActivate(Item $item, ?Player $player = null){
-		if($this->getLevel()->getDimension() == Level::DIMENSION_NETHER){
+		if($this->getLevel()->getDimension() == Level::DIMENSION_NETHER
+			or $this->getLevel()->getDimension() == Level::DIMENSION_END){ //下界/末地床爆炸(原版)
 			$explosion = new Explosion($this, 6, $this);
 			$explosion->explode();
 			return true;
@@ -70,9 +71,13 @@ class Bed extends Transparent{
 
 		$isNight = ($time >= Level::TIME_NIGHT and $time < Level::TIME_SUNRISE);
 
-		if($player instanceof Player and !$isNight){
-			$player->sendMessage(TextFormat::GRAY . "You can only sleep at night");
-			return true;
+		if($player instanceof Player){
+			//床设出生点与能否睡觉无关:白天右键也设(原版),此前白天直接返回不设
+			$player->setSpawn(new \pocketmine\level\Position($this->x, $this->y, $this->z, $this->getLevel()));
+			if(!$isNight){
+				$player->sendMessage(TextFormat::GRAY . "You can only sleep at night");
+				return true;
+			}
 		}
 
 		$blockNorth = $this->getSide(2); //Gets the blocks around them

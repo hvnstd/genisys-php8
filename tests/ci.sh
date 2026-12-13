@@ -80,6 +80,7 @@ OFFLINE_TESTS=(
     tools-port/test-config-corrupt.php
     tools-port/test-bughunt-world.php
     tools-port/test-protocol-bughunt.php
+    tools-port/test-deep-audit-dimensions.php
 )
 
 test_pass=0

@@ -222,7 +222,10 @@ class JavaCommandSender implements CommandSender{
 
 	public function getSpawn() : Position{
 		$sp = $this->session->getSpawnPoint();
-		return new Position($sp[0], $sp[1], $sp[2], $this->session->getLevel());
+		$levelName = $this->session->getSpawnLevelName();
+		$level = $levelName !== null
+			? Server::getInstance()->getLevelByName($levelName) : null;
+		return new Position($sp[0], $sp[1], $sp[2], $level ?? $this->session->getLevel());
 	}
 
 	public function getAddress() : string{

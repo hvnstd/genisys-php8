@@ -88,6 +88,7 @@ class JavaCodec{
 			"minecraft:dimension_type" => self::registry("minecraft:dimension_type", [
 				self::entry("minecraft:overworld", 0, self::dimensionOverworld()),
 				self::entry("minecraft:the_end", 1, self::dimensionEnd()),
+				self::entry("minecraft:the_nether", 2, self::dimensionNether()),
 			]),
 			"minecraft:worldgen/biome" => self::registry("minecraft:worldgen/biome", $biomeEntries),
 			"minecraft:chat_type" => self::registry("minecraft:chat_type", [
@@ -188,6 +189,24 @@ return [
 		$d["infiniburn"] = JavaNbt::str("#minecraft:infiniburn_end");
 		$d["effects"] = JavaNbt::str("minecraft:the_end");
 		$d["fixed_time"] = JavaNbt::l(6000);
+		return $d;
+	}
+
+	private static function dimensionNether() : array{
+		$d = self::dimensionOverworld();
+		$d["ultrawarm"] = JavaNbt::b(1);
+		$d["natural"] = JavaNbt::b(0);
+		$d["coordinate_scale"] = JavaNbt::d(8.0);
+		$d["has_skylight"] = JavaNbt::b(0);
+		$d["has_ceiling"] = JavaNbt::b(1);
+		$d["ambient_light"] = JavaNbt::f(0.1);
+		$d["piglin_safe"] = JavaNbt::b(1);
+		$d["bed_works"] = JavaNbt::b(0);
+		$d["respawn_anchor_works"] = JavaNbt::b(1);
+		$d["has_raids"] = JavaNbt::b(0);
+		$d["infiniburn"] = JavaNbt::str("#minecraft:infiniburn_nether");
+		$d["effects"] = JavaNbt::str("minecraft:the_nether");
+		$d["fixed_time"] = JavaNbt::l(18000);
 		return $d;
 	}
 
