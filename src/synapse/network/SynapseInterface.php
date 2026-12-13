@@ -70,7 +70,10 @@ class SynapseInterface{
 		$handled = 0;
 		while($handled < 1000 and ($buffer = $this->client->readThreadToMainPacket()) !== null and $buffer !== ""){
 			++$handled; //每 tick 上限防洪泛饿死主线程;null 判定防 strlen(null) 弃用警告
-			$this->handlePacket($buffer);
+			try{
+				$this->handlePacket($buffer); //畸形包只丢弃,旧代码异常冒泡崩主线程 tick
+			}catch(\Throwable $e){
+			}
 		}
 		if($this->client->isNeedAuth()){
 			$this->synapse->connect();
@@ -84,6 +87,9 @@ class SynapseInterface{
 	 * @return DataPacket
 	 */
 	public function getPacket($buffer) {
+		if($buffer === "" or $buffer === null){
+			return null;
+		}
 		$pid = ord($buffer[0]);
 		/** @var DataPacket $class */
 		$class = $this->packetPool[$pid];

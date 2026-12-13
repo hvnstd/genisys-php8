@@ -23,9 +23,11 @@ namespace pocketmine\network\java;
 class JavaFrameDecoder{
 
 	//解压后单帧上限:原版帧长上限约 2MiB,8MiB 已留足余量;防压缩炸弹在主线程展开到 GB 级
-	const MAX_DECOMPRESSED_LENGTH = 8388608; //8MiB
+	const MAX_DECOMPRESSED_LENGTH = 2097152; //2MiB(原版量级;旧 8MiB×1024 帧单批可展开约 8GiB)
 	//入站背压:单批最多解出包数,余帧留缓冲由会话 tick 续排,防小包洪泛一 tick 卡死主线程
-	const MAX_PACKETS_PER_PUSH = 1024;
+	const MAX_PACKETS_PER_PUSH = 256;
+	//单批解压总字节预算:防多帧各自不超限但合计展开撑爆主线程
+	const MAX_DECOMPRESSED_PER_PUSH = 8388608; //8MiB
 	//未消费缓冲上限(单帧上限 2MiB,留 4 帧余量):超限说明对端只发不被消费/声明不一致,断开
 	const MAX_BUFFER_LENGTH = 8388608; //8MiB
 
@@ -35,6 +37,14 @@ class JavaFrameDecoder{
 	private $offset = 0;
 	/** @var int */
 	private $threshold = JavaFraming::NO_COMPRESSION;
+	/** @var bool 是否允许入站 0x03 自动切换阈值(仅客户端侧解码器;服务端必须关,防攻击者自设阈值) */
+	private $allowThresholdSwitch = true;
+	/** @var int 本批已解压字节累计 */
+	private $pushDecompressed = 0;
+
+	public function setAllowThresholdSwitch(bool $allow){
+		$this->allowThresholdSwitch = $allow;
+	}
 
 	public function setThreshold(int $threshold){
 		$this->threshold = $threshold;
@@ -64,6 +74,7 @@ class JavaFrameDecoder{
 			}
 		}
 		$out = [];
+		$this->pushDecompressed = 0;
 		$bufLen = strlen($this->buffer);
 		while(count($out) < self::MAX_PACKETS_PER_PUSH){
 			$consumed = 0;
@@ -123,7 +134,7 @@ class JavaFrameDecoder{
 			}elseif($dataLen < $this->threshold){
 				//协议要求:小于阈值的包必须以 dataLen=0 明文发送,非零小长度是违规帧
 				throw new \RuntimeException("Compressed packet below threshold: declared $dataLen, threshold {$this->threshold}");
-			}elseif($dataLen > self::MAX_DECOMPRESSED_LENGTH){
+			}elseif($dataLen > self::MAX_DECOMPRESSED_LENGTH or $this->pushDecompressed + $dataLen > self::MAX_DECOMPRESSED_PER_PUSH){
 				//解压前先拒:声明长度超限的帧不给解压器任何展开机会
 				throw new \RuntimeException("Decompressed packet too large: $dataLen");
 			}else{
@@ -133,6 +144,7 @@ class JavaFrameDecoder{
 				if($payload === false){
 					throw new \RuntimeException("Failed to inflate framed packet");
 				}
+				$this->pushDecompressed += strlen($payload);
 				if(strlen($payload) !== $dataLen){
 					throw new \RuntimeException("Compressed packet length mismatch: declared $dataLen, decoded " . strlen($payload));
 				}
@@ -146,7 +158,7 @@ class JavaFrameDecoder{
 		$rest = substr($payload, $ps->getOffset());
 		//客户端侧:同一 TCP 批次里 Set Compression 后面的帧已按新规则压缩,
 		//这里在解出 0x03 时立即切换阈值,避免整批包被按旧规则误读
-		if($this->threshold < 0 and $id === 0x03){
+		if($this->allowThresholdSwitch and $this->threshold < 0 and $id === 0x03){
 			try{
 				$cs = new JavaBinaryStream($rest);
 				$this->setThreshold($cs->readVarInt());

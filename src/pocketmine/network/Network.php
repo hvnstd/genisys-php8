@@ -117,7 +117,7 @@ class Network {
 	//8MiB 已留足余量;旧值 64MB 让单个小压缩包能在主线程展开出 64MB 并逐个处理子包
 	const MAX_BATCH_DECOMPRESSED_LENGTH = 8388608; //8MiB
 	//单个 Batch 内子包数量上限:正常客户端一个 Batch 至多几十个包,512 已很宽松
-	const MAX_BATCH_SUBPACKETS = 512;
+	const MAX_BATCH_SUBPACKETS = 128; //旧 512 个动作单 Batch 无预算可瞬拆 512 块
 
 	/** @var \SplFixedArray */
 	private $packetPool;
@@ -249,8 +249,12 @@ class Network {
 		$len = strlen($str);
 		$offset = 0;
 		$subPackets = 0;
+		$batchDeadline = microtime(true) + 0.025; //单 Batch 时间预算 25ms,超限丢弃剩余子包
 		try {
 			while ($offset < $len) {
+				if (microtime(true) > $batchDeadline) {
+					return;
+				}
 				if (++$subPackets > self::MAX_BATCH_SUBPACKETS) {
 					throw new \InvalidStateException("Too many subpackets in BatchPacket");
 				}

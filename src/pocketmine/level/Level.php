@@ -1839,8 +1839,10 @@ class Level implements ChunkManager, Metadatable{
 					$tile->unpair();
 				}
 
-				foreach($tile->getInventory()->getContents() as $chestItem){
+				foreach($tile->getInventory()->getContents() as $slot => $chestItem){
 					$this->dropItem($target, $chestItem);
+					//掉落后清槽:旧代码不清,待处理事务可在破坏后从已掉落容器再取一份复制
+					try{ $tile->getInventory()->setItem($slot, Item::get(Item::AIR, 0, 0)); }catch(\Throwable $e){}
 				}
 			}
 

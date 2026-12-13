@@ -106,7 +106,8 @@ class SessionManager{
 	public function step(){
 		$max = 5000;
 		while(--$max and $this->receivePacket()) ;
-		while($this->receiveStream()) ;
+		$smax = 1000;
+		while(--$smax and $this->receiveStream()) ;
 		$this->tick();
 	}
 
@@ -117,7 +118,8 @@ class SessionManager{
 			$start = microtime(true);
 			$max = 5000;
 			while(--$max and $this->receivePacket()) ;
-			while($this->receiveStream()) ;
+			$smax = 1000;
+		while(--$smax and $this->receiveStream()) ;
 			$time = microtime(true) - $start;
 			if($time < 0.05){
 				@time_sleep_until(microtime(true) + 0.05 - $time);
@@ -171,7 +173,14 @@ class SessionManager{
 
 
 	private function receivePacket(){
-		if(($len = $this->socket->readPacket($buffer, $source, $port)) > 0){
+		$len = $this->socket->readPacket($buffer, $source, $port);
+		if($len === 0){
+			return true; //空数据报:继续排空,旧代码 return false 使空包洪泛饿死收包循环
+		}
+		if($len > 2048){
+			return true; //超 MTU 数据报丢弃(协商 MTU 最大 1464),防大包内存放大
+		}
+		if($len > 0){
 			$this->receiveBytes += $len;
 			if(isset($this->block[$source])){
 				return true;
@@ -196,6 +205,21 @@ class SessionManager{
 			}
 
 			if(($packet = $this->getPacketFromPool($pid)) !== null){
+				//会话上限:总 1024 / 每 IP 64,防批量握手造 Player 对象 OOM
+				if(!isset($this->sessions[$source . ":" . $port])){
+					if(count($this->sessions) >= 1024){
+						return true;
+					}
+					$perIp = 0;
+					foreach($this->sessions as $sess){
+						if($sess->getAddress() === $source and ++$perIp >= 64){
+							break;
+						}
+					}
+					if($perIp >= 64){
+						return true;
+					}
+				}
 				$packet->buffer = $buffer;
 				try{
 					$this->getSession($source, $port)->handlePacket($packet);
@@ -205,6 +229,9 @@ class SessionManager{
 				}
 				return true;
 			}elseif($pid === UNCONNECTED_PING::$ID){
+				if(strlen($buffer) < 25 or substr($buffer, 9, 16) !== RakLib::MAGIC){
+					return true; //无 MAGIC/截断 ping 不回 pong,防 1 字节反射放大
+				}
 				//No need to create a session for just pings
 				$packet = new UNCONNECTED_PING;
 				$packet->buffer = $buffer;
@@ -215,11 +242,15 @@ class SessionManager{
 				$pk->pingID = $packet->pingID;
 				$pk->serverName = $this->getName();
 				$this->sendPacket($pk, $source, $port);
+				return true; //ping 已消费:旧代码落到 return false 饿死本 tick 剩余包
 			}elseif($buffer !== ""){
-				$this->streamRaw($source, $port, $buffer);
+				//未知 pid 只放行 query(fe fd 开头且短包),其余不进主线程队列
+				if(strlen($buffer) <= 64 and substr($buffer, 0, 2) === "\xfe\xfd"){
+					$this->streamRaw($source, $port, $buffer);
+				}
 				return true;
 			}else{
-				return false;
+				return true;
 			}
 		}
 
@@ -362,7 +393,7 @@ class SessionManager{
 		return false;
 	}
 
-	public function blockAddress($address, $timeout = 300){
+	public function blockAddress($address, $timeout = 30){ //旧 300 秒封整个 IP,NAT 后正常玩家互相误伤
 		$final = microtime(true) + $timeout;
 		if(!isset($this->block[$address]) or $timeout === -1){
 			if($timeout === -1){

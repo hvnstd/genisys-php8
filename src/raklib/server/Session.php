@@ -56,6 +56,7 @@ class Session{
 	private $address;
 	private $port;
 	private $state = self::STATE_UNCONNECTED;
+	private $lastConnectReply = 0.0;
 	private $mtuSize = 548; //Min size
 	private $id = 0;
 	private $splitID = 0;
@@ -183,7 +184,7 @@ class Session{
 			}
 
 			if(count($this->packetToSend) > self::$WINDOW_SIZE){
-				$this->packetToSend = [];
+				$this->packetToSend = array_slice($this->packetToSend, 0, self::$WINDOW_SIZE); //封顶丢超额,不整表清(整表清丢可靠包+needACK 泄漏)
 			}
 		}
 
@@ -329,6 +330,9 @@ class Session{
 	}
 
 	private function handleSplit(EncapsulatedPacket $packet){
+		if(strlen((string)$packet->buffer) > 2048){
+			return; //单片超 MTU 量级直接丢,防 split 重组内存放大
+		}
 		if($packet->splitCount < 1 or $packet->splitCount >= self::MAX_SPLIT_SIZE or $packet->splitIndex < 0 or $packet->splitIndex >= $packet->splitCount){
 			return;
 		}
@@ -341,6 +345,12 @@ class Session{
 			$this->splitPackets[$packet->splitID] = [$packet->splitIndex => $packet];
 			$this->splitTimes[$packet->splitID] = microtime(true);
 		}else{
+			//同 splitID 的 splitCount 必须一致:畸形包先报大 count 占片、
+			//再报小 count 凑满 count() 会使重组读到未定义索引
+			$first = reset($this->splitPackets[$packet->splitID]);
+			if($first !== false and $first->splitCount !== $packet->splitCount){
+				return;
+			}
 			$this->splitPackets[$packet->splitID][$packet->splitIndex] = $packet;
 		}
 
@@ -388,6 +398,11 @@ class Session{
 					}
 				}
 			}else{
+				//乱序窗口字节上限:缺口永不补时 2048 包×8KB 可滞留 ~16MB/会话
+				if(count($this->reliableWindow) >= 512){
+					$this->disconnect("reliable window overflow");
+					return;
+				}
 				$this->reliableWindow[$packet->messageIndex] = $packet;
 			}
 		}
@@ -421,6 +436,12 @@ class Session{
 		if($id < 0x80){ //internal data packet
 			if($this->state === self::STATE_CONNECTING_2){
 				if($id === CLIENT_CONNECT_DataPacket::$ID){
+					//CLIENT_CONNECT 限速:单数据报塞 512 子包可反射放大 handshake
+					$nowC = microtime(true);
+					if($nowC - $this->lastConnectReply < 0.5){
+						return;
+					}
+					$this->lastConnectReply = $nowC;
 					$dataPacket = new CLIENT_CONNECT_DataPacket;
 					$dataPacket->buffer = $packet->buffer;
 					$dataPacket->decode();
@@ -523,7 +544,11 @@ class Session{
 					}
 				}elseif($packet instanceof NACK){
 					$packet->decode();
+					$nackCount = 0;
 					foreach($packet->packets as $seq){
+						if(++$nackCount > 64 or count($this->packetToSend) >= 512){
+							break; //NACK 重传封顶,防小包持续放大出站
+						}
 						if(isset($this->recoveryQueue[$seq])){
 							$pk = $this->recoveryQueue[$seq];
 							$pk->seqNumber = $this->sendSeqNumber++;

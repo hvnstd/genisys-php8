@@ -17,6 +17,11 @@ namespace raklib\server;
 
 
 class RakLibServer extends \Thread{
+    //跨线程队列水位:对端线程卡死/主线程长阻塞时队列无界积压会吃光内存。
+    //数据包(ENCAPSULATED/RAW)超限丢弃(可靠包靠 RakNet 重传/会话超时收口),
+    //控制包(开关会话/选项/封禁/停机)必须绕过水位,否则关机 join 死锁、会话表泄漏
+    const MAX_QUEUE_PACKETS = 16384;
+
     protected $port;
     protected $interface;
     /** @var \ThreadedLogger */
@@ -130,7 +135,26 @@ class RakLibServer extends \Thread{
         return $this->internalQueue;
     }
 
+    /** @var int 水位丢弃计数(双线程近似递增,仅诊断) */
+    protected $droppedQueuePackets = 0;
+
+    public function getDroppedQueuePackets(){
+        return $this->droppedQueuePackets;
+    }
+
+    private function isDataPacket($str){
+        if($str === "" or $str === null){
+            return false;
+        }
+        $id = ord($str[0]);
+        return $id === \raklib\RakLib::PACKET_ENCAPSULATED or $id === \raklib\RakLib::PACKET_RAW;
+    }
+
     public function pushMainToThreadPacket($str){
+        if($this->isDataPacket($str) and $this->internalQueue->count() >= self::MAX_QUEUE_PACKETS){
+            ++$this->droppedQueuePackets;
+            return;
+        }
         $this->internalQueue[] = $str;
     }
 
@@ -139,6 +163,10 @@ class RakLibServer extends \Thread{
     }
 
     public function pushThreadToMainPacket($str){
+        if($this->isDataPacket($str) and $this->externalQueue->count() >= self::MAX_QUEUE_PACKETS){
+            ++$this->droppedQueuePackets;
+            return;
+        }
         $this->externalQueue[] = $str;
     }
 

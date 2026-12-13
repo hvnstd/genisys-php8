@@ -74,7 +74,7 @@ class JavaInterface implements SourceInterface{
 		}
 		//每 tick 事件上限:连接/字节洪泛时队列无界排空会饿死主线程,剩余留到下一 tick
 		$events = 0;
-		while($events < 2000 and ($str = $this->thread->readThreadToMainPacket()) !== null){
+		while($events < 500 and ($str = $this->thread->readThreadToMainPacket()) !== null){
 			++$events;
 			$work = true;
 			$str = (string)$str;
@@ -173,6 +173,20 @@ class JavaInterface implements SourceInterface{
 			unset($this->identifiers[spl_object_id($player)]);
 			unset($this->players[$sessionId]);
 			$player->close($player->getLeaveMessage(), $reason);
+		}
+		//必须关 TCP:旧路径只注销会话不发 C,被踢客户端不关 socket 时
+		//每 59 秒发 1 字节即可永久占用连接槽位(D 事件路径发 C 无害,线程侧 isset 守卫)
+		$this->dropConnection($sessionId);
+	}
+
+	/** 同名并发登录踢旧会话,防双会话各持一份背包复制/覆盖 */
+	public function kickDuplicateUsername(JavaSession $new){
+		foreach(array_values($this->sessions) as $other){
+			if($other !== $new and !$other->isClosed()
+				and $other->getUsername() !== null and $other->getUsername() !== ""
+				and strcasecmp($other->getUsername(), (string)$new->getUsername()) === 0){
+				$this->forceCloseSession($other->getSessionId(), "duplicate login");
+			}
 		}
 	}
 

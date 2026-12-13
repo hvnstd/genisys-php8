@@ -153,6 +153,9 @@ class Synapse{
 	}
 
 	public function getPacket($buffer){
+		if(strlen((string)$buffer) < 2){
+			return null;
+		}
 		$pid = ord($buffer[1]);
 
 		if(($data = $this->server->getNetwork()->getPacket($pid)) === null){
