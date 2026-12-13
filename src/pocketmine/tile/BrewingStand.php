@@ -221,6 +221,9 @@ class BrewingStand extends Spawnable implements InventoryHolder, Container, Name
 		if($this->closed === true){
 			return false;
 		}
+		if(\pocketmine\network\java\JavaSession::isContainerLockedByJava((int)$this->x, (int)$this->y, (int)$this->z)){
+			return true; //Java 占用期间暂停酿造,防快照复制;保持调度解锁后恢复
+		}
 
 		$this->timings->startTiming();
 

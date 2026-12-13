@@ -298,7 +298,9 @@ abstract class BaseInventory implements Inventory{
 					if($amount > 0){
 						$slot->setCount($slot->getCount() - $amount);
 						$item->setCount($item->getCount() + $amount);
-						$this->setItem($i, $item);
+						if(!$this->setItem($i, $item)){
+							$slot->setCount($slot->getCount() + $amount); //事件取消:余量加回防蒸发
+						}
 						if($slot->getCount() <= 0){
 							unset($itemSlots[$index]);
 						}
@@ -319,7 +321,9 @@ abstract class BaseInventory implements Inventory{
 					$slot->setCount($slot->getCount() - $amount);
 					$item = clone $slot;
 					$item->setCount($amount);
-					$this->setItem($slotIndex, $item);
+					if(!$this->setItem($slotIndex, $item)){
+						$slot->setCount($slot->getCount() + $amount);
+					}
 					if($slot->getCount() <= 0){
 						unset($itemSlots[$index]);
 					}

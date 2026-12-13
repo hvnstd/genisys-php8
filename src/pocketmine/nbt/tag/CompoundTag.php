@@ -87,12 +87,17 @@ class CompoundTag extends NamedTag implements \ArrayAccess{
 
 	public function read(NBT $nbt){
 		$this->value = [];
-		do{
-			$tag = $nbt->readTag();
-			if($tag instanceof NamedTag and $tag->getName() !== ""){
-				$this->{$tag->getName()} = $tag;
-			}
-		}while(!($tag instanceof EndTag) and !$nbt->feof());
+		$nbt->enterContainer();
+		try{
+			do{
+				$tag = $nbt->readTag();
+				if($tag instanceof NamedTag and $tag->getName() !== ""){
+					$this->{$tag->getName()} = $tag;
+				}
+			}while(!($tag instanceof EndTag) and !$nbt->feof());
+		}finally{
+			$nbt->exitContainer();
+		}
 	}
 
 	public function write(NBT $nbt){

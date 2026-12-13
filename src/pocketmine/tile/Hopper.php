@@ -157,6 +157,9 @@ class Hopper extends Spawnable implements \pocketmine\inventory\InventoryHolder,
 			$this->close();
 			return false;
 		}
+		if(\pocketmine\network\java\JavaSession::isContainerLockedByJava((int)$this->x, (int)$this->y, (int)$this->z)){
+			return true; //Java 占用期间暂停搬运,防快照复制
+		}
 		$this->timings->startTiming();
 		if($this->transferCooldown > 0){
 			--$this->transferCooldown;
@@ -193,6 +196,9 @@ class Hopper extends Spawnable implements \pocketmine\inventory\InventoryHolder,
 		if(!$tile instanceof Container){
 			return false;
 		}
+		if(\pocketmine\network\java\JavaSession::isContainerLockedByJava((int)$tile->x, (int)$tile->y, (int)$tile->z)){
+			return false; //目标容器被 Java 占用,塞入会与快照合并冲突
+		}
 		$target = $tile->getInventory();
 		for($i = 0; $i < $this->getSize(); ++$i){
 			$item = $this->inventory->getItem($i);
@@ -211,6 +217,9 @@ class Hopper extends Spawnable implements \pocketmine\inventory\InventoryHolder,
 	private function pullIn() : bool{
 		$above = $this->getBlock()->getSide(\pocketmine\math\Vector3::SIDE_UP);
 		$tile = $this->getLevel()->getTile($above);
+		if($tile instanceof Container and \pocketmine\network\java\JavaSession::isContainerLockedByJava((int)$tile->x, (int)$tile->y, (int)$tile->z)){
+			return false; //来源容器被 Java 占用,吸走会与快照复制
+		}
 		if($tile instanceof Container){
 			$source = $tile->getInventory();
 			for($i = 0; $i < $source->getSize(); ++$i){

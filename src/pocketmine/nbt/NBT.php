@@ -73,6 +73,33 @@ class NBT{
 	private $offset;
 	public $endianness;
 	private $data;
+	/** 畸形 NBT 防护:嵌套深度与总 tag 数上限(防递归栈溢出/对象放大 OOM) */
+	private $readDepth = 0;
+	private $readTagCount = 0;
+
+	public function enterContainer(){
+		if(++$this->readDepth > 128){
+			throw new \RuntimeException("NBT nesting too deep");
+		}
+		if(++$this->readTagCount > 200000){
+			throw new \RuntimeException("NBT tag count too large");
+		}
+	}
+
+	public function exitContainer(){
+		--$this->readDepth;
+	}
+
+	public function countTags($n){
+		$this->readTagCount += $n;
+		if($this->readTagCount > 200000){
+			throw new \RuntimeException("NBT tag count too large");
+		}
+	}
+
+	public function remaining(){
+		return strlen((string)$this->buffer) - $this->offset;
+	}
 
 
 	/**
@@ -433,13 +460,12 @@ class NBT{
 	}
 
 	public function get($len){
-		if($len < 0){
-			$this->offset = strlen($this->buffer) - 1;
-			return "";
-		}elseif($len === true){
+		if($len === true){
 			return substr($this->buffer, $this->offset);
 		}
-
+		if($len < 0 or $this->offset + $len > strlen((string)$this->buffer)){
+			throw new \RuntimeException("NBT read out of bounds (len $len)");
+		}
 		return $len === 1 ? $this->buffer[$this->offset++] : substr($this->buffer, ($this->offset += $len) - $len, $len);
 	}
 
@@ -503,6 +529,7 @@ class NBT{
 	}
 
 	public function readTag(){
+		$this->countTags(1);
 		switch($this->getByte()){
 			case NBT::TAG_Byte:
 				$tag = new ByteTag($this->getString());

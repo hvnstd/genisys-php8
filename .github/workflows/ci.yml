@@ -84,7 +84,8 @@ jobs:
             tools-port/test-villager-trades.php \
             tools-port/test-console-stdin.php \
             tools-port/test-config-corrupt.php \
-            tools-port/test-bughunt-world.php
+            tools-port/test-bughunt-world.php \
+            tools-port/test-protocol-bughunt.php
           do
             echo "== $t"
             if php "$t"; then

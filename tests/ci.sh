@@ -79,6 +79,7 @@ OFFLINE_TESTS=(
     tools-port/test-console-stdin.php
     tools-port/test-config-corrupt.php
     tools-port/test-bughunt-world.php
+    tools-port/test-protocol-bughunt.php
 )
 
 test_pass=0

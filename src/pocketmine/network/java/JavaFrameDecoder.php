@@ -24,9 +24,15 @@ class JavaFrameDecoder{
 
 	//解压后单帧上限:原版帧长上限约 2MiB,8MiB 已留足余量;防压缩炸弹在主线程展开到 GB 级
 	const MAX_DECOMPRESSED_LENGTH = 8388608; //8MiB
+	//入站背压:单批最多解出包数,余帧留缓冲由会话 tick 续排,防小包洪泛一 tick 卡死主线程
+	const MAX_PACKETS_PER_PUSH = 1024;
+	//未消费缓冲上限(单帧上限 2MiB,留 4 帧余量):超限说明对端只发不被消费/声明不一致,断开
+	const MAX_BUFFER_LENGTH = 8388608; //8MiB
 
 	/** @var string */
 	private $buffer = "";
+	/** @var int 已消费游标:帧切分只推进游标不 substr 剩余缓冲,免每帧 O(剩余) 拷贝成 O(n^2) */
+	private $offset = 0;
 	/** @var int */
 	private $threshold = JavaFraming::NO_COMPRESSION;
 
@@ -46,12 +52,24 @@ class JavaFrameDecoder{
 	 * @return array[]
 	 */
 	public function push(string $bytes) : array{
-		$this->buffer .= $bytes;
+		if($bytes !== ""){
+			if($this->offset > 0){
+				//追加前先压掉已消费前缀,缓冲只留未消费部分
+				$this->buffer = $this->offset >= strlen($this->buffer) ? "" : substr($this->buffer, $this->offset);
+				$this->offset = 0;
+			}
+			$this->buffer .= $bytes;
+			if(strlen($this->buffer) > self::MAX_BUFFER_LENGTH){
+				throw new \RuntimeException("Inbound buffer too large: " . strlen($this->buffer));
+			}
+		}
 		$out = [];
-		while(true){
+		$bufLen = strlen($this->buffer);
+		while(count($out) < self::MAX_PACKETS_PER_PUSH){
 			$consumed = 0;
 			$complete = false;
-			$frameLen = JavaFraming::peekVarInt($this->buffer, $consumed, $complete);
+			//长度前缀至多 5 字节,只切一小片给 peek,免整缓冲传参
+			$frameLen = JavaFraming::peekVarInt(substr($this->buffer, $this->offset, 5), $consumed, $complete);
 			if(!$complete){
 				break; //长度前缀还没读齐
 			}
@@ -62,14 +80,33 @@ class JavaFrameDecoder{
 			if($frameLen > 2097151){
 				throw new \RuntimeException("Frame too large: $frameLen");
 			}
-			if(strlen($this->buffer) < $consumed + $frameLen){
+			if($bufLen - $this->offset < $consumed + $frameLen){
 				break; //帧体还没到齐
 			}
-			$frame = substr($this->buffer, $consumed, $frameLen);
-			$this->buffer = substr($this->buffer, $consumed + $frameLen);
+			$frame = substr($this->buffer, $this->offset + $consumed, $frameLen);
+			$this->offset += $consumed + $frameLen;
 			$out[] = $this->decodeFrame($frame);
 		}
+		if($this->offset >= $bufLen){
+			$this->buffer = "";
+			$this->offset = 0;
+		}
 		return $out;
+	}
+
+	/** 缓冲中是否还有已凑齐未解出的帧(单批封顶后由会话 tick 以 push("") 续排) */
+	public function hasPending() : bool{
+		if($this->offset >= strlen($this->buffer)){
+			return false;
+		}
+		$consumed = 0;
+		$complete = false;
+		try{
+			$frameLen = JavaFraming::peekVarInt(substr($this->buffer, $this->offset, 5), $consumed, $complete);
+		}catch(\Throwable $e){
+			return true; //坏前缀交给 push 抛错断开,不在此吞
+		}
+		return $complete and $frameLen > 0 and strlen($this->buffer) - $this->offset >= $consumed + $frameLen;
 	}
 
 	/**
