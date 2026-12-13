@@ -156,7 +156,7 @@ class Explosion{
 		if(!$this->javaNotified and $this->size >= 0.1){
 			$this->javaNotified = true;
 			try{
-				\pocketmine\network\java\JavaInterface::onPeExplosion((float)$this->source->x, (float)$this->source->y, (float)$this->source->z, (float)$this->size);
+				\pocketmine\network\java\JavaInterface::onPeExplosion((float)$this->source->x, (float)$this->source->y, (float)$this->source->z, (float)$this->size, $this->level);
 			}catch(\Throwable $e){
 			}
 		}

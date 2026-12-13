@@ -297,6 +297,8 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 	/** @var Vector3 */
 	public $fromPos = null;
 	private $portalTime = 0;
+	/** @var int 末地门冷却截止 tick(防出口门/入口门连跳,与 Java 端 3s 一致) */
+	private $endPortalCooldownUntilTick = 0;
 	private $hasTransferred = false;
 	protected $shouldSendStatus = false;
 	/** @var  Position */
@@ -2021,12 +2023,15 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 		if($this->spawned){
 			//末地传送门:踩 EndPortal 方块即传送(主世界->末地出生台,末地->主世界出生点)
 			if($this->server->endEnabled and $this->server->endLevel instanceof Level
+				and $this->server->getTick() >= $this->endPortalCooldownUntilTick
 				and $this->level->getBlockIdAt((int)floor($this->x), (int)floor($this->y), (int)floor($this->z)) === Block::END_PORTAL){
 				if($this->level !== $this->server->endLevel){
+					$this->endPortalCooldownUntilTick = $this->server->getTick() + 60; //3s 冷却防连跳
 					$this->teleport(new Position(\pocketmine\level\generator\End::SPAWN_X + 0.5, \pocketmine\level\generator\End::SPAWN_Y, \pocketmine\level\generator\End::SPAWN_Z + 0.5, $this->server->endLevel));
 					\pocketmine\entity\EnderDragon::ensureFight($this->server->endLevel);
 				}elseif(\pocketmine\entity\EnderDragon::isDefeated($this->server->endLevel)){
-					//出口门激活门控:龙未击败时踩出口门不传送(原版)
+					//出口门激活门控:龙未击败(战斗状态)时踩出口门不传送(原版)
+					$this->endPortalCooldownUntilTick = $this->server->getTick() + 60;
 					$this->teleport($this->server->getDefaultLevel()->getSafeSpawn());
 				}
 			}
@@ -2035,12 +2040,18 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 					if($this->server->netherLevel instanceof Level){
 						if($this->getLevel() != $this->server->netherLevel){
 							$this->fromPos = $this->getPosition();
-							$this->fromPos->x = ((int) $this->fromPos->x) + 0.5;
-							$this->fromPos->z = ((int) $this->fromPos->z) + 0.5;
+							//floor 而非 (int) 截断:负坐标截断会偏一格
+							$this->fromPos->x = floor($this->fromPos->x) + 0.5;
+							$this->fromPos->z = floor($this->fromPos->z) + 0.5;
 							$this->teleport($this->shouldResPos = $this->server->netherLevel->getSafeSpawn());
 						}elseif($this->fromPos instanceof Position){
-							if(!($this->getLevel()->isChunkLoaded($this->fromPos->x, $this->fromPos->z))){
-								$this->getLevel()->loadChunk($this->fromPos->x, $this->fromPos->z);
+							//区块坐标必须 >>4:此前传方块坐标,查/载的是 16 倍远的区块,
+							//返回点区块实际未加载时后续 getBlock 读到空气误判落点
+							$fromChunkX = ((int)floor($this->fromPos->x)) >> 4;
+							$fromChunkZ = ((int)floor($this->fromPos->z)) >> 4;
+							$fromLevel = $this->fromPos->getLevel() instanceof Level ? $this->fromPos->getLevel() : $this->server->getDefaultLevel();
+							if(!$fromLevel->isChunkLoaded($fromChunkX, $fromChunkZ)){
+								$fromLevel->loadChunk($fromChunkX, $fromChunkZ);
 							}
 							$add = [1, 0, -1, 0, 0, 1, 0, -1];
 							$tempos = null;
@@ -2567,6 +2578,9 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 		$this->dataPacket($pk);
 		if($this->spawnPosition === null and isset($this->namedtag->SpawnLevel) and ($level = $this->server->getLevelByName($this->namedtag["SpawnLevel"])) instanceof Level){
 			$this->spawnPosition = new Position($this->namedtag["SpawnX"], $this->namedtag["SpawnY"], $this->namedtag["SpawnZ"], $level);
+		}
+		if($this->fromPos === null and isset($this->namedtag->FromLevel) and ($fromLevel = $this->server->getLevelByName($this->namedtag["FromLevel"])) instanceof Level){
+			$this->fromPos = new Position((float)$this->namedtag["FromX"], (float)$this->namedtag["FromY"], (float)$this->namedtag["FromZ"], $fromLevel);
 		}
 		$spawnPosition = $this->getSpawn();
 
@@ -3664,8 +3678,33 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 						Item::NETHERITE_SHOVEL => 5,
 					];
 
+					$baseDamage = isset($damageTable[$item->getId()]) ? $damageTable[$item->getId()] : 1;
+					//锋利/亡灵杀手/节肢杀手(与 Java 端 enchantDamageBonus 同数值):
+					//此前 PE 附魔武器与白板同伤。加成并入 BASE,护甲/保护照常减。
+					$sharp = $item->getEnchantmentLevel(\pocketmine\item\enchantment\Enchantment::TYPE_WEAPON_SHARPNESS);
+					if($sharp > 0){
+						$baseDamage += 0.5 + 0.5 * $sharp;
+					}
+					$smite = $item->getEnchantmentLevel(\pocketmine\item\enchantment\Enchantment::TYPE_WEAPON_SMITE);
+					if($smite > 0 and ($target instanceof \pocketmine\entity\Zombie
+						or $target instanceof \pocketmine\entity\Skeleton)){
+						$baseDamage += 2.5 * $smite;
+					}
+					$bane = $item->getEnchantmentLevel(\pocketmine\item\enchantment\Enchantment::TYPE_WEAPON_ARTHROPODS);
+					if($bane > 0 and ($target instanceof \pocketmine\entity\Spider
+						or $target instanceof \pocketmine\entity\CaveSpider
+						or $target instanceof \pocketmine\entity\Silverfish)){
+						$baseDamage += 2.5 * $bane;
+					}
+					//力量/虚弱效果:力量每级 +3,虚弱每级 -4(与 Java 端一致),下限 0
+					if($this->hasEffect(Effect::STRENGTH)){
+						$baseDamage += 3 * ($this->getEffect(Effect::STRENGTH)->getAmplifier() + 1);
+					}
+					if($this->hasEffect(Effect::WEAKNESS)){
+						$baseDamage -= 4 * ($this->getEffect(Effect::WEAKNESS)->getAmplifier() + 1);
+					}
 					$damage = [
-						EntityDamageEvent::MODIFIER_BASE => isset($damageTable[$item->getId()]) ? $damageTable[$item->getId()] : 1,
+						EntityDamageEvent::MODIFIER_BASE => max(0, $baseDamage),
 					];
 
 					if(!$this->canInteract($target, 8)){
@@ -3871,18 +3910,20 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 						for($y = 0; $y < 3; ++$y){
 							$item = $packet->input[$y * 3 + $x];
 							$ingredient = $recipe->getIngredient($x, $y);
-							if($item->getCount() > 0 and $item->getId() > 0){
-								if($ingredient == null){
-									$canCraft = false;
+							//getIngredient 空格/越界返回 AIR Item 而非 null:空格以 id=0 判,
+							//否则一切带空格的配方恒被误判失败
+							$isSpace = $ingredient === null or $ingredient->getId() === Item::AIR;
+							$hasInput = $item->getCount() > 0 and $item->getId() > 0;
+							if($isSpace){
+								if($hasInput){
+									$canCraft = false; //空格处塞了物品:形状不符
 									break;
 								}
-								if($ingredient->getId() != 0 and !$ingredient->deepEquals($item, $ingredient->getDamage() !== null, $ingredient->getCompoundTag() !== null)){
-									$canCraft = false;
-									break;
-								}
-
-							}elseif($ingredient !== null){
+							}elseif(!$hasInput){
 								//配方要求此格有原料但客户端格为空:不能放行(免费合成)
+								$canCraft = false;
+								break;
+							}elseif(!$ingredient->deepEquals($item, $ingredient->getDamage() !== null, $ingredient->getCompoundTag() !== null)){
 								$canCraft = false;
 								break;
 							}
@@ -3925,14 +3966,9 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 				//消耗清单从配方推导,不信任客户端 input(空 input 免费合成漏洞)
 				$ingredients = [];
 				if($recipe instanceof ShapedRecipe){
-					for($x = 0; $x < 3; ++$x){
-						for($y = 0; $y < 3; ++$y){
-							$ing = $recipe->getIngredient($x, $y);
-							if($ing !== null and $ing->getId() !== 0){
-								$ingredients[] = clone $ing;
-							}
-						}
-					}
+					//按符号总量一次消耗:旧配方 count 是总量,逐格累加会超扣
+					//(如黏土块 4 格 x count4 = 扣 16);雪层单格 count3 仍扣 3
+					$ingredients = $recipe->getConsumptionList();
 				}elseif($recipe instanceof ShapelessRecipe){
 					foreach($recipe->getIngredientList() as $ing){
 						$ingredients[] = clone $ing;
@@ -4713,12 +4749,24 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 
 		parent::saveNBT();
 		if($this->level instanceof Level){
-			$this->namedtag->Level = new StringTag("Level", $this->level->getName());
+			//存 folderName:读档 getLevelByName 按 folderName 匹配,存 getName()
+			//会在 level 显示名≠目录名时恢复失败,玩家被塞回主世界
+			$this->namedtag->Level = new StringTag("Level", $this->level->getFolderName());
 			if($this->spawnPosition instanceof Position and $this->spawnPosition->getLevel() instanceof Level and $this->spawnPosition->getLevel()->getProvider() !== NULL){
-				$this->namedtag["SpawnLevel"] = $this->spawnPosition->getLevel()->getName();
+				$this->namedtag["SpawnLevel"] = $this->spawnPosition->getLevel()->getFolderName();
 				$this->namedtag["SpawnX"] = (int) $this->spawnPosition->x;
 				$this->namedtag["SpawnY"] = (int) $this->spawnPosition->y;
 				$this->namedtag["SpawnZ"] = (int) $this->spawnPosition->z;
+			}
+			//下界返回点持久化:此前只存内存,在下界下线重连后 fromPos 丢失,
+			//回主世界只能落世界出生点。无 fromPos 时清旧标记防误用。
+			if($this->fromPos instanceof Position and $this->fromPos->getLevel() instanceof Level){
+				$this->namedtag["FromLevel"] = $this->fromPos->getLevel()->getFolderName();
+				$this->namedtag["FromX"] = (float) $this->fromPos->x;
+				$this->namedtag["FromY"] = (float) $this->fromPos->y;
+				$this->namedtag["FromZ"] = (float) $this->fromPos->z;
+			}else{
+				unset($this->namedtag->FromLevel, $this->namedtag->FromX, $this->namedtag->FromY, $this->namedtag->FromZ);
 			}
 
 			foreach($this->achievements as $achievement => $status){
@@ -4751,7 +4799,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 	public function kill(){
 		//PE 玩家死亡 → Java 端倒地动画
 		try{
-			\pocketmine\network\java\JavaInterface::onPeDeath($this->getId());
+			\pocketmine\network\java\JavaInterface::onPeDeath($this->getId(), $this->level);
 		}catch(\Throwable $e){
 		}
 		if(!$this->spawned){
@@ -5106,7 +5154,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 		if(!$this->isCreative()
 			and $source->getCause() !== EntityDamageEvent::CAUSE_VOID
 			and $source->getCause() !== EntityDamageEvent::CAUSE_SUICIDE
-			and $source->getFinalDamage() >= $this->getHealth()
+			and $source->getFinalDamage() >= $this->getHealth() + $this->getAbsorptionHealth() //吸收池先挡,挡得住不耗图腾
 			and TotemOfUndying::isTotem($this->inventory->getItemInHand())){
 			$this->consumeTotem();
 			$source->setCancelled();

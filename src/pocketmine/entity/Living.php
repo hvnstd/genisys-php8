@@ -101,9 +101,22 @@ abstract class Living extends Entity implements Damageable{
 
 	public function attack($damage, EntityDamageEvent $source){
 		if($this->attackTime > 0 or $this->noDamageTicks > 0){
+			//受击无敌帧(0.5s)补差:弱于上次的攻击全免,强于上次的
+			//只结算差额(原版),此前强攻全额结算可绕过无敌帧刷伤。
+			//比较基准用上次最终伤害;差额通过缩放 BASE 实现,使
+			//护甲/保护等乘数修正后的最终值恰为差额。
 			$lastCause = $this->getLastDamageCause();
-			if($lastCause !== null and $lastCause->getDamage() >= $damage){
-                $source->setCancelled();
+			if($lastCause !== null and $lastCause !== $source){
+				$lastFinal = (float)$lastCause->getFinalDamage();
+				$final = (float)$source->getFinalDamage();
+				if($lastFinal >= $final){
+					$source->setCancelled();
+				}elseif($final > 0){
+					$base = (float)$source->getDamage();
+					if($base > 0){
+						$source->setDamage($base * ($final - $lastFinal) / $final);
+					}
+				}
 			}
 		}
 		if($source instanceof EntityDamageByEntityEvent){

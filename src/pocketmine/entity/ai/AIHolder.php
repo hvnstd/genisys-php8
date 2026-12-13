@@ -210,8 +210,12 @@ class AIHolder{
 	 *                            出生一只僵尸在某坐标
 	 */
 	public function spawnZombie(Position $pos, $maxHealth = 20, $health = 20){
-		$this->getZombie($pos, $maxHealth, $health)->spawnToAll();
-		//$this->getLogger()->info("生成了一只僵尸");
+		$zo = $this->getZombie($pos, $maxHealth, $health);
+		if($zo === null){
+			return null; //区块未加载:getZombie 返回 null,不能直接 ->spawnToAll()
+		}
+		$zo->spawnToAll();
+		return $zo;
 	}
 
 	public function getZombie(Position $pos, $maxHealth = 20, $health = 20){
@@ -439,7 +443,12 @@ class AIHolder{
 	}
 
 	public function spawnCow(Position $pos, $maxHealth = 20, $health = 20){
-		$this->getCow($pos, $maxHealth, $health)->spawnToAll();
+		$zo = $this->getCow($pos, $maxHealth, $health);
+		if($zo === null){
+			return null; //区块未加载:getCow 返回 null,不能直接 ->spawnToAll()
+		}
+		$zo->spawnToAll();
+		return $zo;
 	}
 
 	/**
@@ -702,7 +711,9 @@ class AIHolder{
 					instanceof Chicken or $entity instanceof Witch or $entity instanceof Mooshroom or $entity instanceof Ocelot or $entity instanceof Wolf or $entity instanceof PigZombie or $entity instanceof Phantom or $entity instanceof Drowned or $entity instanceof AbstractHorse or $entity instanceof WanderingTrader
 				){
 					if(count($entity->getViewers()) != 0){
-						if($entity instanceof Zombie or $entity instanceof PigZombie){
+						if($entity instanceof Drowned){
+							$array = &$this->Drowned; //溺尸是 Zombie 子类,必须先于 Zombie 判定
+						}elseif($entity instanceof Zombie or $entity instanceof PigZombie){
 							$array = &$this->zombie;
 						}elseif($entity instanceof Creeper){
 							$array = &$this->Creeper;
@@ -712,8 +723,6 @@ class AIHolder{
 							$array = &$this->Witch;
 						}elseif($entity instanceof Phantom){
 							$array = &$this->Phantom;
-						}elseif($entity instanceof Drowned){
-							$array = &$this->Drowned;
 						}elseif($entity instanceof AbstractHorse or $entity instanceof WanderingTrader){
 							$array = &$this->Cow;
 						}elseif($entity instanceof Cow or $entity instanceof Mooshroom or $entity instanceof Pig or $entity instanceof Sheep or $entity instanceof Ocelot or $entity instanceof Wolf){
@@ -1052,193 +1061,218 @@ class AIHolder{
 		}
 	}
 
-	public function MobDeath(EntityDeathEvent $event){
-		//var_dump("death");
-		$entity = $event->getEntity();
-		if($entity instanceof Zombie){
-			$eid = $entity->getID();
-			if(isset($this->zombie[$eid])){
-				unset($this->zombie[$eid]);
+	/**
+	 * 实体 close/死亡时统一清理全部 AI 状态数组。
+	 * 旧 MobDeath 只清 5 个数组且没人调用,状态按 eid 累积泄漏;
+	 * 现在 Entity::close() 直接调这里,所有数组 + 各 AI 私有 state 一并清。
+	 */
+	public function forgetEntity($entityId){
+		unset(
+			$this->zombie[$entityId], $this->Creeper[$entityId], $this->Skeleton[$entityId],
+			$this->Cow[$entityId], $this->Pig[$entityId], $this->Sheep[$entityId],
+			$this->Chicken[$entityId], $this->irongolem[$entityId], $this->snowgolem[$entityId],
+			$this->pigzombie[$entityId], $this->Witch[$entityId], $this->Phantom[$entityId],
+			$this->Drowned[$entityId]
+		);
+		foreach([$this->AmbientAI, $this->NetherAI, $this->RaidAI] as $ai){
+			if($ai !== null and method_exists($ai, "forgetEntity")){
+				$ai->forgetEntity($entityId);
 			}
 		}
-		if($entity instanceof Creeper){
-			$eid = $entity->getID();
-			if(isset($this->Creeper[$eid])){
-				unset($this->Creeper[$eid]);
-			}
-		}
-		if($entity instanceof Witch){
-			$eid = $entity->getID();
-			if(isset($this->Witch[$eid])){
-				unset($this->Witch[$eid]);
-			}
-		}
-		if($entity instanceof Phantom and isset($this->Phantom[$entity->getID()])){
-			unset($this->Phantom[$entity->getID()]);
-		}
-		if($entity instanceof Drowned and isset($this->Drowned[$entity->getID()])){
-			unset($this->Drowned[$entity->getID()]);
+		foreach(RaidAI::$raids as $raidId => $raid){
+			unset(RaidAI::$raids[$raidId]["raiders"][$entityId]);
 		}
 	}
 
-	/**
-	 * 刷僵尸计时器
-	 */
-	public function MobGenerate(){
-		foreach($this->getServer()->getOnlinePlayers() as $p){
-			//$this->server->getLogger()->info("准备生成僵尸");
-			$level = $p->getLevel();
-			$max = 15;
-			//if (($level->getTime() % 24000) >= 13500) {  //是夜晚
-			//$this->server->getLogger()->info("时间OK");
-			$v3 = new Vector3($p->getX() + mt_rand(-$this->birth_r, $this->birth_r), $p->getY(), $p->getZ() + mt_rand(-$this->birth_r, $this->birth_r));
-			for($y0 = $p->getY() - 10; $y0 <= $p->getY() + 10; $y0++){
-				$v3->y = $y0;
-				if($this->whatBlock($level, $v3) == "block"){
-					//$this->server->getLogger()->info("方块OK");
-					$v3_1 = clone $v3;
-					$v3_1->y = $y0 + 1;
-					$v3_2 = clone $v3;
-					$v3_2->y = $y0 + 2;
-					$random = mt_rand(0, 1);
+	public function MobDeath(EntityDeathEvent $event){
+		$this->forgetEntity($event->getEntity()->getId());
+	}
 
-
-					if($level->getChunk(((int) floor($v3->x)) >> 4, ((int) floor($v3->z)) >> 4, false) !== null and $level->getBlock($v3_1)->getID() == 0 and $level->getBlock($v3_2)->getID() == 0){  //找到地面且区块已加载
-						/** @var Entity[] $zoC */
-						$zoC = [];
-						/** @var Entity[] $cowc */
-						$cowc = [];
-						foreach($level->getEntitiesByClasses([Zombie::class, Cow::class]) as $zo){
-							if($zo instanceof Zombie) $zoC[] = $zo;
-							if($zo instanceof Cow) $cowc[] = $zo;
-						}
-
-
-						if(count($zoC) > $max){
-							for($i = 0; $i < (count($zoC) - $max); $i++) $zoC[$i]->close(); //超限清理不掉落/不给经验
-						}elseif($random == 0 && ($level->getTime() % 24000) >= 13500 and $this->getLight(new Position($v3->x, $v3->y + 1, $v3->z, $level)) <= 7){
-							$pos = new Position($v3->x, $v3->y + 1, $v3->z, $level);
-
-							$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Zombie::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
-							if(!$ev->isCancelled()){
-								//沙漠生物群系:大部分僵尸生成位改为尸壳(原版)
-								if($level->getBiomeId((int) $v3->x, (int) $v3->z) == Biome::DESERT and mt_rand(0, 9) < 7){
-									$this->spawnHusk($ev->getPosition());
-								}else{
-									$this->spawnZombie($ev->getPosition());
-								}
-							}
-							//$this->server->getLogger()->info("生成1僵尸");
-						}
-
-						if(count($cowc) > $max){
-							for($i = 0; $i < (count($cowc) - $max); $i++) $cowc[$i]->close(); //超限清理不掉落/不给经验
-						}elseif($random == 1){
-							$pos = new Position($v3->x, $v3->y + 1, $v3->z, $level);
-
-							$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Cow::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
-							if(!$ev->isCancelled()){
-								$this->spawnCow($ev->getPosition());
-							}
-							//$this->server->getLogger()->info("生成1牛");
-						}
-
-						//女巫 / 凋灵骷髅 / 流浪者:低概率自然生成(每 45 秒每玩家一次判定)
-						$pos = new Position($v3->x, $v3->y + 1, $v3->z, $level);
-						if($level->getDimension() == Level::DIMENSION_NETHER){
-							//下界自然生成(要塞/堡垒区域未单独识别,全下界低概率+数量上限)
-							$counts = ["ws" => 0, "piglin" => 0, "brute" => 0, "hoglin" => 0, "strider" => 0];
-							foreach($level->getEntitiesByClasses([WitherSkeleton::class, PiglinBrute::class, Piglin::class, Hoglin::class, Strider::class]) as $zo){
-								if($zo instanceof WitherSkeleton) $counts["ws"]++;
-								if($zo instanceof PiglinBrute) $counts["brute"]++;
-								elseif($zo instanceof Piglin) $counts["piglin"]++;
-								if($zo instanceof Hoglin) $counts["hoglin"]++;
-								if($zo instanceof Strider) $counts["strider"]++;
-							}
-							$roll = mt_rand(0, 19);
-							if($roll < 5 and $counts["ws"] < 5){
-								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Skeleton::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
-								if(!$ev->isCancelled()) $this->spawnWitherSkeleton($ev->getPosition());
-							}elseif($roll < 11 and $counts["piglin"] < 8){
-								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, PigZombie::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
-								if(!$ev->isCancelled()) $this->spawnPiglin($ev->getPosition());
-							}elseif($roll === 11 and $counts["brute"] < 2){
-								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, PigZombie::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
-								if(!$ev->isCancelled()) $this->spawnPiglinBrute($ev->getPosition());
-							}elseif($roll < 16 and $counts["hoglin"] < 6){
-								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Pig::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
-								if(!$ev->isCancelled()) $this->spawnHoglin($ev->getPosition());
-							}elseif($counts["strider"] < 6){
-								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Pig::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
-								if(!$ev->isCancelled()) $this->spawnStrider($ev->getPosition());
-							}
-						}elseif(($level->getTime() % 24000) >= 13500){
-							$biomeId = $level->getBiomeId((int) $v3->x, (int) $v3->z);
-							$witchCount = 0;
-							$strayCount = 0;
-							foreach($level->getEntitiesByClasses([Witch::class, Stray::class]) as $zo){
-								if($zo instanceof Witch) $witchCount++;
-								if($zo instanceof Stray) $strayCount++;
-							}
-							//女巫:沼泽较高概率,其他生物群系夜晚低概率
-							$witchChance = ($biomeId == Biome::SWAMP) ? 3 : 20;
-							if($witchCount < 3 and mt_rand(1, $witchChance) == 1){
-								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Witch::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
-								if(!$ev->isCancelled()){
-									$this->spawnWitch($ev->getPosition());
-								}
-							}elseif($biomeId == Biome::ICE_PLAINS and $strayCount < 5 and mt_rand(0, 2) == 0){
-								//流浪者:冰原夜晚
-								$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Skeleton::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
-								if(!$ev->isCancelled()){
-									$this->spawnStray($ev->getPosition());
-								}
-							}
-						}
-						//实体第二批自然生成(每45秒每玩家一次判定,低概率+上限)
-						$biomeId2 = $level->getBiomeId((int) $v3->x, (int) $v3->z);
-						$counts = ["horse" => 0, "phantom" => 0, "drowned" => 0, "trader" => 0];
-						foreach($level->getEntitiesByClasses([Horse::class, Donkey::class, Mule::class, Phantom::class, Drowned::class, WanderingTrader::class]) as $zo){
-							if($zo instanceof AbstractHorse) $counts["horse"]++;
-							if($zo instanceof Phantom) $counts["phantom"]++;
-							if($zo instanceof Drowned) $counts["drowned"]++;
-							if($zo instanceof WanderingTrader) $counts["trader"]++;
-						}
-						if($level->getDimension() != Level::DIMENSION_NETHER){
-							if($level->getTime() < 13500 and $biomeId2 == Biome::PLAINS and $counts["horse"] < 6 and mt_rand(1, 10) == 1){
-								$this->spawnHorse($pos);
-							}elseif($level->getTime() >= 13500 and $counts["phantom"] < 3 and mt_rand(1, 15) == 1){
-								$this->spawnPhantom($pos);
-							}elseif($counts["trader"] < 1 and $level->getTime() < 13500 and mt_rand(1, 200) == 1){
-								$this->spawnWanderingTrader($pos);
-							}
-							//溺尸:生成点附近有水时低概率
-							if($counts["drowned"] < 5 and mt_rand(1, 8) == 1){
-								$nearWater = false;
-								for($dx = -4; $dx <= 4 and !$nearWater; $dx += 2){
-									for($dz = -4; $dz <= 4; $dz += 2){
-										$bid = $level->getBlockIdAt((int) $v3->x + $dx, (int) $v3->y, (int) $v3->z + $dz);
-										if($bid == 8 or $bid == 9){
-											$nearWater = true;
-											break;
-										}
-									}
-								}
-								if($nearWater){
-									$this->spawnDrowned($pos);
-								}
-							}
-						}
-						//实体第三批氛围生物:低概率分流生成
-						$this->generateAmbient($level, $pos);
-						break;
+	/** 在 $pos 周边找流体(水 8/9 或岩浆 10/11)格,返回可生成位置或 null */
+	private function findFluidNear(Level $level, Position $pos, array $fluidIds, $radius = 8){
+		for($dx = -$radius; $dx <= $radius; $dx += 2){
+			for($dz = -$radius; $dz <= $radius; $dz += 2){
+				for($dy = 1; $dy >= -3; $dy--){
+					$x = (int) floor($pos->x) + $dx;
+					$y = (int) floor($pos->y) + $dy;
+					$z = (int) floor($pos->z) + $dz;
+					if($y < 1 or $y >= 127){
+						continue;
+					}
+					if(in_array($level->getBlockIdAt($x, $y, $z), $fluidIds, true)){
+						return new Position($x + 0.5, $y + 0.5, $z + 0.5, $level);
 					}
 				}
 			}
 		}
+		return null;
 	}
 
-	/** 实体第三批自然生成:每 45 秒每玩家一次判定,单次最多一只 */
+	/**
+	 * 自然生成计时器(每 45 秒每玩家一次判定)。
+	 * 维度三分支:主世界 / 下界 / 末地各刷各的,不再跨维度串刷
+	 * (旧写法僵尸/牛/女巫/马/幻翼在下界末地也刷,氛围生物末地按主世界刷)。
+	 * 数量超限只阻止本次生成,绝不 close 已有实体(旧写法超限直接删怪)。
+	 */
+	public function MobGenerate(){
+		foreach($this->getServer()->getOnlinePlayers() as $p){
+			$level = $p->getLevel();
+			$max = 15;
+			$v3 = new Vector3($p->getX() + mt_rand(-$this->birth_r, $this->birth_r), $p->getY(), $p->getZ() + mt_rand(-$this->birth_r, $this->birth_r));
+			for($y0 = $p->getY() - 10; $y0 <= $p->getY() + 10; $y0++){
+				$v3->y = $y0;
+				if($this->whatBlock($level, $v3) != "block"){
+					continue;
+				}
+				$v3_1 = clone $v3;
+				$v3_1->y = $y0 + 1;
+				$v3_2 = clone $v3;
+				$v3_2->y = $y0 + 2;
+				if($level->getChunk(((int) floor($v3->x)) >> 4, ((int) floor($v3->z)) >> 4, false) === null
+					or $level->getBlock($v3_1)->getID() != 0 or $level->getBlock($v3_2)->getID() != 0){
+					continue; //未找到地面或区块未加载
+				}
+				$pos = new Position($v3->x, $v3->y + 1, $v3->z, $level);
+				$dim = $level->getDimension();
+				if($dim === Level::DIMENSION_NETHER){
+					$this->generateNether($level, $pos);
+				}elseif($dim === Level::DIMENSION_END){
+					$this->generateEnd($level, $pos);
+				}else{
+					$this->generateOverworld($level, $pos, $max);
+				}
+				$this->generateAmbient($level, $pos);
+				break;
+			}
+		}
+	}
+
+	/** 主世界自然生成 */
+	private function generateOverworld(Level $level, Position $pos, $max){
+		$random = mt_rand(0, 1);
+		$zombieCount = 0;
+		$cowCount = 0;
+		foreach($level->getEntitiesByClasses([Zombie::class, Cow::class]) as $zo){
+			if($zo instanceof Zombie and !($zo instanceof Drowned)) $zombieCount++;
+			if($zo instanceof Cow) $cowCount++;
+		}
+		//超限只阻止生成,不删已有实体
+		if($random == 0 and $zombieCount < $max and ($level->getTime() % 24000) >= 13500
+			and $this->getLight($pos) <= 7){
+			$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Zombie::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+			if(!$ev->isCancelled()){
+				//沙漠生物群系:大部分僵尸生成位改为尸壳(原版)
+				if($level->getBiomeId((int) $pos->x, (int) $pos->z) == Biome::DESERT and mt_rand(0, 9) < 7){
+					$this->spawnHusk($ev->getPosition());
+				}else{
+					$this->spawnZombie($ev->getPosition());
+				}
+			}
+		}elseif($random == 1 and $cowCount < $max){
+			$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Cow::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+			if(!$ev->isCancelled()){
+				$this->spawnCow($ev->getPosition());
+			}
+		}
+
+		//女巫 / 流浪者:夜晚低概率
+		if(($level->getTime() % 24000) >= 13500){
+			$biomeId = $level->getBiomeId((int) $pos->x, (int) $pos->z);
+			$witchCount = 0;
+			$strayCount = 0;
+			foreach($level->getEntitiesByClasses([Witch::class, Stray::class]) as $zo){
+				if($zo instanceof Witch) $witchCount++;
+				if($zo instanceof Stray) $strayCount++;
+			}
+			$witchChance = ($biomeId == Biome::SWAMP) ? 3 : 20;
+			if($witchCount < 3 and mt_rand(1, $witchChance) == 1){
+				$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Witch::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+				if(!$ev->isCancelled()){
+					$this->spawnWitch($ev->getPosition());
+				}
+			}elseif($biomeId == Biome::ICE_PLAINS and $strayCount < 5 and mt_rand(0, 2) == 0){
+				$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Skeleton::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+				if(!$ev->isCancelled()){
+					$this->spawnStray($ev->getPosition());
+				}
+			}
+		}
+
+		//实体第二批:马/幻翼/流浪商人/溺尸
+		$biomeId2 = $level->getBiomeId((int) $pos->x, (int) $pos->z);
+		$counts = ["horse" => 0, "phantom" => 0, "drowned" => 0, "trader" => 0];
+		foreach($level->getEntitiesByClasses([Horse::class, Donkey::class, Mule::class, Phantom::class, Drowned::class, WanderingTrader::class]) as $zo){
+			if($zo instanceof AbstractHorse) $counts["horse"]++;
+			if($zo instanceof Phantom) $counts["phantom"]++;
+			if($zo instanceof Drowned) $counts["drowned"]++;
+			if($zo instanceof WanderingTrader) $counts["trader"]++;
+		}
+		if($level->getTime() < 13500 and $biomeId2 == Biome::PLAINS and $counts["horse"] < 6 and mt_rand(1, 10) == 1){
+			$this->spawnHorse($pos);
+		}elseif($level->getTime() >= 13500 and $counts["phantom"] < 3 and mt_rand(1, 15) == 1){
+			$this->spawnPhantom($pos);
+		}elseif($counts["trader"] < 1 and $level->getTime() < 13500 and mt_rand(1, 200) == 1){
+			$this->spawnWanderingTrader($pos);
+		}
+		//溺尸:必须生成在水体里(找附近水格),不在岸上陆地生成
+		if($counts["drowned"] < 5 and mt_rand(1, 8) == 1){
+			$waterPos = $this->findFluidNear($level, $pos, [8, 9]);
+			if($waterPos !== null){
+				$this->spawnDrowned($waterPos);
+			}
+		}
+	}
+
+	/** 下界自然生成(要塞/堡垒区域未单独识别,全下界低概率+数量上限) */
+	private function generateNether(Level $level, Position $pos){
+		$counts = ["ws" => 0, "piglin" => 0, "brute" => 0, "hoglin" => 0, "strider" => 0];
+		foreach($level->getEntitiesByClasses([WitherSkeleton::class, PiglinBrute::class, Piglin::class, Hoglin::class, Strider::class]) as $zo){
+			if($zo instanceof WitherSkeleton) $counts["ws"]++;
+			if($zo instanceof PiglinBrute) $counts["brute"]++;
+			elseif($zo instanceof Piglin) $counts["piglin"]++;
+			if($zo instanceof Hoglin) $counts["hoglin"]++;
+			if($zo instanceof Strider) $counts["strider"]++;
+		}
+		$roll = mt_rand(0, 19);
+		if($roll < 5 and $counts["ws"] < 5){
+			$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Skeleton::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+			if(!$ev->isCancelled()) $this->spawnWitherSkeleton($ev->getPosition());
+		}elseif($roll < 11 and $counts["piglin"] < 8){
+			$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, PigZombie::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+			if(!$ev->isCancelled()) $this->spawnPiglin($ev->getPosition());
+		}elseif($roll === 11 and $counts["brute"] < 2){
+			$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, PigZombie::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+			if(!$ev->isCancelled()) $this->spawnPiglinBrute($ev->getPosition());
+		}elseif($roll < 16 and $counts["hoglin"] < 6){
+			$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, Pig::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+			if(!$ev->isCancelled()) $this->spawnHoglin($ev->getPosition());
+		}elseif($counts["strider"] < 6){
+			//炽足兽生成在岩浆上,不在陆地
+			$lavaPos = $this->findFluidNear($level, $pos, [10, 11]);
+			if($lavaPos !== null){
+				$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($lavaPos, Pig::NETWORK_ID, EntityGenerateEvent::CAUSE_AI_HOLDER));
+				if(!$ev->isCancelled()) $this->spawnStrider($ev->getPosition());
+			}
+		}
+	}
+
+	/** 末地自然生成:末影人(氛围末影螨在 generateAmbient) */
+	private function generateEnd(Level $level, Position $pos){
+		$count = 0;
+		foreach($level->getEntities() as $zo){
+			if((new \ReflectionClass($zo))->getShortName() === "Enderman"){
+				$count++;
+			}
+		}
+		if($count < 5 and mt_rand(1, 6) === 1){
+			$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, 38, EntityGenerateEvent::CAUSE_AI_HOLDER));
+			if(!$ev->isCancelled()){
+				$this->spawnAmbient("Enderman", $ev->getPosition());
+			}
+		}
+	}
+
+	/** 实体第三批氛围生物自然生成:每 45 秒每玩家一次判定,单次最多一只 */
 	public function generateAmbient(Level $level, Position $pos){
 		$counts = [];
 		foreach($level->getEntities() as $zo){
@@ -1254,20 +1288,28 @@ class AIHolder{
 			return null;
 		};
 		$class = null;
-		if($level->getDimension() == Level::DIMENSION_NETHER){
+		$spawnPos = $pos;
+		$dim = $level->getDimension();
+		if($dim === Level::DIMENSION_NETHER){
+			return; //下界氛围生物无对应表,不串刷主世界/末地生物
+		}elseif($dim === Level::DIMENSION_END){
 			$class = $pick(["Endermite" => [30, 2]]);
 		}else{
 			$biomeId = $level->getBiomeId((int) $pos->x, (int) $pos->z);
 			$isDay = $level->getTime() < 13500;
-			$inWater = in_array($level->getBlockIdAt((int) $pos->x, (int) $pos->y, (int) $pos->z), [8, 9], true)
-				or in_array($level->getBlockIdAt((int) $pos->x, (int) $pos->y - 1, (int) $pos->z), [8, 9], true);
-			if($inWater){
+			//水生生物:先找水体,找到才刷且生成在水里(旧写法查地面+1 空气格,水生几乎永不刷)
+			$waterPos = $this->findFluidNear($level, $pos, [8, 9]);
+			if($waterPos !== null and mt_rand(1, 3) === 1){
 				$class = $pick([
 					"Cod" => [6, 8], "Salmon" => [8, 6], "TropicalFish" => [10, 5],
 					"Pufferfish" => [14, 3], "Dolphin" => [16, 3], "Turtle" => [18, 3],
 					"GlowSquid" => [16, 4], "Axolotl" => [20, 3], "Tadpole" => [12, 5],
 				]);
-			}elseif($isDay){
+				if($class !== null){
+					$spawnPos = $waterPos;
+				}
+			}
+			if($class === null and $isDay){
 				if($biomeId == Biome::ICE_PLAINS){
 					$class = $pick(["PolarBear" => [10, 3], "Goat" => [12, 4], "Fox" => [14, 3]]);
 				}elseif($biomeId == Biome::MOUNTAINS or $biomeId == Biome::SMALL_MOUNTAINS){
@@ -1281,14 +1323,14 @@ class AIHolder{
 						"Allay" => [50, 2],
 					]);
 				}
-			}else{
-				$class = $pick(["Endermite" => [40, 2], "Fox" => [20, 3]]);
+			}elseif($class === null){
+				$class = $pick(["Fox" => [20, 3]]);
 			}
 		}
 		if($class === null){
 			return;
 		}
-		$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($pos, 0, EntityGenerateEvent::CAUSE_AI_HOLDER));
+		$this->server->getPluginManager()->callEvent($ev = new EntityGenerateEvent($spawnPos, 0, EntityGenerateEvent::CAUSE_AI_HOLDER));
 		if(!$ev->isCancelled()){
 			$this->spawnAmbient($class, $ev->getPosition());
 		}

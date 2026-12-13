@@ -146,7 +146,55 @@ class EntityDamageEvent extends EntityEvent implements Cancellable{
 				break;
 		}
 
-		//For MODIFIER_PROTECTION TODO: add all kind of PROTECTION Enchantment
+		//For MODIFIER_ENCHANTMENT_PROTECTION:保护附魔 EPF(与 Java 端
+		//damage() 同公式:保护每级 1,专项每级 2,摔落只吃摔落保护*3,
+		//EPF 封顶 20,减伤 EPF/25)。此前 PE 盔甲附魔完全不减伤。
+		if($entity instanceof Player){
+			$epf = 0;
+			switch($cause){
+				case self::CAUSE_FALL:
+					$epf = self::armorEnchantLevel($entity, \pocketmine\item\enchantment\Enchantment::TYPE_ARMOR_FALL_PROTECTION) * 3;
+					break;
+				case self::CAUSE_FIRE:
+				case self::CAUSE_FIRE_TICK:
+				case self::CAUSE_LAVA:
+					$epf = self::armorEnchantLevel($entity, \pocketmine\item\enchantment\Enchantment::TYPE_ARMOR_PROTECTION)
+						+ self::armorEnchantLevel($entity, \pocketmine\item\enchantment\Enchantment::TYPE_ARMOR_FIRE_PROTECTION) * 2;
+					break;
+				case self::CAUSE_BLOCK_EXPLOSION:
+				case self::CAUSE_ENTITY_EXPLOSION:
+					$epf = self::armorEnchantLevel($entity, \pocketmine\item\enchantment\Enchantment::TYPE_ARMOR_PROTECTION)
+						+ self::armorEnchantLevel($entity, \pocketmine\item\enchantment\Enchantment::TYPE_ARMOR_EXPLOSION_PROTECTION) * 2;
+					break;
+				case self::CAUSE_PROJECTILE:
+					$epf = self::armorEnchantLevel($entity, \pocketmine\item\enchantment\Enchantment::TYPE_ARMOR_PROTECTION)
+						+ self::armorEnchantLevel($entity, \pocketmine\item\enchantment\Enchantment::TYPE_ARMOR_PROJECTILE_PROTECTION) * 2;
+					break;
+				case self::CAUSE_CONTACT:
+				case self::CAUSE_ENTITY_ATTACK:
+				case self::CAUSE_MAGIC:
+				case self::CAUSE_LIGHTNING:
+					$epf = self::armorEnchantLevel($entity, \pocketmine\item\enchantment\Enchantment::TYPE_ARMOR_PROTECTION);
+					break;
+				default:
+					//窒息/溺水/虚空/自杀/饥饿不吃保护(原版)
+					break;
+			}
+			if($epf > 0){
+				$this->setDamage(1 - min(20, $epf) / 25.0, self::MODIFIER_ENCHANTMENT_PROTECTION);
+			}
+		}
+	}
+
+	/** 盔甲四件某附魔等级总和 */
+	private static function armorEnchantLevel(Player $player, int $enchId) : int{
+		$total = 0;
+		foreach($player->getInventory()->getArmorContents() as $i){
+			if($i !== null and $i->isArmor()){
+				$total += max(0, (int)$i->getEnchantmentLevel($enchId));
+			}
+		}
+		return $total;
 	}
 
 	/**

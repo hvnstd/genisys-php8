@@ -21,8 +21,29 @@ class FunctionalBlocks{
 		return $id === 45 and $meta !== null and $meta >= 3 and $meta <= 11;
 	}
 
-	private static function key(Level $level, Vector3 $pos) : string{
-		return $level->getName() . ":" . (int)$pos->x . "," . (int)$pos->y . "," . (int)$pos->z;
+	/** 状态键:方块类型(meta) + level id + 坐标,同坐标换类型/换世界不串状态 */
+	private static function key(Level $level, Vector3 $pos, $meta = null) : string{
+		$type = $meta !== null ? (int) $meta : ($pos instanceof Block ? $pos->getDamage() : -1);
+		return "45:" . $type . "@" . $level->getId() . ":" . (int)$pos->x . "," . (int)$pos->y . "," . (int)$pos->z;
+	}
+
+	/** 功能方块被破坏:清理状态,讲台书/唱片机唱片掉落,不蒸发 */
+	public static function onBreak(Block $block){
+		$level = $block->getLevel();
+		if($level === null){
+			return;
+		}
+		$k = self::key($level, $block);
+		$st = self::$state[$k] ?? null;
+		unset(self::$state[$k]);
+		if($st === null){
+			return;
+		}
+		if($block->getDamage() === 6 and isset($st["id"])){ //讲台上的书
+			$level->dropItem($block, Item::get($st["id"], $st["meta"] ?? 0, 1));
+		}elseif($block->getDamage() === 7 and isset($st["meta"])){ //唱片机里的唱片(纸替身)
+			$level->dropItem($block, Item::get(Item::PAPER, $st["meta"], 1));
+		}
 	}
 
 	/** PE 右键;返回是否已处理 */

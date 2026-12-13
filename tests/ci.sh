@@ -81,6 +81,9 @@ OFFLINE_TESTS=(
     tools-port/test-bughunt-world.php
     tools-port/test-protocol-bughunt.php
     tools-port/test-deep-audit-core.php
+    tools-port/test-deep-audit-craft.php
+    tools-port/test-deep-audit-entities.php
+    tools-port/test-deep-audit-dimensions.php
 )
 
 test_pass=0

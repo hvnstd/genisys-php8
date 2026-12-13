@@ -66,8 +66,8 @@ class Mycelium extends Solid{
 	}
 
 	public function onUpdate($type){
-		if(BlockCarrier::isCarrier($this->id, $this->meta)){
-			return false; //载体不蔓延菌丝
+		if($this->meta !== 0){
+			return false; //只有本体菌丝(meta 0)蔓延,载体(红树根/杜鹃丛/红树叶)不蔓延
 		}
 		if($type === Level::BLOCK_UPDATE_RANDOM){
 			//TODO: light levels
@@ -75,7 +75,7 @@ class Mycelium extends Solid{
 			$y = mt_rand($this->y - 2, $this->y + 2);
 			$z = mt_rand($this->z - 1, $this->z + 1);
 			$block = $this->getLevel()->getBlock(new Vector3($x, $y, $z));
-			if($block->getId() === Block::DIRT){
+			if($block->getId() === Block::DIRT and $block->getDamage() === 0){ //不覆盖泥土载体(泥巴/泥坯/苔藓块)
 				if($block->getSide(1) instanceof Transparent){
 					Server::getInstance()->getPluginManager()->callEvent($ev = new BlockSpreadEvent($block, $this, new Mycelium()));
 					if(!$ev->isCancelled()){

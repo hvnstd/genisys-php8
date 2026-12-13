@@ -192,6 +192,8 @@ abstract class Entity extends Location implements Metadatable{
 	public $isCollidedVertically = false;
 
 	public $noDamageTicks;
+	/** @var float 吸收血池(金苹果/图腾):伤害先扣吸收,效果到期清零 */
+	protected $absorptionHealth = 0.0;
 	protected $justCreated;
 	protected $fireProof;
 	private $invulnerable;
@@ -377,6 +379,9 @@ abstract class Entity extends Location implements Metadatable{
 		if(isset($this->effects[$effectId])){
 			$effect = $this->effects[$effectId];
 			unset($this->effects[$effectId]);
+			if($effectId === Effect::ABSORPTION){
+				$this->absorptionHealth = 0.0; //吸收效果到期:剩余血池清零(原版)
+			}
 			$effect->remove($this);
 
 			$this->recalculateEffectColor();
@@ -417,6 +422,10 @@ abstract class Entity extends Location implements Metadatable{
 
 		if($effect->getId() === Effect::HEALTH_BOOST){
 			$this->setHealth($this->getHealth() + 4 * ($effect->getAmplifier() + 1));
+		}
+		if($effect->getId() === Effect::ABSORPTION){
+			//吸收血池:每级 4 点,取较大值不叠加(原版);此前只挂效果不结算
+			$this->absorptionHealth = max($this->absorptionHealth, 4.0 * ($effect->getAmplifier() + 1));
 		}
 
 		//Java 客户端效果同步(PE 0.14 效果 id 与 Java 一致,直接透传)
@@ -673,8 +682,27 @@ abstract class Entity extends Location implements Metadatable{
 		}
 		$this->setLastDamageCause($source);
 
-		$this->setHealth($this->getHealth() - $source->getFinalDamage());
+		//吸收血池先结算:虚空/自杀不吃吸收(原版),其余先扣吸收再扣血
+		$final = $source->getFinalDamage();
+		if($this->absorptionHealth > 0
+			and $source->getCause() !== EntityDamageEvent::CAUSE_VOID
+			and $source->getCause() !== EntityDamageEvent::CAUSE_SUICIDE){
+			$absorbed = min($this->absorptionHealth, (float)$final);
+			$this->absorptionHealth -= $absorbed;
+			$final -= $absorbed;
+		}
+		if($final > 0){
+			$this->setHealth($this->getHealth() - $final);
+		}
 		return true;
+	}
+
+	public function getAbsorptionHealth() : float{
+		return $this->absorptionHealth;
+	}
+
+	public function setAbsorptionHealth(float $amount){
+		$this->absorptionHealth = max(0.0, $amount);
 	}
 
 	/**
@@ -1564,10 +1592,11 @@ abstract class Entity extends Location implements Metadatable{
 		$this->health = 0;
 		//Java 客户端死亡动画(倒地后销毁)
 		try{
-			\pocketmine\network\java\JavaInterface::onPeDeath($this->getId());
+			\pocketmine\network\java\JavaInterface::onPeDeath($this->getId(), $this->level);
 		}catch(\Throwable $e){
 		}
 		$this->effects = []; //死亡清空效果,跳过逐个 removeEffect 的通知开销
+		$this->absorptionHealth = 0.0;
 		$this->removeAllEffects();
 		$this->scheduleUpdate();
 
@@ -1650,6 +1679,11 @@ abstract class Entity extends Location implements Metadatable{
 		if(!$this->closed){
 			$this->server->getPluginManager()->callEvent(new EntityDespawnEvent($this));
 			$this->closed = true;
+			//统一清理 AI 状态数组(按 eid 索引,不清会泄漏且 eid 复用时串状态)
+			$aiHolder = $this->server !== null ? $this->server->getAIHolder() : null;
+			if($aiHolder !== null){
+				$aiHolder->forgetEntity($this->getId());
+			}
 			$this->removeEffect(Effect::HEALTH_BOOST);
 			$this->despawnFromAll();
 			if($this->linkedType != 0){
@@ -1663,7 +1697,7 @@ abstract class Entity extends Location implements Metadatable{
 			}
 		}
 
-		if($this->getLevel()->getServer()->redstoneEnabled){
+		if($this->getLevel() !== null and $this->getLevel()->getServer()->redstoneEnabled){
 			/** @var \pocketmine\block\PressurePlate $block **/
 			foreach($this->activatedPressurePlates as $key => $block){
 				$block->checkActivation();

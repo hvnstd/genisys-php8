@@ -139,6 +139,35 @@ class ShapedRecipeFromJson extends ShapedRecipe{
 	}
 
 	/**
+	 * json 配方无符号信息:按物品身份分组,总量取 max(单格 count, 格数)
+	 * (金块等每格 count=9 是总量写法;新条目每格 count=1 是每格写法)。
+	 * @return Item[]
+	 */
+	public function getConsumptionList(){
+		$groups = [];
+		foreach($this->ingredients as $row){
+			foreach($row as $ingredient){
+				if($ingredient === null or $ingredient->getId() === Item::AIR){
+					continue;
+				}
+				$key = $ingredient->getId() . ":" . ($ingredient->getDamage() === null ? "?" : $ingredient->getDamage());
+				if(!isset($groups[$key])){
+					$groups[$key] = [clone $ingredient, 0, 0];
+				}
+				$groups[$key][1]++;
+				$groups[$key][2] = max($groups[$key][2], max(1, $ingredient->getCount()));
+			}
+		}
+		$list = [];
+		foreach($groups as $group){
+			$item = $group[0];
+			$item->setCount(max($group[1], $group[2]));
+			$list[] = $item;
+		}
+		return $list;
+	}
+
+	/**
 	 * @return string[]
 	 */
 	public function getShape(){

@@ -103,14 +103,16 @@ class EnderDragon extends Monster{
 			$this->attackCd -= $tickDiff;
 		}
 
-		//水晶回血:每秒每颗 +1(上限 200)
+		//效果 tick 子集:本类不走 entityBaseTick,再生/毒/凋零等效果
+		//此前永不结算;只补效果推进(不补碰撞/窒息,龙穿柱是设计)
+		$this->tickEffectsSubset($tickDiff);
+		if(!$this->isAlive()){
+			return true; //凋零等效果致死后不再移动/攻击
+		}
+
+		//水晶回血:每秒每颗 +1(上限 200);颗数读战斗状态,不扫实体表
 		if($currentTick % 20 === 0 and $this->getHealth() < 200){
-			$crystals = 0;
-			foreach($this->level->getEntities() as $e){
-				if($e instanceof EndCrystal and $e->isAlive()){
-					++$crystals;
-				}
-			}
+			$crystals = self::crystalCount($this->level);
 			if($crystals > 0){
 				$this->setHealth(min(200, $this->getHealth() + $crystals));
 			}
@@ -185,6 +187,23 @@ class EnderDragon extends Monster{
 		return true;
 	}
 
+	/** 效果推进子集(与 Entity::entityBaseTick 的效果段同语义) */
+	protected function tickEffectsSubset($tickDiff){
+		foreach($this->getEffects() as $effect){
+			if($effect->canTick()){
+				$effect->applyEffect($this);
+			}
+			$effect->setDuration($effect->getDuration() - $tickDiff);
+			if($effect->getDuration() <= 0){
+				$this->removeEffect($effect->getId());
+			}
+		}
+	}
+
+	/**
+	 * 最近玩家(俯冲目标):PE 玩家 + 同维度 Java 会话。
+	 * 此前只看 PE,纯 Java 服龙永远盘旋不俯冲。返回带 x/y/z 的对象。
+	 */
 	private function nearestPlayer(){
 		$best = null;
 		$bestDist = PHP_FLOAT_MAX;
@@ -198,6 +217,25 @@ class EnderDragon extends Monster{
 				$best = $p;
 			}
 		}
+		$server = $this->level->getServer();
+		if($server !== null){
+			foreach($server->getInterfaces() as $interface){
+				if(!($interface instanceof \pocketmine\network\java\JavaInterface)){
+					continue;
+				}
+				foreach($interface->getSessions() as $session){
+					if($session->isDead() or $session->getLevel() !== $this->level){
+						continue; //跨维度 Java 玩家不是俯冲目标
+					}
+					$pos = $session->getPosition();
+					$d = ($pos->x - $this->x) ** 2 + ($pos->y - $this->y) ** 2 + ($pos->z - $this->z) ** 2;
+					if($d < $bestDist){
+						$bestDist = $d;
+						$best = $pos;
+					}
+				}
+			}
+		}
 		return $best;
 	}
 
@@ -207,6 +245,11 @@ class EnderDragon extends Monster{
 		}
 		$level = $this->getLevel();
 		parent::kill();
+		//战斗状态落盘:defeated 为出口门唯一门控,龙蛋仅展示(挖掉不复活战斗)
+		$state = self::fightState($level);
+		$state["dragonAlive"] = false;
+		$state["defeated"] = true;
+		self::saveFightState($level, $state);
 		//经验 12000 分 12 批
 		if($level->getServer()->expEnabled){
 			for($i = 0; $i < 12; ++$i){
@@ -222,28 +265,113 @@ class EnderDragon extends Monster{
 		return [];
 	}
 
-	/**
-	 * 玩家进入末地时确保战斗存在:无龙且未击败过则生成龙+水晶。
-	 * 击败状态以出口柱顶龙蛋载体(121:1,兼容旧黑曜石占位)为标记,
-	 * 避免重启后重复刷龙;想重打需手动清掉该方块。
-	 */
-	/** 龙是否已被击败(出口柱顶龙蛋载体/旧黑曜石标记);出口门激活门控用 */
-	public static function isDefeated(Level $level) : bool{
-		$id = $level->getBlockIdAt(End::EXIT_X, End::EXIT_Y + 4, End::EXIT_Z);
-		if($id === Block::OBSIDIAN){
-			return true;
+	//---- 末地战斗状态持久化(level 目录 end_fight.json) ----
+	//{dragonAlive: bool, crystals: int[](存活水晶的柱序号), defeated: bool}
+	//此前以出口柱顶龙蛋方块为击败标记 + 扫实体判龙/水晶:挖蛋即重刷、
+	//区块未加载时误判无龙重复刷、重启后水晶重复刷。现以状态文件为唯一真相,
+	//龙蛋只作展示;ensureFight/isDefeated 不再扫实体/认方块。
+	/** @var array 路径 => 状态(进程内缓存,写时同步落盘) */
+	private static $fightStateCache = [];
+
+	private static function fightStatePath(Level $level) : ?string{
+		$provider = $level->getProvider();
+		if($provider === null or !method_exists($provider, "getPath")){
+			return null;
 		}
-		return $id === Block::END_STONE and $level->getBlockDataAt(End::EXIT_X, End::EXIT_Y + 4, End::EXIT_Z) === 1;
+		$path = $provider->getPath();
+		return ($path === null or $path === "") ? null : rtrim($path, "/\\") . DIRECTORY_SEPARATOR . "end_fight.json";
 	}
 
-	public static function ensureFight(Level $level){
-		foreach($level->getEntities() as $e){
-			if($e instanceof self and $e->isAlive()){
-				return;
+	public static function fightState(Level $level) : array{
+		$path = self::fightStatePath($level);
+		$key = $path ?? ("level:" . $level->getId());
+		if(isset(self::$fightStateCache[$key])){
+			return self::$fightStateCache[$key];
+		}
+		$state = null;
+		if($path !== null and is_file($path)){
+			$raw = @file_get_contents($path);
+			$data = $raw !== false ? json_decode($raw, true) : null;
+			if(is_array($data)){
+				$crystals = [];
+				foreach((array)($data["crystals"] ?? []) as $i){
+					$i = (int)$i;
+					if($i >= 0 and $i < count(End::PILLARS) and !in_array($i, $crystals, true)){
+						$crystals[] = $i;
+					}
+				}
+				$state = [
+					"dragonAlive" => !empty($data["dragonAlive"]),
+					"crystals" => $crystals,
+					"defeated" => !empty($data["defeated"]),
+				];
 			}
 		}
-		if(self::isDefeated($level)){
-			return; //已击败
+		if($state === null){
+			//旧存档迁移(仅无状态文件时一次):出口柱顶龙蛋载体/旧黑曜石
+			//标记视为已击败;此后方块变化不再影响门控
+			$id = $level->getBlockIdAt(End::EXIT_X, End::EXIT_Y + 4, End::EXIT_Z);
+			$defeated = ($id === Block::OBSIDIAN
+				or ($id === Block::END_STONE and $level->getBlockDataAt(End::EXIT_X, End::EXIT_Y + 4, End::EXIT_Z) === 1));
+			$state = ["dragonAlive" => false, "crystals" => [], "defeated" => $defeated];
+			self::$fightStateCache[$key] = $state;
+			self::saveFightState($level, $state);
+			return $state;
+		}
+		self::$fightStateCache[$key] = $state;
+		return $state;
+	}
+
+	public static function saveFightState(Level $level, array $state){
+		$path = self::fightStatePath($level);
+		$key = $path ?? ("level:" . $level->getId());
+		self::$fightStateCache[$key] = $state;
+		if($path === null){
+			return;
+		}
+		$json = json_encode($state, JSON_UNESCAPED_SLASHES);
+		if($json !== false){
+			\pocketmine\scheduler\FileWriteTask::writeAtomically($path, $json);
+		}
+	}
+
+	/** 存活水晶数(龙回血用,读状态不扫实体) */
+	public static function crystalCount(Level $level) : int{
+		return count(self::fightState($level)["crystals"]);
+	}
+
+	/** 水晶被打爆:按最近柱序号从状态移除并落盘(防重进重复刷) */
+	public static function onCrystalDestroyed(Level $level, float $x, float $z){
+		$best = null;
+		$bestDist = PHP_FLOAT_MAX;
+		foreach(End::PILLARS as $i => $pillar){
+			$d = ($pillar[0] + 0.5 - $x) ** 2 + ($pillar[1] + 0.5 - $z) ** 2;
+			if($d < $bestDist){
+				$bestDist = $d;
+				$best = $i;
+			}
+		}
+		if($best === null or $bestDist > 9.0){
+			return; //非柱顶水晶(玩家自放)不记账
+		}
+		$state = self::fightState($level);
+		$state["crystals"] = array_values(array_diff($state["crystals"], [$best]));
+		self::saveFightState($level, $state);
+	}
+
+	/** 龙是否已被击败(读战斗状态;出口门激活门控用,龙蛋仅展示) */
+	public static function isDefeated(Level $level) : bool{
+		return self::fightState($level)["defeated"];
+	}
+
+	/**
+	 * 玩家进入末地时确保战斗存在:读状态不扫实体——已击败或龙存活
+	 * 直接返回;否则刷龙 + 状态里缺失的水晶(已记账存活的不重复刷)。
+	 */
+	public static function ensureFight(Level $level){
+		$state = self::fightState($level);
+		if($state["defeated"] or $state["dragonAlive"]){
+			return;
 		}
 		$chunk = $level->getChunk(0, 0);
 		if($chunk === null){
@@ -254,10 +382,15 @@ class EnderDragon extends Monster{
 			}
 		}
 		$dragon = Entity::createEntity("EnderDragon", $chunk, self::nbt(0.5, 92, 0.5));
-		if($dragon !== null){
-			$dragon->spawnToAll();
+		if($dragon === null){
+			return; //刷龙失败不记账,下次进末地重试
 		}
-		foreach(End::PILLARS as $pillar){
+		$dragon->spawnToAll();
+		$state["dragonAlive"] = true;
+		foreach(End::PILLARS as $i => $pillar){
+			if(in_array($i, $state["crystals"], true)){
+				continue; //状态记账存活,不重复刷
+			}
 			[$px, $pz, $top] = $pillar;
 			$c = $level->getChunk($px >> 4, $pz >> 4);
 			if($c === null){
@@ -270,8 +403,10 @@ class EnderDragon extends Monster{
 			$crystal = Entity::createEntity("EndCrystal", $c, self::nbt($px + 0.5, $top + 1, $pz + 0.5));
 			if($crystal !== null){
 				$crystal->spawnToAll();
+				$state["crystals"][] = $i;
 			}
 		}
+		self::saveFightState($level, $state);
 	}
 
 	private static function nbt($x, $y, $z) : CompoundTag{

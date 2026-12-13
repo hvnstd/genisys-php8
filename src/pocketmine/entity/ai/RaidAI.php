@@ -13,6 +13,7 @@ use pocketmine\entity\Ravager;
 use pocketmine\entity\Vex;
 use pocketmine\entity\Villager;
 use pocketmine\entity\Vindicator;
+use pocketmine\entity\WanderingTrader;
 use pocketmine\entity\Warden;
 use pocketmine\event\entity\EntityDamageByEntityEvent;
 use pocketmine\event\entity\EntityDamageEvent;
@@ -48,8 +49,12 @@ class RaidAI{
 
 	private $AIHolder;
 
-	/** @var array<int, array> raidId => [level, cx, cy, cz, wave, totalWaves, raiders(id=>true), state, timer] */
+	/** @var array<int, array> raidId => [level, cx, cy, cz, wave, totalWaves, raiders(id=>true),
+	 *  villagers(触发时村民 id 快照=>true), spawnedThisWave, age, state, timer] */
 	public static $raids = [];
+
+	/** 袭击总超时(tick):20 分钟未结束强制回收,防袭击者卡地形永不结束 */
+	const RAID_TIMEOUT_TICKS = 20 * 60 * 20;
 	private static $nextRaidId = 1;
 
 	/** @var array<int, array> entityId => 战斗状态 */
@@ -110,7 +115,7 @@ class RaidAI{
 				continue;
 			}
 			$ok = ($e instanceof Player and $e->isSurvival())
-				or ($villagers and ($e instanceof Villager or $e instanceof IronGolem));
+				or ($villagers and (($e instanceof Villager and !($e instanceof WanderingTrader)) or $e instanceof IronGolem));
 			if(!$ok){
 				continue;
 			}
@@ -249,7 +254,16 @@ class RaidAI{
 			}
 			if($vexCount < 3){
 				for($i = 0; $i < 2; $i++){
-					$this->spawnMob($zo->getLevel(), "Vex", $zo->getX() + mt_rand(-2, 2), $zo->getY() + 1, $zo->getZ() + mt_rand(-2, 2));
+					$vex = $this->spawnMob($zo->getLevel(), "Vex", $zo->getX() + mt_rand(-2, 2), $zo->getY() + 1, $zo->getZ() + mt_rand(-2, 2));
+					if($vex !== null){
+						//恼鬼登记进唤魔者所属袭击:不登记则波次会在恼鬼存活时提前结束
+						foreach(self::$raids as $raidId => $raid){
+							if(isset($raid["raiders"][$zo->getId()])){
+								self::$raids[$raidId]["raiders"][$vex->getId()] = true;
+								break;
+							}
+						}
+					}
 				}
 			}
 			$st["cd2"] = 300;
@@ -395,7 +409,8 @@ class RaidAI{
 			$level = $p->getLevel();
 			$villagers = [];
 			foreach($level->getEntitiesByClasses([Villager::class]) as $e){
-				if($e instanceof Villager and $e->isAlive() and $e->distance($p) <= 48){
+				//流浪商人是 Villager 子类,但不算村庄村民:不触发、不计入快照
+				if($e instanceof Villager and !($e instanceof WanderingTrader) and $e->isAlive() and $e->distance($p) <= 48){
 					$villagers[] = $e;
 				}
 			}
@@ -423,9 +438,14 @@ class RaidAI{
 			$waves = min(5, 3 + ($omen !== null ? $omen->getAmplifier() : 0));
 			$p->removeEffect(Effect::BAD_OMEN);
 			$id = self::$nextRaidId++;
+			$snapshot = [];
+			foreach($villagers as $v){
+				$snapshot[$v->getId()] = true; //村民快照:胜负只认这批 id,后出生/路过的村民不算
+			}
 			self::$raids[$id] = [
 				"level" => $level, "cx" => $cx, "cy" => $cy, "cz" => $cz,
 				"wave" => 0, "totalWaves" => $waves, "raiders" => [],
+				"villagers" => $snapshot, "spawnedThisWave" => 0, "age" => 0,
 				"state" => "between", "timer" => 100, //5 秒后第一波
 			];
 			$server->broadcastMessage("§c袭击开始了!");
@@ -434,6 +454,7 @@ class RaidAI{
 		//推进已有袭击
 		foreach(self::$raids as $id => &$raid){
 			$level = $raid["level"];
+			$raid["age"] = ($raid["age"] ?? 0) + 5;
 			//清理已死袭击者
 			foreach(array_keys($raid["raiders"]) as $eid){
 				$e = $level->getEntity($eid);
@@ -441,11 +462,23 @@ class RaidAI{
 					unset($raid["raiders"][$eid]);
 				}
 			}
-			//村民存活判定
+			//超时回收:袭击者卡地形/玩家离场时不无限挂着,连同袭击者一起清掉
+			if($raid["age"] >= self::RAID_TIMEOUT_TICKS){
+				foreach(array_keys($raid["raiders"]) as $eid){
+					$e = $level->getEntity($eid);
+					if($e !== null){
+						$e->close();
+					}
+				}
+				$server->broadcastMessage("§c袭击超时,袭击者已散去");
+				unset(self::$raids[$id]);
+				continue;
+			}
+			//村民存活判定:只认触发时快照 id(排除流浪商人,后出生村民不续命)
 			$villagersAlive = 0;
-			foreach($level->getEntitiesByClasses([Villager::class]) as $e){
-				if($e instanceof Villager and $e->isAlive()
-					and abs($e->getX() - $raid["cx"]) < 64 and abs($e->getZ() - $raid["cz"]) < 64){
+			foreach(array_keys($raid["villagers"] ?? []) as $vid){
+				$e = $level->getEntity($vid);
+				if($e instanceof Villager and !($e instanceof WanderingTrader) and $e->isAlive()){
 					$villagersAlive++;
 				}
 			}
@@ -457,12 +490,18 @@ class RaidAI{
 			if($raid["state"] === "between"){
 				$raid["timer"] -= 5;
 				if($raid["timer"] <= 0){
+					$spawned = $this->spawnWave($raid, $raid["wave"] + 1);
+					if($spawned === 0){
+						//生成 0 只(无地面/区块未加载)不推进波次,稍后重试
+						$raid["timer"] = 100;
+						continue;
+					}
 					$raid["wave"]++;
-					$this->spawnWave($raid);
+					$raid["spawnedThisWave"] = $spawned;
 					$raid["state"] = "fighting";
 					$server->broadcastMessage("§c袭击第 " . $raid["wave"] . " / " . $raid["totalWaves"] . " 波!");
 				}
-			}elseif($raid["state"] === "fighting" and count($raid["raiders"]) === 0){
+			}elseif($raid["state"] === "fighting" and count($raid["raiders"]) === 0 and ($raid["spawnedThisWave"] ?? 0) > 0){
 				if($raid["wave"] >= $raid["totalWaves"]){
 					//胜利:附近玩家村庄英雄
 					foreach($server->getOnlinePlayers() as $p){
@@ -477,13 +516,38 @@ class RaidAI{
 				}
 				$raid["state"] = "between";
 				$raid["timer"] = 200; //波间 10 秒
+				$raid["spawnedThisWave"] = 0;
+			}elseif($raid["state"] === "fighting" and count($raid["raiders"]) === 0){
+				//本波从未生成过却进了 fighting(旧存档/异常路径):回 between 重试,不算打完
+				$raid["state"] = "between";
+				$raid["timer"] = 100;
 			}
 		}
 		unset($raid);
 	}
 
-	private function spawnWave(array &$raid){
-		$wave = $raid["wave"];
+	/** 在 ($x,$z) 附近找可站地面:返回站立 y 或 null(区块未加载/无地面) */
+	private function findGroundY($level, $x, $z, $cy){
+		$bx = (int) floor($x);
+		$bz = (int) floor($z);
+		if($level->getChunk($bx >> 4, $bz >> 4, false) === null){
+			return null;
+		}
+		for($y = min(126, (int) floor($cy) + 16); $y >= max(1, (int) floor($cy) - 24); $y--){
+			$below = $level->getBlockIdAt($bx, $y - 1, $bz);
+			if($below === 0 or $below === 8 or $below === 9 or $below === 10 or $below === 11){
+				continue; //脚下须是实心地面,不是空气/水/岩浆
+			}
+			if($level->getBlockIdAt($bx, $y, $bz) === 0 and $level->getBlockIdAt($bx, $y + 1, $bz) === 0){
+				return $y;
+			}
+		}
+		return null;
+	}
+
+	/** 生成一波袭击者,返回实际生成数(0 = 没找到地面,调用方不推进波次) */
+	private function spawnWave(array &$raid, $wave){
+		$spawned = 0;
 		$comp = [];
 		$comp[] = ["Pillager", 2 + $wave];
 		$comp[] = ["Vindicator", 1 + $wave];
@@ -495,16 +559,30 @@ class RaidAI{
 		$angle = mt_rand(0, 359) * M_PI / 180;
 		foreach($comp as $entry){
 			for($i = 0; $i < $entry[1]; $i++){
-				$r = mt_rand(24, 32);
-				$a = $angle + mt_rand(-20, 20) * M_PI / 180;
-				$x = $raid["cx"] + cos($a) * $r;
-				$z = $raid["cz"] + sin($a) * $r;
-				$e = $this->spawnMob($raid["level"], $entry[0], $x, $raid["cy"] + 1, $z);
+				//生成点找地面:外圈多试几个角度/半径,找不到就不生成(不埋地/不刷半空)
+				$e = null;
+				for($try = 0; $try < 8 and $e === null; $try++){
+					$r = mt_rand(24, 32);
+					$a = $angle + mt_rand(-40, 40) * M_PI / 180;
+					$x = $raid["cx"] + cos($a) * $r;
+					$z = $raid["cz"] + sin($a) * $r;
+					$y = $this->findGroundY($raid["level"], $x, $z, $raid["cy"]);
+					if($y !== null){
+						$e = $this->spawnMob($raid["level"], $entry[0], $x, $y, $z);
+					}
+				}
 				if($e !== null){
 					$raid["raiders"][$e->getId()] = true;
+					$spawned++;
 				}
 			}
 		}
+		return $spawned;
+	}
+
+	/** 实体 close 时统一清理本 AI 状态(AIHolder::forgetEntity 调用) */
+	public function forgetEntity($entityId){
+		unset($this->state[$entityId]);
 	}
 
 	/** JavaSession 血条用:离 ($x,$z) 最近的袭击进度 [wave,totalWaves,aliveRaiders] 或 null */

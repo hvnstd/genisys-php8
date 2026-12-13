@@ -12,7 +12,10 @@
 | test-java-entity-map.php | 实体类键映射与 PE NETWORK_ID 兜底一致性 |
 | test-known-bugs.php | 已知 bug 回归（metadata DATA_TYPE_LONG、CraftingData 行优先） |
 | test-config-corrupt.php | 损坏配置备份（polyfill 顶层标量/数字键数组判损坏、合法配置不误伤） |
+| test-deep-audit-craft.php | 合成/容器深审计回归（双箱 viewer、实体存储锁、carrier、酿造槽位、附魔/铁砧整组、窗口复查） |
 | test-protocol-bughunt.php | 协议/事务 bug 回归（功能方块输出复制、关窗蒸发、NBT 合并、容器锁、NBT 畸形包） |
+| test-deep-audit-entities.php | 实体/红石/载体深审回归（袭击状态机、蜂箱/砂轮、台阶载体、观察者/比较器/标靶、刷怪维度、AI 状态清理） |
+| test-deep-audit-dimensions.php | 维度/伤害深审计回归（跨维度过滤、末地战斗状态持久化、死亡掉落/无敌帧、盔甲/EPF/吸收、维度与出生点持久化） |
 
 新增离线测试时：文件名用 `test-*.php`、失败必须 `exit(1)`，并同步加进 `tests/ci.sh` 的 `OFFLINE_TESTS` 与 `.github/workflows/ci.yml`。
 

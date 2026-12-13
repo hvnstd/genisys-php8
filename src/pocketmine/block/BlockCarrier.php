@@ -470,8 +470,10 @@ class BlockCarrier{
 		self::build();
 		$m = ($peMeta ?? 0) & 0xf;
 		//状态位归一化:载体身份不含持续/阶段/上下半位
-		if($peId === 161 and ($m === 6 or $m === 7)){
-			$m &= 3; //杜鹃叶 persistent 位
+		if($peId === 161 and ($m & 3) >= 2){
+			$m &= 3; //杜鹃叶:种类位 2/3,持续位 0x4/衰减位 0x8 任意组合都归一(6/7/10/11/14/15)
+		}elseif($peId === 43 and $m === 11){
+			$m = 10; //红树台阶上半编码 11 归一到载体 10(下半),双台阶 12 不归一
 		}elseif($peId === 6 and ($m === 14 or $m === 15)){
 			$m &= 7; //繁殖体/杜鹃阶段位
 		}elseif($peId === 158 and ($m === 14 or $m === 15)){
@@ -557,8 +559,54 @@ class BlockCarrier{
 		return true;
 	}
 
-	/** 堆肥桶层数/重生锚充能:内存态(重启丢失,简化实现) */
+	/** 堆肥桶层数/重生锚充能/蜂箱蜂蜜等级:内存态(重启丢失,简化实现) */
 	private static $miscState = [];
+
+	/** 状态键:类型名 + level id + 坐标(旧键只有 level 名+坐标,同坐标换方块类型会串状态) */
+	private static function stateKey(string $name, Block $block) : string{
+		$level = $block->getLevel();
+		return $name . "@" . ($level !== null ? $level->getId() : -1) . ":" . (int) $block->x . "," . (int) $block->y . "," . (int) $block->z;
+	}
+
+	/** 给玩家物品,背包放不下的剩余掉落在脚下(不蒸发) */
+	private static function giveItem(\pocketmine\Player $player, \pocketmine\item\Item $item){
+		$left = $player->getInventory()->addItem($item);
+		foreach($left as $l){
+			if($l->getCount() > 0 and $player->getLevel() !== null){
+				$player->getLevel()->dropItem($player, $l);
+			}
+		}
+	}
+
+	/** 蜂箱/蜂巢蜂蜜等级 0-5 */
+	public static function honeyLevel(Block $block) : int{
+		$e = self::byCarrier($block->getId(), $block->getDamage());
+		if($e === null or ($e[0] !== "beehive" and $e[0] !== "bee_nest")){
+			return 0;
+		}
+		return max(0, min(5, self::$miscState[self::stateKey($e[0], $block)] ?? 0));
+	}
+
+	/** 蜂箱随机刻:蜂蜜等级 +1 上限 5(由 Sandstone::onUpdate 调用) */
+	public static function tickHoney(Block $block){
+		$e = self::byCarrier($block->getId(), $block->getDamage());
+		if($e === null or ($e[0] !== "beehive" and $e[0] !== "bee_nest")){
+			return;
+		}
+		$key = self::stateKey($e[0], $block);
+		$lvl = self::$miscState[$key] ?? 0;
+		if($lvl < 5 and mt_rand(1, 4) === 1){
+			self::$miscState[$key] = $lvl + 1;
+		}
+	}
+
+	/** 载体方块被破坏:清理内存状态(堆肥/充能/蜂蜜),防同坐标新方块继承 */
+	public static function onBreakCarrier(Block $block){
+		$e = self::byCarrier($block->getId(), $block->getDamage());
+		if($e !== null){
+			unset(self::$miscState[self::stateKey($e[0], $block)]);
+		}
+	}
 
 	/**
 	 * 载体功能方块右键交互。返回 true=已处理(阻止放置),false=未处理。
@@ -571,7 +619,7 @@ class BlockCarrier{
 		}
 		$name = $e[0];
 		$level = $block->getLevel();
-		$key = ($level !== null ? $level->getName() : "") . ":" . $block->x . "," . $block->y . "," . $block->z;
+		$key = self::stateKey($name, $block);
 		$creative = $player->isCreative();
 
 		//铜:蜜脾涂蜡 / 斧刮蜡或降一阶氧化
@@ -634,7 +682,7 @@ class BlockCarrier{
 				$lvl = (self::$miscState[$key] ?? 0) + (mt_rand(1, 100) <= 65 ? 1 : 0);
 				if($lvl >= 7){
 					self::$miscState[$key] = 0;
-					$player->getInventory()->addItem(\pocketmine\item\Item::get(\pocketmine\item\Item::DYE, 15, 1)); //骨粉
+					self::giveItem($player, \pocketmine\item\Item::get(\pocketmine\item\Item::DYE, 15, 1)); //骨粉,放不下掉落
 					$player->sendMessage("堆肥完成:骨粉 x1");
 				}else{
 					self::$miscState[$key] = $lvl;
@@ -672,22 +720,53 @@ class BlockCarrier{
 					$item->setCount($item->getCount() - 1);
 					$player->getInventory()->setItemInHand($item->getCount() > 0 ? $item : \pocketmine\item\Item::get(0));
 				}
-				$player->getInventory()->addItem(\pocketmine\item\Item::get($table[$item->getId()], 0, 1));
+				self::giveItem($player, \pocketmine\item\Item::get($table[$item->getId()], 0, 1));
 				return true;
 			case "grindstone":
-				//简化:手持装备右键 -> 去附魔 + 恢复全部耐久(原版需两件同类合并)
-				if($item->getId() === 0 or (!$item->hasEnchantments() and $item->getDamage() === 0)){
-					$player->sendMessage("砂轮:手持带附魔/损伤的装备右键去附魔并修复");
+				//砂轮:限单件工具/盔甲去附魔,保留诅咒(绑定/消失),按去除附魔等级返经验
+				if($item->getCount() !== 1 or (!$item->isTool() and !$item->isArmor())){
+					$player->sendMessage("砂轮:手持单件工具/盔甲右键去附魔(诅咒保留)");
 					return true;
 				}
+				$removedLevels = 0;
 				if($item->hasCompoundTag()){
 					$tag = $item->getNamedTag();
-					unset($tag->ench);
-					$item->setNamedTag($tag);
+					if(isset($tag->ench)){
+						$keep = [];
+						foreach($tag->ench as $entry){
+							$enchId = (int) $entry["id"];
+							if($enchId === 27 or $enchId === 28){ //绑定诅咒/消失诅咒砂轮去不掉
+								$keep[] = $entry;
+							}else{
+								$removedLevels += max(1, (int) $entry["lvl"]);
+							}
+						}
+						if($keep === []){
+							unset($tag->ench);
+						}else{
+							$list = new \pocketmine\nbt\tag\ListTag("ench", []);
+							$list->setTagType(\pocketmine\nbt\NBT::TAG_Compound);
+							foreach($keep as $i => $entry){
+								$list->{$i} = $entry;
+							}
+							$tag->ench = $list;
+						}
+						$item->setNamedTag($tag);
+					}
+				}
+				if($removedLevels === 0 and $item->getDamage() === 0){
+					$player->sendMessage("砂轮:这件装备没有可去除的附魔");
+					return true;
 				}
 				$item->setDamage(0);
 				$player->getInventory()->setItemInHand($item);
-				$player->sendMessage("砂轮:已去附魔并修复");
+				if($removedLevels > 0 and !$creative){
+					$xp = $removedLevels * 5;
+					$player->addExperience($xp);
+					$player->sendMessage("砂轮:已去附魔并修复,返还经验 +" . $xp);
+				}else{
+					$player->sendMessage("砂轮:已修复");
+				}
 				return true;
 			case "bell":
 				$level->addSound(new \pocketmine\level\sound\NoteblockSound($block, 0, 12));
@@ -706,7 +785,7 @@ class BlockCarrier{
 						$item->setCount($item->getCount() - 1);
 						$player->getInventory()->setItemInHand($item->getCount() > 0 ? $item : \pocketmine\item\Item::get(0));
 					}
-					$player->getInventory()->addItem($compass);
+					self::giveItem($player, $compass);
 					$player->sendMessage("磁石指南针已绑定 ({$block->x}, {$block->y}, {$block->z})");
 				}else{
 					$player->sendMessage("磁石:手持指南针右键绑定");
@@ -737,20 +816,34 @@ class BlockCarrier{
 				return true;
 			case "beehive":
 			case "bee_nest":
-				//无蜜蜂实体:简化为可收获(玻璃瓶->蜂蜜瓶,剪刀->蜜脾x3)
-				if($item->getId() === \pocketmine\item\Item::GLASS_BOTTLE){
-					if(!$creative){
-						$item->setCount($item->getCount() - 1);
-						$player->getInventory()->setItemInHand($item->getCount() > 0 ? $item : \pocketmine\item\Item::get(0));
+				//蜂蜜等级 0-5,满级(5)才能收割,收割后清零;剪刀扣 1 耐久
+				$honey = max(0, min(5, self::$miscState[$key] ?? 0));
+				if($item->getId() === \pocketmine\item\Item::GLASS_BOTTLE or $item->getId() === \pocketmine\item\Item::SHEARS){
+					if($honey < 5){
+						$player->sendMessage("蜂箱:蜂蜜等级 " . $honey . "/5,满级才能收割");
+						return true;
 					}
-					$player->getInventory()->addItem(\pocketmine\item\Item::get(\pocketmine\item\Item::HONEY_BOTTLE, 0, 1));
+					self::$miscState[$key] = 0;
+					if($item->getId() === \pocketmine\item\Item::GLASS_BOTTLE){
+						if(!$creative){
+							$item->setCount($item->getCount() - 1);
+							$player->getInventory()->setItemInHand($item->getCount() > 0 ? $item : \pocketmine\item\Item::get(0));
+						}
+						self::giveItem($player, \pocketmine\item\Item::get(\pocketmine\item\Item::HONEY_BOTTLE, 0, 1));
+					}else{
+						if(!$creative){
+							$item->setDamage($item->getDamage() + 1); //剪刀扣耐久
+							if($item->getMaxDurability() !== false and $item->getDamage() >= $item->getMaxDurability()){
+								$player->getInventory()->setItemInHand(\pocketmine\item\Item::get(0));
+							}else{
+								$player->getInventory()->setItemInHand($item);
+							}
+						}
+						self::giveItem($player, \pocketmine\item\Item::get(\pocketmine\item\Item::HONEYCOMB, 0, 3));
+					}
 					return true;
 				}
-				if($item->getId() === \pocketmine\item\Item::SHEARS){
-					$player->getInventory()->addItem(\pocketmine\item\Item::get(\pocketmine\item\Item::HONEYCOMB, 0, 3));
-					return true;
-				}
-				$player->sendMessage("蜂箱:玻璃瓶取蜂蜜 / 剪刀取蜜脾");
+				$player->sendMessage("蜂箱:蜂蜜等级 " . $honey . "/5,满级后玻璃瓶取蜂蜜 / 剪刀取蜜脾");
 				return true;
 			case "loom":
 			case "cartography_table":

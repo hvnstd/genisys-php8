@@ -569,6 +569,9 @@ class JavaBlockMap{
 		//形状载体(楼梯/栅栏门借 bit3 作物种位,低 3 位是朝向/半/开关)
 		$shape = BlockCarrier::shapeCarrierName($peId, $m);
 		if($shape !== null){
+			if(substr($shape, -5) === "_slab"){
+				return (int)self::stateId($shape, ["type" => ($m & 8) !== 0 ? "top" : "bottom"]);
+			}
 			if(substr($shape, -7) === "_stairs"){
 				return (int)self::stateId($shape, [
 					"facing" => self::STAIR_FACE[$m & 3],
@@ -584,6 +587,13 @@ class JavaBlockMap{
 		//灵魂墙火把:meta 7-10 编码朝向(载体表只登记 7)
 		if($peId === 50 and $m >= 7 and $m <= 10){
 			return (int)self::stateId("soul_wall_torch", ["facing" => ["east", "west", "south", "north"][$m - 7]]);
+		}
+		//泥砖/红树台阶载体特判:借双台阶 id 编码单台阶上下半/双台阶
+		if($peId === 43 and ($m === 10 or $m === 11 or $m === 12)){
+			return (int)self::stateId("mangrove_slab", ["type" => $m === 10 ? "bottom" : ($m === 11 ? "top" : "double")]);
+		}
+		if($peId === 157 and $m === 6){
+			return (int)self::stateId("mud_brick_slab", ["type" => "double"]);
 		}
 		//方块载体:(id,meta) → 真身(混凝土/粉末等),优先于一切本体映射
 		$carrier = BlockCarrier::byCarrier($peId, $m);
@@ -645,7 +655,7 @@ class JavaBlockMap{
 					return (int)self::stateId("mud_brick_slab", ["type" => ($m & 8) !== 0 ? "top" : "bottom"]);
 				}
 				if(($m & 7) === 6){
-					return self::defaultStateOf("mud_bricks");
+					return (int)self::stateId("mud_brick_slab", ["type" => "double"]);
 				}
 				return self::defaultStateOf(["oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks", "dark_oak_planks"][$m & 7] ?? "oak_planks");
 			case 158: //木台阶
@@ -1294,7 +1304,11 @@ class JavaBlockMap{
 		$carrier = BlockCarrier::carrierFor($name);
 		if($carrier !== null){
 			$meta = $carrier[1];
-			if(substr($name, -5) === "_slab" and ($p["type"] ?? "bottom") === "top"){
+			if($name === "mangrove_slab"){
+				$meta = ($p["type"] ?? "bottom") === "top" ? 11 : ((($p["type"] ?? "bottom") === "double") ? 12 : 10);
+			}elseif($name === "mud_brick_slab" and ($p["type"] ?? "bottom") === "double"){
+				$meta = 6;
+			}elseif(substr($name, -5) === "_slab" and ($p["type"] ?? "bottom") === "top"){
 				$meta |= 8;
 			}elseif($name === "soul_wall_torch"){
 				$meta = 7 + (array_search($facing, ["east", "west", "south", "north"], true) ?: 0);
@@ -1728,6 +1742,13 @@ class JavaBlockMap{
 	 */
 	public static function dropFor(int $peId, int $peMeta) : ?array{
 		$m = $peMeta & 0xf;
+		//泥砖/红树双台阶掉 2 个自身单台阶(旧逻辑按双台阶通用规则掉诡异/砖台阶,复制变形)
+		if($peId === 157 and $m === 6){
+			return ["mud_brick_slab", 2];
+		}
+		if($peId === 43 and $m === 12){
+			return ["mangrove_slab", 2];
+		}
 		$shape = BlockCarrier::shapeCarrierName($peId, $m);
 		if($shape !== null){
 			return [$shape, 1];
@@ -2120,7 +2141,7 @@ class JavaBlockMap{
 		15 => "minecraft:efficiency", 16 => "minecraft:silk_touch", 17 => "minecraft:unbreaking",
 		18 => "minecraft:fortune", 19 => "minecraft:power", 20 => "minecraft:punch",
 		21 => "minecraft:flame", 22 => "minecraft:infinity", 23 => "minecraft:luck_of_the_sea",
-		24 => "minecraft:lure", 26 => "minecraft:mending",
+		24 => "minecraft:lure", 26 => "minecraft:mending", 27 => "minecraft:binding_curse", 28 => "minecraft:vanishing_curse",
 	];
 
 	/**
