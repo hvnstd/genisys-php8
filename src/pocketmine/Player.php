@@ -3861,18 +3861,20 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 						for($y = 0; $y < 3; ++$y){
 							$item = $packet->input[$y * 3 + $x];
 							$ingredient = $recipe->getIngredient($x, $y);
-							if($item->getCount() > 0 and $item->getId() > 0){
-								if($ingredient == null){
-									$canCraft = false;
+							//getIngredient 空格/越界返回 AIR Item 而非 null:空格以 id=0 判,
+							//否则一切带空格的配方恒被误判失败
+							$isSpace = $ingredient === null or $ingredient->getId() === Item::AIR;
+							$hasInput = $item->getCount() > 0 and $item->getId() > 0;
+							if($isSpace){
+								if($hasInput){
+									$canCraft = false; //空格处塞了物品:形状不符
 									break;
 								}
-								if($ingredient->getId() != 0 and !$ingredient->deepEquals($item, $ingredient->getDamage() !== null, $ingredient->getCompoundTag() !== null)){
-									$canCraft = false;
-									break;
-								}
-
-							}elseif($ingredient !== null){
+							}elseif(!$hasInput){
 								//配方要求此格有原料但客户端格为空:不能放行(免费合成)
+								$canCraft = false;
+								break;
+							}elseif(!$ingredient->deepEquals($item, $ingredient->getDamage() !== null, $ingredient->getCompoundTag() !== null)){
 								$canCraft = false;
 								break;
 							}
@@ -3915,14 +3917,9 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 				//消耗清单从配方推导,不信任客户端 input(空 input 免费合成漏洞)
 				$ingredients = [];
 				if($recipe instanceof ShapedRecipe){
-					for($x = 0; $x < 3; ++$x){
-						for($y = 0; $y < 3; ++$y){
-							$ing = $recipe->getIngredient($x, $y);
-							if($ing !== null and $ing->getId() !== 0){
-								$ingredients[] = clone $ing;
-							}
-						}
-					}
+					//按符号总量一次消耗:旧配方 count 是总量,逐格累加会超扣
+					//(如黏土块 4 格 x count4 = 扣 16);雪层单格 count3 仍扣 3
+					$ingredients = $recipe->getConsumptionList();
 				}elseif($recipe instanceof ShapelessRecipe){
 					foreach($recipe->getIngredientList() as $ing){
 						$ingredients[] = clone $ing;

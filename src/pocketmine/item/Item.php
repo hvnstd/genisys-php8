@@ -1969,8 +1969,19 @@ class Item{
 	public final function deepEquals(Item $item, bool $checkDamage = true, bool $checkCompound = true, bool $checkCount = false) : bool{
 		if($this->equals($item, $checkDamage, $checkCompound, $checkCount)){
 			return true;
-		}elseif($this->id === $item->getId() and $item->hasCompoundTag() and $this->hasCompoundTag()){
-			//NBT 相同但 id 不同不能判等,否则伪造标记可冒充 canonical 物品
+		}
+		//NBT 树匹配只放宽 compound 的字节级差异,不能绕过 id/damage/count 校验:
+		//带 NBT 的请求项若 damage/count 与目标不同,仍须判不等(防伪造标记冒充/超量结算)
+		if($this->id !== $item->getId()){
+			return false;
+		}
+		if($checkDamage and $this->getDamage() !== $item->getDamage()){
+			return false;
+		}
+		if($checkCount and $this->getCount() !== $item->getCount()){
+			return false;
+		}
+		if($checkCompound and $item->hasCompoundTag() and $this->hasCompoundTag()){
 			return NBT::matchTree($this->getNamedTag(), $item->getNamedTag());
 		}
 

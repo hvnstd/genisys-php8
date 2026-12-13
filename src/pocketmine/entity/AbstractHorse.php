@@ -181,6 +181,23 @@ abstract class AbstractHorse extends Animal implements Tameable, Rideable{
 		}
 		if($this->isChested()){
 			$drops[] = ItemItem::get(ItemItem::CHEST, 0, 1);
+			//箱内物品随死亡掉落(Java 槽位格式存 namedtag),掉后清空防重复掉落/复制
+			try{
+				$raw = $this->namedtag["JavaChestItems"] ?? null;
+				$data = $raw !== null ? json_decode((string)$raw, true) : null;
+				if(is_array($data)){
+					foreach($data as $slot){
+						if(is_array($slot) and isset($slot[0], $slot[1]) and (int)$slot[1] > 0){
+							$item = \pocketmine\network\java\JavaSession::javaToPeItem($slot);
+							if($item->getId() !== 0 and $item->getCount() > 0){
+								$drops[] = $item;
+							}
+						}
+					}
+				}
+				unset($this->namedtag->JavaChestItems);
+			}catch(\Throwable $e){
+			}
 		}
 		return $drops;
 	}

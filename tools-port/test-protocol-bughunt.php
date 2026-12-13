@@ -31,7 +31,7 @@ check("熔炉输出不合并进 NBT carried",
 	strpos($js, '$this->carriedItem[1] + $current[1] <= 64 and !isset($this->carriedItem[2]) and !isset($current[2])') !== false);
 check("右键放一个保留 tag",
 	strpos($js, 'isset($this->carriedItem[2]) ? [$this->carriedItem[0], 1, $this->carriedItem[2]]') !== false);
-check("铁砧合并经验不足拒绝", strpos($js, '$needsExp and $this->gamemode !== 1 and $this->exp < 20') !== false);
+check("铁砧合并经验不足拒绝", strpos($js, '$mergeEnch !== [] and $this->gamemode !== 1 and $this->exp < 20') !== false);
 check("信标只消耗1个矿物", strpos($js, '--$pay[1]; //只消耗 1 个矿物') !== false
 	and strpos($js, '"netherite_ingot"') !== false);
 check("skipNbt 深度上限", strpos($js, 'if($depth > 64)') !== false);
