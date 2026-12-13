@@ -91,6 +91,8 @@ class Session{
 
 	/** @var DataPacket */
 	private $sendQueue;
+	/** @var int sendQueue 当前总长(含 4 字节包头,与 DataPacket::length() 同义),增量维护免逐包全量遍历 */
+	private $sendQueueLength = 4;
 
 	private $windowStart;
 	private $receivedWindow = [];
@@ -229,6 +231,7 @@ class Session{
 			$this->sendQueue->sendTime = microtime(true);
 			$this->recoveryQueue[$this->sendQueue->seqNumber] = $this->sendQueue;
 			$this->sendQueue = new DATA_PACKET_4();
+			$this->sendQueueLength = 4;
 		}
 	}
 
@@ -257,16 +260,19 @@ class Session{
 
 			return;
 		}
-		$length = $this->sendQueue->length();
-		if($length + $pk->getTotalLength() > $this->mtuSize){
+		//增量长度:旧实现每入队一个包就遍历队列全部子包求和,小包密集时平方级
+		if($this->sendQueueLength + $pk->getTotalLength() > $this->mtuSize){
 			$this->sendQueue();
 		}
 
 		if($pk->needACK){
 			$this->sendQueue->packets[] = clone $pk;
+			$this->sendQueueLength += $pk->getTotalLength();
 			$pk->needACK = false;
 		}else{
-			$this->sendQueue->packets[] = $pk->toBinary();
+			$binary = $pk->toBinary();
+			$this->sendQueue->packets[] = $binary;
+			$this->sendQueueLength += strlen($binary);
 		}
 	}
 
@@ -339,10 +345,11 @@ class Session{
 
 		if(count($this->splitPackets[$packet->splitID]) === $packet->splitCount){
 			$pk = new EncapsulatedPacket();
-			$pk->buffer = "";
+			$parts = [];
 			for($i = 0; $i < $packet->splitCount; ++$i){
-				$pk->buffer .= $this->splitPackets[$packet->splitID][$i]->buffer;
+				$parts[] = $this->splitPackets[$packet->splitID][$i]->buffer;
 			}
+			$pk->buffer = implode("", $parts); //一次拼装,免逐片追加的平方级拷贝(最多 128 片)
 
 			$pk->length = strlen($pk->buffer);
 			unset($this->splitPackets[$packet->splitID], $this->splitTimes[$packet->splitID]);

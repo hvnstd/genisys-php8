@@ -2494,25 +2494,32 @@ private function lookupAddress($address) {
 	 */
 	public function batchPackets(array $players, array $packets, $forceSync = false){
 		Timings::$playerNetworkTimer->startTiming();
-		$str = "";
-
-		foreach($packets as $p){
-			if($p instanceof DataPacket){
-				if(!$p->isEncoded){
-					$p->encode();
-				}
-				$str .= Binary::writeInt(strlen($p->buffer)) . $p->buffer;
-			}else{
-				$str .= Binary::writeInt(strlen($p)) . $p;
-			}
-		}
-
+		//先定目标:无已连接接收者时不做拼装/压缩(包的 encode 副作用保持原样先执行)
 		$targets = [];
 		foreach($players as $p){
 			if($p->isConnected()){
 				$targets[] = $this->identifiers[spl_object_id($p)];
 			}
 		}
+		$parts = [];
+		foreach($packets as $p){
+			if($p instanceof DataPacket){
+				if(!$p->isEncoded){
+					$p->encode();
+				}
+				$parts[] = Binary::writeInt(strlen($p->buffer));
+				$parts[] = $p->buffer;
+			}else{
+				$parts[] = Binary::writeInt(strlen($p));
+				$parts[] = $p;
+			}
+		}
+		if(count($targets) === 0){
+			Timings::$playerNetworkTimer->stopTiming();
+			return;
+		}
+		//一次 implode 拼装:旧 .= 逐包追加对大批量/大包是平方级拷贝
+		$str = implode("", $parts);
 
 		if(!$forceSync and $this->networkCompressionAsync){
 			$task = new CompressBatchedTask($str, $targets, $this->networkCompressionLevel);

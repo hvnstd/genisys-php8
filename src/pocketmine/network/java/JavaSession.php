@@ -142,6 +142,10 @@ class JavaSession implements ChunkLoader{
 	private $worldReady = false;
 	/** @var array 已发送区块 "x,z" => true(真实)/1(空占位) */
 	private $sentChunks = [];
+	/** @var int[]|null 上次 tickWorld 区块扫描的中心 [cx,cz];中心未变且视野内已全发真实区块时跳过重扫 */
+	private $chunkScanCenter = null;
+	/** @var bool 上次扫描后视野半径内是否已全部发送真实区块 */
+	private $chunkScanComplete = false;
 	/** @var \pocketmine\level\Level|null 当前所在世界(null=主世界) */
 	private $currentLevel = null;
 	/** @var float 上次维度传送时刻(防传送门连跳) */
@@ -813,6 +817,8 @@ class JavaSession implements ChunkLoader{
 	private $mobTick = 0;
 	/** @var array Boss 血条统一注册表 key => uuid hex(龙/凋灵/袭击/监守者多源) */
 	private $bossBars = [];
+	/** @var array 已显示血条上次发送的 [title, health01] key => [string,float],差量发送免每秒重发 */
+	private $bossBarState = [];
 
 	/**
 	 * Java 玩家环境伤害:岩浆/火/仙人掌/溺水/窒息(PE 世界的方块对 Java 生效)
@@ -903,6 +909,7 @@ class JavaSession implements ChunkLoader{
 			$uuid = md5("genisys-boss-" . $key);
 			if(!isset($this->bossBars[$key])){
 				$this->bossBars[$key] = $uuid;
+				$this->bossBarState[$key] = [$src[0], $src[1]];
 				$b = new JavaBinaryStream();
 				$b->writeUUID($uuid);
 				$b->writeVarInt(0); //add
@@ -913,21 +920,29 @@ class JavaSession implements ChunkLoader{
 				$b->writeByte(0); //flags
 				$this->sendPacket(0x0a, $b->getBuffer());
 			}else{
-				$b = new JavaBinaryStream();
-				$b->writeUUID($uuid);
-				$b->writeVarInt(2); //update health
-				$b->writeFloat($src[1]);
-				$this->sendPacket(0x0a, $b->getBuffer());
-				$b = new JavaBinaryStream();
-				$b->writeUUID($uuid);
-				$b->writeVarInt(3); //update title
-				$b->writeString(json_encode(["text" => $src[0]], JSON_UNESCAPED_UNICODE));
-				$this->sendPacket(0x0a, $b->getBuffer());
+				//差量:标题/血量未变不重发(旧实现每 20 tick 无条件发 update health+title 两包,
+				//血条静止时纯浪费;客户端状态与全量重发一致)
+				$last = $this->bossBarState[$key] ?? null;
+				if($last === null or $last[1] !== $src[1]){
+					$b = new JavaBinaryStream();
+					$b->writeUUID($uuid);
+					$b->writeVarInt(2); //update health
+					$b->writeFloat($src[1]);
+					$this->sendPacket(0x0a, $b->getBuffer());
+				}
+				if($last === null or $last[0] !== $src[0]){
+					$b = new JavaBinaryStream();
+					$b->writeUUID($uuid);
+					$b->writeVarInt(3); //update title
+					$b->writeString(json_encode(["text" => $src[0]], JSON_UNESCAPED_UNICODE));
+					$this->sendPacket(0x0a, $b->getBuffer());
+				}
+				$this->bossBarState[$key] = [$src[0], $src[1]];
 			}
 		}
 		foreach($this->bossBars as $key => $uuid){
 			if(!isset($desired[$key])){
-				unset($this->bossBars[$key]);
+				unset($this->bossBars[$key], $this->bossBarState[$key]);
 				$b = new JavaBinaryStream();
 				$b->writeUUID($uuid);
 				$b->writeVarInt(1); //remove
@@ -956,12 +971,14 @@ class JavaSession implements ChunkLoader{
 				continue;
 			}
 			$isWither = $entity instanceof \pocketmine\entity\Wither;
-			$isWarden = !$isWither and JavaEntityMap::nameForEntity($entity) === "warden";
+			$isWarden = !$isWither and $entity instanceof \pocketmine\entity\Warden; //直判类,免逐实体查映射表
 			if(!$isWither and !$isWarden){
 				continue;
 			}
-			$dist = sqrt(($entity->x - $this->position[0]) ** 2 + ($entity->y - $this->position[1]) ** 2 + ($entity->z - $this->position[2]) ** 2);
-			if($dist > 64){
+			$ddx = $entity->x - $this->position[0];
+			$ddy = $entity->y - $this->position[1];
+			$ddz = $entity->z - $this->position[2];
+			if($ddx * $ddx + $ddy * $ddy + $ddz * $ddz > 4096){ //64^2,平方比较免 sqrt
 				continue;
 			}
 			$health = max(0.0, min(1.0, $entity->getHealth() / max(1, $entity->getMaxHealth())));
@@ -998,14 +1015,25 @@ class JavaSession implements ChunkLoader{
 		$py = $this->position[1];
 		$pz = $this->position[2];
 		$now = microtime(true);
+		$wearsGold = null; //猪灵判定用,本轮只查一次装备
 		foreach($this->peEntities as $info){
 			$entity = $info[0];
 			if($entity->closed){
 				continue;
 			}
-			$javaName = JavaEntityMap::nameForEntity($entity);
-			$dist = sqrt(($entity->x - $px) ** 2 + ($entity->y - $py) ** 2 + ($entity->z - $pz) ** 2);
+			//全部敌意判定射程 <= 20 格(监守者音波上限):平方距离预筛,
+			//远处实体免查映射表+sqrt;苦力怕走远仍需清引信
+			$ddx = $entity->x - $px;
+			$ddy = $entity->y - $py;
+			$ddz = $entity->z - $pz;
+			$distSq = $ddx * $ddx + $ddy * $ddy + $ddz * $ddz;
 			$hid = spl_object_id($entity);
+			if($distSq > 400){
+				unset($this->creeperFuse[$hid]);
+				continue;
+			}
+			$javaName = JavaEntityMap::nameForEntity($entity);
+			$dist = sqrt($distSq);
 			if($javaName === "creeper"){ //creeper:3 格内 1.5s 引信后爆炸
 				if($dist < 3){
 					if(!isset($this->creeperFuse[$hid])){
@@ -1022,12 +1050,14 @@ class JavaSession implements ChunkLoader{
 				continue;
 			}
 			static $melee = ["ender_dragon" => 10.0, "zombie" => 3.0, "spider" => 2.0, "zombified_piglin" => 3.0, "slime" => 2.0, "silverfish" => 1.0, "cave_spider" => 2.0, "zombie_villager" => 3.0, "witch" => 3.0, "enderman" => 4.0, "phantom" => 6.0, "drowned" => 3.0, "piglin_brute" => 8.0, "hoglin" => 6.0, "wither" => 12.0, "endermite" => 2.0, "polar_bear" => 6.0, "goat" => 2.0, "vindicator" => 13.0, "ravager" => 12.0, "vex" => 9.0, "warden" => 30.0]; //javaName => 伤害
-			if($javaName === "piglin"){ //猪灵中立:穿金装备且未记仇不攻击
-				$angry = $entity instanceof \pocketmine\entity\Piglin and microtime(true) < $entity->angryUntil;
-				if($angry or !$this->wearsGoldJava()){
-					$melee["piglin"] = 5.0;
-				}else{
-					unset($melee["piglin"]);
+			$piglinDamage = null;
+			if($javaName === "piglin"){ //猪灵中立:穿金装备且未记仇不攻击(不改 static 表,多会话互不串扰)
+				$angry = $entity instanceof \pocketmine\entity\Piglin and $now < $entity->angryUntil;
+				if($wearsGold === null){
+					$wearsGold = $this->wearsGoldJava();
+				}
+				if($angry or !$wearsGold){
+					$piglinDamage = 5.0;
 				}
 			}
 			//closed 实体的冷却表清理(spl_object_id 复用防错配)
@@ -1035,11 +1065,12 @@ class JavaSession implements ChunkLoader{
 				unset($this->mobAttackCd[$hid], $this->creeperFuse[$hid]);
 				continue;
 			}
-			if($javaName !== null and isset($melee[$javaName]) and $dist < ($javaName === "ender_dragon" ? 6.0 : 2.0)){
+			$meleeDamage = $piglinDamage ?? ($javaName !== null ? ($melee[$javaName] ?? null) : null);
+			if($meleeDamage !== null and $dist < ($javaName === "ender_dragon" ? 6.0 : 2.0)){
 				$cd = $this->mobAttackCd[$hid] ?? 0;
 				if($now - $cd >= 1.0){
 					$this->mobAttackCd[$hid] = $now;
-					$this->damage($melee[$javaName], "被怪物杀死了", "generic", [$entity->x, $entity->y, $entity->z]);
+					$this->damage($meleeDamage, "被怪物杀死了", "generic", [$entity->x, $entity->y, $entity->z]);
 				}
 				continue;
 			}
@@ -7071,7 +7102,8 @@ class JavaSession implements ChunkLoader{
 	 */
 	private function chunkHasTerrain(\pocketmine\level\format\FullChunk $chunk) : bool{
 		$b = $chunk->getBlockIdArray();
-		return is_string($b) and strlen($b) === 32768 and substr_count($b, "\x00") < 32768;
+		//preg 扫描遇首个非零字节即停,免 substr_count 全量数 32KB(空区块每 tick 都查)
+		return is_string($b) and strlen($b) === 32768 and preg_match("/[^\x00]/", $b) === 1;
 	}
 
 	private function sendChunk(int $cx, int $cz, \pocketmine\level\format\FullChunk $chunk, bool $sync = false){
@@ -7180,9 +7212,16 @@ class JavaSession implements ChunkLoader{
 
 		//加载视野半径内的已生成区块:优先发已生成区块;缺区块时每 3 tick 生成 1 个
 		//(shim 下同步生成一次 0.5-2s,连发会让主线程卡数秒 → PE 客户端 RakNet 超时断线!)
-		$budget = 4;
+		//中心区块未变且半径内已全部发送真实区块时跳过整轮扫描+卸载巡检(静止玩家每 tick
+		//白扫 25 格+explode 全部已发键);占位/缺块/预算未发完时 chunkScanComplete=false 继续扫,
+		//sentChunks 被外部清空(切维度)时条数不足同样触发重扫。占位被真实地形替换走 onChunkChanged。
+		++$this->genTick;
 		$radius = self::CLIENT_VIEW_DISTANCE;
-		$canGenerate = (++$this->genTick % 3 === 0);
+		$viewChunks = (2 * $radius + 1) * (2 * $radius + 1);
+		if($this->chunkScanCenter !== [$cx, $cz] or !$this->chunkScanComplete
+			or count($this->sentChunks) < $viewChunks){
+		$budget = 4;
+		$canGenerate = ($this->genTick % 3 === 0);
 		for($dx = -$radius; $dx <= $radius and $budget > 0; ++$dx){
 			for($dz = -$radius; $dz <= $radius and $budget > 0; ++$dz){
 				$key = ($cx + $dx) . "," . ($cz + $dz);
@@ -7212,7 +7251,7 @@ class JavaSession implements ChunkLoader{
 			}
 		}
 
-		//卸载半径 4 外的
+		//卸载半径 4 外的(只可能在中心移动后出现,故与扫描同门控)
 		foreach(array_keys($this->sentChunks) as $key){
 			list($kx, $kz) = explode(",", $key);
 			if(abs((int)$kx - $cx) > 3 or abs((int)$kz - $cz) > 3){
@@ -7225,6 +7264,17 @@ class JavaSession implements ChunkLoader{
 				$body->writeInt((int)$kz);
 				$this->sendPacket(0x1c, $body->getBuffer()); //unload_chunk
 			}
+		}
+		$this->chunkScanCenter = [$cx, $cz];
+		$realSent = 0;
+		for($dx = -$radius; $dx <= $radius; ++$dx){
+			for($dz = -$radius; $dz <= $radius; ++$dz){
+				if(($this->sentChunks[($cx + $dx) . "," . ($cz + $dz)] ?? null) === true){
+					++$realSent;
+				}
+			}
+		}
+		$this->chunkScanComplete = $realSent >= $viewChunks;
 		}
 
 		//PE 实体同步(动物/怪物/掉落物/箭等,Java 眼里世界才"活")
@@ -7374,8 +7424,9 @@ class JavaSession implements ChunkLoader{
 				$dx = ($entity->x - $info[1]) * 4096;
 				$dy = ($entity->y - $info[2]) * 4096;
 				$dz = ($entity->z - $info[3]) * 4096;
-				$dYaw = $this->angleDiff($entity->yaw, $info[4]);
-				$dPitch = $this->angleDiff($entity->pitch, $info[5]);
+				//静止实体角度逐 tick 不变:相等时免 fmod(angleDiff 内部)
+				$dYaw = $entity->yaw === $info[4] ? 0.0 : $this->angleDiff($entity->yaw, $info[4]);
+				$dPitch = $entity->pitch === $info[5] ? 0.0 : $this->angleDiff($entity->pitch, $info[5]);
 				$moveChanged = abs($dx) >= 820 or abs($dy) >= 820 or abs($dz) >= 820;
 				$rotationChanged = abs($dYaw) >= 4 or abs($dPitch) >= 4;
 				$velocityChanged = !isset($info[8]) or abs($entity->motionX - $info[8]) > 0.001
@@ -8101,10 +8152,16 @@ class JavaSession implements ChunkLoader{
 		if($this->closed){
 			return;
 		}
-		if(getenv("GENISYS_JAVA_DEBUG") === "1"){
+		//每包必经:调试开关只读一次环境变量并缓存(改开关需重启,与启动脚本用法一致)
+		static $debugTx = null;
+		static $dumpDir = null;
+		if($debugTx === null){
+			$debugTx = getenv("GENISYS_JAVA_DEBUG") === "1";
+			$dumpDir = getenv("GENISYS_JAVA_DUMP");
+		}
+		if($debugTx){
 			Server::getInstance()->getLogger()->info("[Java][tx] " . ($this->username ?? "?") . " 0x" . dechex($id) . " len=" . strlen($payload));
 		}
-		$dumpDir = getenv("GENISYS_JAVA_DUMP");
 		if($dumpDir !== false and $dumpDir !== "" and ($this->username ?? "") !== ""){
 			static $seq = 0;
 			@file_put_contents($dumpDir . "/" . sprintf("%03d_0x%02x.bin", $seq++, $id), $payload);

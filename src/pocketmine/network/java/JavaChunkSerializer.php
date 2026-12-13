@@ -81,10 +81,8 @@ class JavaChunkSerializer{
 		$biome64 = getenv("GENISYS_NO_BIOME") === "1"
 			? array_fill(0, 64, JavaCodec::biomeIndexOfPe(1))
 			: self::computeBiomePalette($chunk);
-		$biomePacked = "";
-		foreach($biome64 as $idx){
-			$biomePacked .= chr($idx & 0xFF); //codec 索引远小于 256
-		}
+		//codec 索引远小于 256,pack 的 C 格式取低字节,与逐个 chr($idx & 0xFF) 等价
+		$biomePacked = pack("C*", ...$biome64);
 		return [
 			"v" => self::SNAPSHOT_VERSION,
 			"x" => $chunkX,
@@ -107,14 +105,20 @@ class JavaChunkSerializer{
 	public static function fingerprint(array $snapshot) : string{
 		$tiles = serialize($snapshot["tiles"] ?? []);
 		$borders = serialize($snapshot["borders"] ?? []);
-		return hash("xxh128",
-			($snapshot["v"] ?? 0) . "\x00" . ($snapshot["x"] ?? 0) . "\x00" . ($snapshot["z"] ?? 0) . "\x00"
+		//增量喂入与旧拼接完全相同的字节流(指纹值不变),避免先把 blocks+meta 等
+		//~50KB 内容拼成一整串再哈希的额外拷贝
+		$ctx = hash_init("xxh128");
+		hash_update($ctx, ($snapshot["v"] ?? 0) . "\x00" . ($snapshot["x"] ?? 0) . "\x00" . ($snapshot["z"] ?? 0) . "\x00"
 			. (!empty($snapshot["noLight"]) ? "1" : "0") . "\x00"
-			. strlen($snapshot["blocks"]) . "\x00" . $snapshot["blocks"]
-			. strlen($snapshot["meta"]) . "\x00" . $snapshot["meta"]
-			. ($snapshot["biome"] ?? "") . "\x00"
-			. strlen($tiles) . "\x00" . $tiles
-			. strlen($borders) . "\x00" . $borders);
+			. strlen($snapshot["blocks"]) . "\x00");
+		hash_update($ctx, $snapshot["blocks"]);
+		hash_update($ctx, strlen($snapshot["meta"]) . "\x00");
+		hash_update($ctx, $snapshot["meta"]);
+		hash_update($ctx, ($snapshot["biome"] ?? "") . "\x00" . strlen($tiles) . "\x00");
+		hash_update($ctx, $tiles);
+		hash_update($ctx, strlen($borders) . "\x00");
+		hash_update($ctx, $borders);
+		return hash_final($ctx);
 	}
 
 	/**
@@ -143,7 +147,8 @@ class JavaChunkSerializer{
 		$neighborOrigin = [0, 0, 0];
 		$neighborAt = self::makeNeighborLookup($snapshot, $neighborOrigin);
 		$biome64 = array_values(unpack("C*", $snapshot["biome"]));
-		$data = self::serializeSections($blocks, $meta, $neighborAt, $neighborOrigin, $biome64);
+		//biome 容器全 section 相同(PE 列 biome 全高一致),只算一次供 8 段复用
+		$data = self::serializeSections($blocks, $meta, $neighborAt, $neighborOrigin, self::packBiomeSection($biome64));
 		$stream->writeVarInt(strlen($data));
 		$stream->put($data);
 
@@ -261,11 +266,13 @@ class JavaChunkSerializer{
 	/**
 	 * 8 个 section 的 chunk data 部分
 	 */
-	private static function serializeSections(string $blocks, string $meta, ?callable $neighborAt, array &$neighborOrigin, array $biome64) : string{
+	private static function serializeSections(string $blocks, string $meta, ?callable $neighborAt, array &$neighborOrigin, string $biomeSection) : string{
 		$out = "";
+		$airState = JavaBlockMap::toJava(0, 0); //空气占区块大头,状态 id 只查一次
 		for($s = 0; $s < self::SECTIONS; ++$s){
 			$palette = [];
-			$indices = []; //int 数组:palette 索引可达 255+,单字节 chr() 会回绕
+			$indices = array_fill(0, 4096, 0); //int 数组:palette 索引可达 255+,单字节 chr() 会回绕;预分配免 append 扩容
+			$pos = 0;
 			$blockCount = 0;
 
 			//遍历顺序必须按 Java 约定 y,z,x(与 PE 的 x,z,y 存储序不同,读用 PE 索引)
@@ -275,18 +282,18 @@ class JavaChunkSerializer{
 						$gi = ($x << 11) | ($z << 7) | ($s << 4) | $y;
 						$id = ord($blocks[$gi]);
 						if($id === 0){
-							$state = JavaBlockMap::toJava(0, 0);
+							$state = $airState;
 						}else{
 							$m = (ord($meta[$gi >> 1]) >> (($gi & 1) << 2)) & 0xf;
 							//绑定本方块的区块内坐标,邻居闭包的相对偏移以此为基准
-							$neighborOrigin = [$x, ($s << 4) | $y, $z];
+							$neighborOrigin[0] = $x; $neighborOrigin[1] = ($s << 4) | $y; $neighborOrigin[2] = $z; //原地改元素免逐格新建数组
 							$state = JavaBlockMap::toJava($id, $m, $neighborAt);
 							++$blockCount;
 						}
 						if(!isset($palette[$state])){
 							$palette[$state] = count($palette);
 						}
-						$indices[] = $palette[$state];
+						$indices[$pos++] = $palette[$state];
 					}
 				}
 			}
@@ -302,13 +309,9 @@ class JavaChunkSerializer{
 			}elseif($paletteCount > 256){
 				//indirect palette 上限 8bit/256 项;超出切 direct palette:
 				//bits=15、无 palette 数组,storage 里直接存全局 state id
-				$states = array_keys($palette);
-				$direct = [];
-				foreach($indices as $paletteIndex){
-					$direct[] = $states[$paletteIndex];
-				}
 				$entry->writeUByte(15);
-				$entry->put(self::packIndices($direct, 15));
+				//packIndices 带映射表直接把 palette 索引换成全局 state id,免建 4096 项中间数组
+				$entry->put(self::packIndices($indices, 15, 4096, array_keys($palette)));
 			}else{
 				$bits = 4;
 				while((1 << $bits) < $paletteCount){
@@ -322,7 +325,7 @@ class JavaChunkSerializer{
 				$entry->put(self::packIndices($indices, $bits));
 			}
 			//biome 容器(每 section 64 项,PE 列 biome 全高一致)
-			$entry->put(self::packBiomeSection($biome64));
+			$entry->put($biomeSection);
 			$out .= $entry->getBuffer();
 		}
 		return $out;
@@ -377,8 +380,13 @@ class JavaChunkSerializer{
 		$queue = [];
 		//局部查表缓存:每区块每 id 只真正调用一次 peLightProps(否则 32k 次函数调用,单区块秒级)
 		$lp = [];
-		$lpFor = function(int $id) use (&$lp) : array{
-			return $lp[$id] ?? ($lp[$id] = JavaBlockMap::peLightProps($id));
+		//打包成单 int(emit | opaque<<4)直查,免逐格闭包返回数组
+		$lpFor = function(int $id) use (&$lp) : int{
+			if(!isset($lp[$id])){
+				$props = JavaBlockMap::peLightProps($id);
+				$lp[$id] = $props[0] | ($props[1] << 4);
+			}
+			return $lp[$id];
 		};
 		//单 pass:列扫描 sky + 收集光源
 		for($x = 0; $x < 16; ++$x){
@@ -389,11 +397,11 @@ class JavaChunkSerializer{
 					$idx = $base | $y;
 					$id = ord($blocks[$idx]);
 					$props = $lpFor($id);
-					if($props[0] > 0){
-						$block[$idx] = chr($props[0]);
+					if(($props & 0xF) > 0){
+						$block[$idx] = chr($props & 0xF);
 						$queue[] = $idx;
 					}
-					if($props[1] === 1){
+					if($props >= 16){
 						$light = 0;
 					}
 					$sky[$idx] = chr($light);
@@ -429,8 +437,7 @@ class JavaChunkSerializer{
 			if($y < 127) $neighbors[] = $idx + 1;
 			$nv = $v - 1;
 			foreach($neighbors as $nb){
-				$props = $lpFor(ord($blocks[$nb]));
-				if($props[1] === 1){
+				if($lpFor(ord($blocks[$nb])) >= 16){
 					continue;
 				}
 				if(ord($block[$nb]) < $nv){
@@ -450,27 +457,19 @@ class JavaChunkSerializer{
 			$skySec = str_repeat("\x00", 2048);
 			$blockSec = str_repeat("\x00", 2048);
 			$blockNonZero = false;
+			//按相邻 x 对(偶格低半字节、奇格高半字节)一次写整字节:迭代减半,
+			//且不再逐格读回目标字节做掩码合并;sky/block 中存的本就是 0-15 的字节值
 			for($y = 0; $y < 16; ++$y){
 				for($z = 0; $z < 16; ++$z){
-					for($x = 0; $x < 16; ++$x){
-						$si = ($x << 11) | ($z << 7) | ($s << 4) | $y;
-						$di = ($y << 8) | ($z << 4) | $x;
-						$sv = ord($sky[$si]);
-						$bv = ord($block[$si]);
-						if($sv !== 0){
-							if(($di & 1) === 0){
-								$skySec[$di >> 1] = chr((ord($skySec[$di >> 1]) & 0xF0) | $sv);
-							}else{
-								$skySec[$di >> 1] = chr((ord($skySec[$di >> 1]) & 0x0F) | ($sv << 4));
-							}
-						}
+					$rowBase = ($z << 7) | ($s << 4) | $y;
+					$outBase = ($y << 7) | ($z << 3);
+					for($x = 0; $x < 16; $x += 2){
+						$si = ($x << 11) | $rowBase; //奇格 si+2048(x+1 的列)
+						$skySec[$outBase | ($x >> 1)] = chr(ord($sky[$si]) | (ord($sky[$si + 2048]) << 4));
+						$bv = ord($block[$si]) | (ord($block[$si + 2048]) << 4);
 						if($bv !== 0){
 							$blockNonZero = true;
-							if(($di & 1) === 0){
-								$blockSec[$di >> 1] = chr((ord($blockSec[$di >> 1]) & 0xF0) | $bv);
-							}else{
-								$blockSec[$di >> 1] = chr((ord($blockSec[$di >> 1]) & 0x0F) | ($bv << 4));
-							}
+							$blockSec[$outBase | ($x >> 1)] = chr($bv);
 						}
 					}
 				}
@@ -650,11 +649,12 @@ class JavaChunkSerializer{
 	 * N 个 $bits 位索引 → 小端 long 数组(entry 不跨 long);count 必须与 $indices 实际长度一致
 	 * @param int[] $indices palette 索引(4..8bit)或 direct palette 的全局 state id(15bit)
 	 */
-	private static function packIndices(array $indices, int $bits, int $count = 4096) : string{
+	private static function packIndices(array $indices, int $bits, int $count = 4096, ?array $map = null) : string{
 		$per = intdiv(64, $bits);
 		$longCount = (int)ceil($count / $per);
-		$out = (new JavaBinaryStream());
-		$out->writeVarInt($longCount);
+		$head = new JavaBinaryStream();
+		$head->writeVarInt($longCount);
+		$parts = [$head->getBuffer()];
 		for($i = 0; $i < $longCount; ++$i){
 			$v = 0;
 			for($j = 0; $j < $per; ++$j){
@@ -662,12 +662,12 @@ class JavaChunkSerializer{
 				if($idx >= $count){
 					break;
 				}
-				$v |= $indices[$idx] << ($bits * $j);
+				$v |= ($map === null ? $indices[$idx] : $map[$indices[$idx]]) << ($bits * $j);
 			}
 			//Java DataOutputStream 写 64 位大端;客户端按 high word -> low word 读
-			$out->put(pack("NN", ($v >> 32) & 0xFFFFFFFF, $v & 0xFFFFFFFF));
+			$parts[] = pack("NN", ($v >> 32) & 0xFFFFFFFF, $v & 0xFFFFFFFF);
 		}
-		return $out->getBuffer();
+		return implode("", $parts); //一次拼装,免逐 long 往增长中的字符串追加拷贝
 	}
 
 	/**

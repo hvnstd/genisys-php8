@@ -484,8 +484,9 @@ class JavaBlockMap{
 		self::init();
 		//邻居敏感且掩码不完备的方块绕过缓存(红石线 up 邻/箱子同朝向判断/轨道斜向),这些方块稀少可接受
 		//门上半的 facing/open 取自下半 meta,缓存键不含下半状态,同样绕过
-		static $noCacheIds = [55, 66, 54, 146, 132, 64, 71, 193, 194, 195, 196, 197];
-		if(in_array($peId, $noCacheIds, true)){
+		static $noCacheIds = [55 => true, 66 => true, 54 => true, 146 => true, 132 => true,
+			64 => true, 71 => true, 193 => true, 194 => true, 195 => true, 196 => true, 197 => true];
+		if(isset($noCacheIds[$peId])){ //逐方块热路径:哈希查表代线性 in_array
 			return self::translate($peId, $peMeta, $neighborAt);
 		}
 		$nbKey = 0;

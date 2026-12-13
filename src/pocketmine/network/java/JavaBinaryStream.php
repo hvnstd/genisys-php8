@@ -223,13 +223,18 @@ class JavaBinaryStream{
 	}
 
 	public function writeVarInt(int $v){
+		$this->buffer .= self::encodeVarInt($v);
+	}
+
+	/** VarInt 编码为字符串(分帧等热路径免建流对象);字节与 writeVarInt 完全一致 */
+	public static function encodeVarInt(int $v) : string{
 		$v = JavaBinaryStream::toUnsigned32($v);
+		$out = "";
 		while(true){
 			if(($v & ~0x7f) === 0){
-				$this->buffer .= chr($v);
-				return;
+				return $out . chr($v);
 			}
-			$this->buffer .= chr(($v & 0x7f) | 0x80);
+			$out .= chr(($v & 0x7f) | 0x80);
 			$v >>= 7;
 		}
 	}
