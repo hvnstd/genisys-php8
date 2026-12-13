@@ -62,7 +62,7 @@ class GenerationTask extends AsyncTask{
 		$chunk = $this->chunkClass;
 		$chunk = $chunk::fromFastBinary($this->chunk);
 		if($chunk === null){
-			//TODO error
+			$this->state = false;
 			return;
 		}
 
@@ -91,7 +91,7 @@ class GenerationTask extends AsyncTask{
 			$chunk = $this->chunkClass;
 			$chunk = $chunk::fromFastBinary($this->chunk, $level->getProvider());
 			if($chunk === null){
-				//TODO error
+				$level->chunkAsyncFailed($this->chunkX, $this->chunkZ);
 				return;
 			}
 			$level->generateChunkCallback($chunk->getX(), $chunk->getZ(), $chunk);

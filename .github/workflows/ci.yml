@@ -86,6 +86,7 @@ jobs:
             tools-port/test-config-corrupt.php \
             tools-port/test-bughunt-world.php \
             tools-port/test-protocol-bughunt.php
+            tools-port/test-deep-audit-core.php
           do
             echo "== $t"
             if php "$t"; then

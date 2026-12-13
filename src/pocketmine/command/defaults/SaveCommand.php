@@ -44,13 +44,7 @@ class SaveCommand extends VanillaCommand{
 
 		Command::broadcastCommandMessage($sender, new TranslationContainer("commands.save.start"));
 
-		foreach($sender->getServer()->getOnlinePlayers() as $player){
-			$player->save();
-		}
-
-		foreach($sender->getServer()->getLevels() as $level){
-			$level->save(true);
-		}
+		$sender->getServer()->flushAllForSave(true);
 
 		Command::broadcastCommandMessage($sender, new TranslationContainer("commands.save.success"));
 

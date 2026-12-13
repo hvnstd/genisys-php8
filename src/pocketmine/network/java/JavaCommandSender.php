@@ -52,6 +52,11 @@ class JavaCommandSender implements CommandSender{
 	public function __construct(JavaSession $session){
 		$this->session = $session;
 		$this->perm = new PermissibleBase($this);
+		$this->perm->recalculatePermissions();
+	}
+
+	public function closePermissions(){
+		$this->perm->clearPermissions();
 	}
 
 	public function sendMessage($message){

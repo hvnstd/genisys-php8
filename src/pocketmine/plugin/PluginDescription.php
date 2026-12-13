@@ -59,7 +59,15 @@ class PluginDescription{
 	 * @throws PluginException
 	 */
 	private function loadMap(array $plugin){
-		$this->name = preg_replace("[^A-Za-z0-9 _.-]", "", $plugin["name"]);
+		foreach(["name", "version", "main", "api"] as $required){
+			if(!isset($plugin[$required])){
+				throw new PluginException("Invalid PluginDescription: missing '$required'");
+			}
+		}
+		if(!is_string($plugin["name"]) or !is_string($plugin["main"])){
+			throw new PluginException("Invalid PluginDescription: name/main must be strings");
+		}
+		$this->name = preg_replace("/[^A-Za-z0-9 _.-]/", "", $plugin["name"]);
 		if($this->name === ""){
 			throw new PluginException("Invalid PluginDescription name");
 		}

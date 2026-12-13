@@ -38,6 +38,7 @@ class LightPopulationTask extends AsyncTask{
 	public $chunkZ;
 	public $chunk;
 	public $chunkClass;
+	public $state = true;
 
 	public function __construct(Level $level, FullChunk $chunk){
 		$this->levelId = $level->getId();
@@ -53,7 +54,7 @@ class LightPopulationTask extends AsyncTask{
 		$chunk = $this->chunkClass;
 		$chunk = $chunk::fromFastBinary($this->chunk);
 		if($chunk === null){
-			//TODO error
+			$this->state = false;
 			return;
 		}
 
@@ -67,11 +68,15 @@ class LightPopulationTask extends AsyncTask{
 	public function onCompletion(Server $server){
 		$level = $server->getLevel($this->levelId);
 		if($level !== null){
+			if($this->state === false){
+				$level->chunkAsyncFailed($this->chunkX, $this->chunkZ);
+				return;
+			}
 			/** @var FullChunk $chunk */
 			$chunk = $this->chunkClass;
 			$chunk = $chunk::fromFastBinary($this->chunk, $level->getProvider());
 			if($chunk === null){
-				//TODO error
+				$level->chunkAsyncFailed($this->chunkX, $this->chunkZ);
 				return;
 			}
 			$level->generateChunkCallback($chunk->getX(), $chunk->getZ(), $chunk);

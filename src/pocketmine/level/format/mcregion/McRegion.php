@@ -209,6 +209,12 @@ class McRegion extends BaseLevelProvider{
 		$this->loadRegion($regionX, $regionZ);
 		$this->level->timings->syncChunkLoadDataTimer->startTiming();
 		$chunk = $this->getRegion($regionX, $regionZ)->readChunk($chunkX - $regionX * 32, $chunkZ - $regionZ * 32);
+		if($chunk !== null and ($chunk->getX() !== $chunkX or $chunk->getZ() !== $chunkZ)){
+			//NBT coordinates disagree with the slot: saving would write
+			//this chunk over the one at its claimed coordinates.
+			$this->level->getServer()->getLogger()->critical("Chunk coordinate mismatch in level " . $this->level->getName() . ": slot $chunkX,$chunkZ contains " . $chunk->getX() . "," . $chunk->getZ() . ", treating as corrupt");
+			$chunk = null;
+		}
 		if($chunk === null and $create){
 			$chunk = $this->getEmptyChunk($chunkX, $chunkZ);
 		}
@@ -241,9 +247,7 @@ class McRegion extends BaseLevelProvider{
 			//Region may have been garbage-collected while the chunk stayed
 			//loaded; reopen it instead of dereferencing null.
 			$this->loadRegion($x >> 5, $z >> 5);
-			$this->getRegion($x >> 5, $z >> 5)->writeChunk($this->getChunk($x, $z));
-
-			return true;
+			return $this->getRegion($x >> 5, $z >> 5)->writeChunk($this->getChunk($x, $z));
 		}
 
 		return false;
@@ -304,7 +308,11 @@ class McRegion extends BaseLevelProvider{
 
 	public function isChunkGenerated($chunkX, $chunkZ){
 		if(($region = $this->getRegion($chunkX >> 5, $chunkZ >> 5)) !== null){
-			return $region->chunkExists($chunkX - $region->getX() * 32, $chunkZ - $region->getZ() * 32) and $this->getChunk($chunkX - $region->getX() * 32, $chunkZ - $region->getZ() * 32, true)->isGenerated();
+			if(!$region->chunkExists($chunkX - $region->getX() * 32, $chunkZ - $region->getZ() * 32)){
+				return false;
+			}
+			$chunk = $this->getChunk($chunkX, $chunkZ, false);
+			return $chunk !== null and $chunk->isGenerated();
 		}
 
 		return false;

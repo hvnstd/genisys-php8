@@ -73,6 +73,12 @@ class WorldBackup{
 		$this->flushToDisk();
 
 		$base = $this->getBackupDir();
+		foreach(["worlds", "players"] as $sub){
+			$tree = $this->server->getDataPath() . $sub . DIRECTORY_SEPARATOR;
+			if(strpos($base, $tree) === 0){
+				throw new \RuntimeException("backup.directory must not be inside $sub/");
+			}
+		}
 		if(!is_dir($base) and !mkdir($base, 0777, true) and !is_dir($base)){
 			throw new \RuntimeException("Cannot create backup directory $base");
 		}
@@ -125,17 +131,7 @@ class WorldBackup{
 
 	/** 拷贝前落盘:玩家数据 + 容器标脏 + 全部世界强制保存 */
 	private function flushToDisk(){
-		foreach($this->server->getOnlinePlayers() as $player){
-			$player->save();
-		}
-		foreach($this->server->getLevels() as $level){
-			foreach($level->getTiles() as $tile){
-				if($tile instanceof Container){
-					$tile->markChunkChanged();
-				}
-			}
-			$level->save(true);
-		}
+		$this->server->flushAllForSave(true);
 	}
 
 	/** @return array<int,array{name:string,created:string,label:string,protected:bool,files:int,bytes:int,path:string}> 新到旧 */
@@ -165,7 +161,10 @@ class WorldBackup{
 			];
 		}
 		usort($out, function($a, $b){
-			return strcmp($b["name"], $a["name"]);
+			//By creation time, not name: pre-restore-* sorts after
+			//date names lexicographically and was picked as "latest".
+			$c = strcmp($b["created"], $a["created"]);
+			return $c !== 0 ? $c : strcmp($b["name"], $a["name"]);
 		});
 		return $out;
 	}
@@ -188,6 +187,8 @@ class WorldBackup{
 				$errors[] = "missing file: $rel";
 			}elseif(filesize($file) !== (int) ($info["size"] ?? -1)){
 				$errors[] = "size mismatch: $rel";
+			}elseif(!empty($info["hash"]) and @hash_file("xxh128", $file) !== $info["hash"] and @hash_file("sha256", $file) !== $info["hash"]){
+				$errors[] = "hash mismatch: $rel";
 			}
 			if(count($errors) >= 20){
 				$errors[] = "... (truncated)";
@@ -195,6 +196,7 @@ class WorldBackup{
 			}
 		}
 		$worldsDir = $path . DIRECTORY_SEPARATOR . "worlds";
+		$hasWorld = false;
 		if(is_dir($worldsDir)){
 			foreach(scandir($worldsDir) ?: [] as $world){
 				if($world[0] === "." or !is_dir($worldsDir . DIRECTORY_SEPARATOR . $world)){
@@ -202,8 +204,13 @@ class WorldBackup{
 				}
 				if(!is_file($worldsDir . DIRECTORY_SEPARATOR . $world . DIRECTORY_SEPARATOR . "level.dat")){
 					$errors[] = "world $world has no level.dat";
+				}else{
+					$hasWorld = true;
 				}
 			}
+		}
+		if(!$hasWorld){
+			$errors[] = "backup contains no world with level.dat";
 		}
 		return $errors;
 	}
@@ -247,7 +254,25 @@ class WorldBackup{
 			}
 			return null;
 		}
-		$stamp = date("Ymd-His");
+		//Re-verify at apply time (backup may have been damaged after
+		//scheduling) and require both subtrees: restoring only one
+		//produces a mixed world/players state.
+		$manifest = self::readManifest($src);
+		foreach((array) ($manifest["files"] ?? []) as $rel => $info){
+			$file = $src . DIRECTORY_SEPARATOR . str_replace("/", DIRECTORY_SEPARATOR, $rel);
+			if(!is_file($file) or filesize($file) !== (int) ($info["size"] ?? -1)){
+				throw new \RuntimeException("Pending restore '$name' failed verification at apply time: $rel");
+			}
+			if(!empty($info["hash"]) and @hash_file("xxh128", $file) !== $info["hash"] and @hash_file("sha256", $file) !== $info["hash"]){
+				throw new \RuntimeException("Pending restore '$name' hash mismatch at apply time: $rel");
+			}
+		}
+		foreach(["worlds", "players"] as $sub){
+			if(!is_dir($src . DIRECTORY_SEPARATOR . $sub)){
+				throw new \RuntimeException("Pending restore '$name' is missing $sub/; refusing partial restore");
+			}
+		}
+		$stamp = date("Ymd-His") . "-" . getmypid() . "-" . mt_rand(1000, 9999);
 		foreach(["worlds", "players"] as $sub){
 			$cur = $dataPath . $sub;
 			$from = $src . DIRECTORY_SEPARATOR . $sub;
@@ -304,7 +329,16 @@ class WorldBackup{
 				$unprotected[] = $b;
 			}
 		}
+		$pending = null;
+		$marker = $base . self::PENDING;
+		if(is_file($marker)){
+			$pending = basename(trim((string) file_get_contents($marker)));
+		}
+		$newest = $unprotected[0]["name"] ?? null;
 		foreach(array_slice($unprotected, $keep) as $old){
+			if($old["name"] === $pending or $old["name"] === $newest){
+				continue; //never rotate out a scheduled restore / just-created backup (clock skew)
+			}
 			self::deleteTree($old["path"]);
 			$this->server->getLogger()->info("[Backup] Rotated out old backup " . $old["name"]);
 		}
@@ -330,15 +364,25 @@ class WorldBackup{
 			$s = $src . DIRECTORY_SEPARATOR . $entry;
 			$d = $dst . DIRECTORY_SEPARATOR . $entry;
 			$r = $rel . "/" . $entry;
+			if(is_link($s)){
+				continue; //never follow symlinks (loops / escaping the tree)
+			}
 			if(is_dir($s)){
 				self::copyTreeStatic($s, $d, $r, $prevBase, $stats, $manifestFiles);
 			}elseif(is_file($s)){
 				$size = filesize($s);
 				$mtime = filemtime($s);
+				//Content hash: size+mtime (second resolution) dedup
+				//silently linked stale content when a region file was
+				//rewritten same-size within the same second.
+				$hash = @hash_file("xxh128", $s);
+				if($hash === false){
+					$hash = @hash_file("sha256", $s);
+				}
 				$linked = false;
-				if($prevBase !== null){
+				if($prevBase !== null and $hash !== false){
 					$prevFile = $prevBase . DIRECTORY_SEPARATOR . str_replace("/", DIRECTORY_SEPARATOR, $r);
-					if(is_file($prevFile) and filesize($prevFile) === $size and filemtime($prevFile) === $mtime){
+					if(is_file($prevFile) and filesize($prevFile) === $size and @hash_file("xxh128", $prevFile) === $hash){
 						$linked = @link($prevFile, $d);
 					}
 				}
@@ -353,7 +397,7 @@ class WorldBackup{
 				if($linked){
 					$stats["linked"]++;
 				}
-				$manifestFiles[$r] = ["size" => (int) $size, "mtime" => (int) $mtime];
+				$manifestFiles[$r] = ["size" => (int) $size, "mtime" => (int) $mtime, "hash" => $hash === false ? null : $hash];
 			}
 		}
 	}
@@ -370,7 +414,8 @@ class WorldBackup{
 			}elseif(is_file($s)){
 				$stats["files"]++;
 				$stats["bytes"] += (int) filesize($s);
-				$manifestFiles[$r] = ["size" => (int) filesize($s), "mtime" => (int) filemtime($s)];
+				$h = @hash_file("xxh128", $s);
+				$manifestFiles[$r] = ["size" => (int) filesize($s), "mtime" => (int) filemtime($s), "hash" => $h === false ? null : $h];
 			}
 		}
 	}

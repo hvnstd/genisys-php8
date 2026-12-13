@@ -81,6 +81,9 @@ class AsyncPool{
 		if(isset($this->tasks[$task->getTaskId()]) or $task->isGarbage()){
 			//静默丢弃会让调用方以为已提交、onCompletion/onFailure 永不来
 			$this->server->getLogger()->warning("AsyncTask " . (new \ReflectionClass($task))->getShortName() . " dropped: duplicate taskId or already garbage");
+			if(!isset($this->tasks[$task->getTaskId()])){
+				$this->deliverFailure($task);
+			}
 			return;
 		}
 
@@ -113,6 +116,9 @@ class AsyncPool{
 		if(isset($this->tasks[$task->getTaskId()]) or $task->isGarbage()){
 			//静默丢弃会让调用方以为已提交、onCompletion/onFailure 永不来
 			$this->server->getLogger()->warning("AsyncTask " . (new \ReflectionClass($task))->getShortName() . " dropped: duplicate taskId or already garbage");
+			if(!isset($this->tasks[$task->getTaskId()])){
+				$this->deliverFailure($task);
+			}
 			return;
 		}
 
@@ -162,6 +168,7 @@ class AsyncPool{
 				$this->workers[$worker]->stack($task);
 			}catch(\Throwable $e){
 				$this->server->getLogger()->logException($e);
+				$this->deliverFailure($task);
 				$this->removeTask($task, true);
 			}
 		}
@@ -252,6 +259,8 @@ class AsyncPool{
 			if(microtime(true) >= $deadline){
 				foreach(array_values($this->tasks) as $task){
 					$this->server->getLogger()->critical("Force-removing asynchronous task " . (new \ReflectionClass($task))->getShortName() . " after waiting 30s in removeTasks()");
+					$task->cancelRun();
+					$this->deliverFailure($task);
 					$this->removeTask($task, true);
 				}
 				break;
@@ -280,6 +289,9 @@ class AsyncPool{
 			$task->onCompletion($this->server);
 		}catch(\Throwable $e){
 			$this->server->getLogger()->logException($e);
+			//Completion blew up before releasing queues/waiters:
+			//route through onFailure (implementations are idempotent).
+			$this->deliverFailure($task);
 		}
 	}
 

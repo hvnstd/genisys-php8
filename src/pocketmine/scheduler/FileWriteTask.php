@@ -89,6 +89,14 @@ class FileWriteTask extends AsyncTask{
 		fclose($handle);
 
 		if(@rename($tmp, $path)){
+			//fsync the directory so the rename itself survives power loss
+			if(function_exists("fsync") and DIRECTORY_SEPARATOR === "/"){
+				$dh = @fopen($dir, "r");
+				if($dh !== false){
+					@fsync($dh);
+					fclose($dh);
+				}
+			}
 			return true;
 		}
 		//Windows rename() refuses to overwrite an existing file. Move the

@@ -38,7 +38,22 @@ class FormattedCommandAlias extends Command{
 		$this->formatStrings = $formatStrings;
 	}
 
+	private static $aliasDepth = 0;
+
 	public function execute(CommandSender $sender, $commandLabel, array $args){
+		if(self::$aliasDepth >= 8){
+			$sender->sendMessage(TextFormat::RED . "Command alias recursion limit exceeded");
+			return false;
+		}
+		self::$aliasDepth++;
+		try{
+			return $this->executeAlias($sender, $commandLabel, $args);
+		}finally{
+			self::$aliasDepth--;
+		}
+	}
+
+	private function executeAlias(CommandSender $sender, $commandLabel, array $args){
 
 		$commands = [];
 		$result = false;

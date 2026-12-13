@@ -6144,6 +6144,13 @@ class JavaSession implements ChunkLoader{
 		$ls->writeVarInt(0); //properties: 空数组
 		$this->sendPacket(0x02, $ls->getBuffer());
 
+		//Same-name duplicate session would overwrite player data:
+		//kick the old one (its close() saves before we load).
+		foreach($this->interface->getSessions() as $other){
+			if($other !== $this and $other->getUsername() !== null and strtolower($other->getUsername()) === strtolower($this->username)){
+				$other->disconnect("Logged in from another location");
+			}
+		}
 		$this->state = self::STATE_PLAY;
 		Server::getInstance()->getLogger()->info("[Java] {$this->username} ({$this->ip}:{$this->port}) logged in (session #{$this->sessionId})");
 		$this->interface->onPlayReady($this);
@@ -6893,7 +6900,8 @@ class JavaSession implements ChunkLoader{
 				$this->saturation = max(0.0, min(20.0, (float)$data["saturation"]));
 			}
 			if(isset($data["gamemode"])){
-				$this->gamemode = ((int)$data["gamemode"] === 1) ? 1 : 0;
+				$gm = (int) $data["gamemode"];
+				$this->gamemode = ($gm >= 0 and $gm <= 2) ? $gm : 0; //adventure (2) round-trips too
 			}
 			if(isset($data["yaw"]) and is_numeric($data["yaw"]) and is_finite((float)$data["yaw"])){
 				$this->yaw = (float)$data["yaw"];
@@ -6925,6 +6933,17 @@ class JavaSession implements ChunkLoader{
 	 * 保存 Java 玩家数据(close/断线/周期性调用):临时文件 + rename 原子写。
 	 * 死亡状态按出生点满血保存,避免下次登录卡在死亡屏幕。
 	 */
+	/** Persist inventory + write back any open container window. Used by
+	 * autosave/backup/save-all so Java state is not up to 5 minutes
+	 * staler than the world (dupe/loss on restore). Closes the window:
+	 * container write-back is snapshot-merge on close by design. */
+	public function flushForSave(){
+		if($this->windowId !== 0){
+			$this->closeWindow();
+		}
+		$this->savePlayerData();
+	}
+
 	private function savePlayerData(){
 		if(!$this->spawned or $this->state !== self::STATE_PLAY){
 			return;
@@ -8388,6 +8407,9 @@ class JavaSession implements ChunkLoader{
 			$this->savePlayerData();
 		}catch(\Throwable $e){
 			Server::getInstance()->getLogger()->warning("[Java] close cleanup failed for {$this->username}: " . $e->getMessage());
+		}
+		if($this->commandSender !== null){
+			$this->commandSender->closePermissions();
 		}
 		$this->releaseAllContainerLocks();
 		try{

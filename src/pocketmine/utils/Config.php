@@ -45,6 +45,8 @@ class Config{
 
 	private $nestedCache = [];
 
+	private $defaults = [];
+
 	/** @var string */
 	private $file;
 	/** @var boolean */
@@ -85,10 +87,15 @@ class Config{
 	 * Removes all the changes in memory and loads the file again
 	 */
 	public function reload(){
-		$this->config = [];
+		$oldConfig = $this->config;
 		$this->nestedCache = [];
 		$this->correct = false;
-		$this->load($this->file, $this->type);
+		if(!$this->load($this->file, $this->type, $this->defaults)){
+			//Load failed (e.g. unknown extension): keep the in-memory
+			//config instead of discarding it for a file that is fine.
+			$this->config = $oldConfig;
+			$this->correct = true;
+		}
 	}
 
 	/**
@@ -114,19 +121,26 @@ class Config{
 		if(!is_array($default)){
 			$default = [];
 		}
+		if($default !== []){
+			$this->defaults = $default;
+		}
+		if($this->type === Config::DETECT){
+			//Detect before the missing-file branch too: previously a
+			//DETECT config for a nonexistent file saved with type -1,
+			//writing an empty file and discarding all defaults (and
+			//blocking PluginBase::saveDefaultConfig() forever).
+			$extension = explode(".", basename($this->file));
+			$extension = strtolower(trim(array_pop($extension)));
+			if(isset(Config::$formats[$extension])){
+				$this->type = Config::$formats[$extension];
+			}else{
+				$this->correct = false;
+			}
+		}
 		if(!file_exists($file)){
 			$this->config = $default;
 			$this->save();
 		}else{
-			if($this->type === Config::DETECT){
-				$extension = explode(".", basename($this->file));
-				$extension = strtolower(trim(array_pop($extension)));
-				if(isset(Config::$formats[$extension])){
-					$this->type = Config::$formats[$extension];
-				}else{
-					$this->correct = false;
-				}
-			}
 			if($this->correct === true){
 				$content = file_get_contents($this->file);
 				switch($this->type){
@@ -142,7 +156,7 @@ class Config{
 						$this->config = yaml_parse($content);
 						break;
 					case Config::SERIALIZED:
-						$this->config = unserialize($content);
+						$this->config = unserialize($content, ["allowed_classes" => false]);
 						break;
 					case Config::ENUM:
 						$this->parseList($content);
@@ -249,11 +263,23 @@ class Config{
 					throw new \RuntimeException("Failed to write config file");
 				}
 			}catch(\Throwable $e){
-				$logger = Server::getInstance()->getLogger();
-				$logger->critical("Could not save Config " . $this->file . ": " . $e->getMessage());
-				if(\pocketmine\DEBUG > 1 and $logger instanceof MainLogger){
-					$logger->logException($e);
+				//Server may not exist yet (installer/early config) and
+				//DEBUG may be undefined; the error path must not fatal.
+				$server = null;
+				try{
+					$server = Server::getInstance();
+				}catch(\Throwable $ignored){
 				}
+				if($server !== null){
+					$logger = $server->getLogger();
+					$logger->critical("Could not save Config " . $this->file . ": " . $e->getMessage());
+					if(defined("\\pocketmine\\DEBUG") and \pocketmine\DEBUG > 1 and $logger instanceof MainLogger){
+						$logger->logException($e);
+					}
+				}else{
+					error_log("[Genisys] Could not save Config " . $this->file . ": " . $e->getMessage());
+				}
+				return false;
 			}
 
 			return true;
@@ -303,7 +329,7 @@ class Config{
 		$vars = explode(".", $key);
 		$base = array_shift($vars);
 
-		if(!isset($this->config[$base])){
+		if(!isset($this->config[$base]) or !is_array($this->config[$base])){
 			$this->config[$base] = [];
 		}
 
@@ -311,13 +337,20 @@ class Config{
 
 		while(count($vars) > 0){
 			$baseKey = array_shift($vars);
-			if(!isset($base[$baseKey])){
+			if(!isset($base[$baseKey]) or !is_array($base[$baseKey])){
 				$base[$baseKey] = [];
 			}
 			$base =& $base[$baseKey];
 		}
 
 		$base = $value;
+		//Invalidate ancestors/descendants: a cached parent array would
+		//otherwise keep returning the pre-write snapshot.
+		foreach(array_keys($this->nestedCache) as $cached){
+			if($cached === $key or substr($cached, 0, strlen($key) + 1) === ($key . ".") or substr($key, 0, strlen($cached) + 1) === ($cached . ".")){
+				unset($this->nestedCache[$cached]);
+			}
+		}
 		$this->nestedCache[$key] = $value;
 	}
 
@@ -334,7 +367,7 @@ class Config{
 
 		$vars = explode(".", $key);
 		$base = array_shift($vars);
-		if(isset($this->config[$base])){
+		if(array_key_exists($base, $this->config)){
 			$base = $this->config[$base];
 		}else{
 			return $default;
@@ -342,7 +375,7 @@ class Config{
 
 		while(count($vars) > 0){
 			$baseKey = array_shift($vars);
-			if(is_array($base) and isset($base[$baseKey])){
+			if(is_array($base) and array_key_exists($baseKey, $base)){
 				$base = $base[$baseKey];
 			}else{
 				return $default;
@@ -359,7 +392,7 @@ class Config{
 	 * @return boolean|mixed
 	 */
 	public function get($k, $default = false){
-		return ($this->correct and isset($this->config[$k])) ? $this->config[$k] : $default;
+		return ($this->correct and array_key_exists($k, $this->config)) ? $this->config[$k] : $default;
 	}
 
 	/**
@@ -394,7 +427,7 @@ class Config{
 		$components = explode(".", $path);
 		$final = array_pop($components);
 		foreach($components as $component){
-			if(!isset($currPath[$component])){
+			if(!isset($currPath[$component]) or !is_array($currPath[$component])){
 				$currPath[$component] = [];
 			}
 			$currPath =& $currPath[$component];
@@ -410,7 +443,7 @@ class Config{
 	public function set($k, $v = true){
 		$this->config[$k] = $v;
 		foreach($this->nestedCache as $nestedKey => $nvalue){
-			if($nestedKey === $k or substr($nestedKey, 0, strlen($k) + 1) === ($k . ".")){
+			if($nestedKey === $k or substr($nestedKey, 0, strlen($k) + 1) === ($k . ".") or substr($k, 0, strlen($nestedKey) + 1) === ($nestedKey . ".")){
 				unset($this->nestedCache[$nestedKey]);
   			}
 		}
@@ -434,9 +467,9 @@ class Config{
 		if($lowercase === true){
 			$k = strtolower($k); //Convert requested  key to lower
 			$array = array_change_key_case($this->config, CASE_LOWER); //Change all keys in array to lower
-			return isset($array[$k]); //Find $k in modified array
+			return array_key_exists($k, $array);
 		}else{
-			return isset($this->config[$k]);
+			return array_key_exists($k, $this->config);
 		}
 	}
 
@@ -446,7 +479,7 @@ class Config{
 	public function remove($k){
 		unset($this->config[$k]);
 		foreach($this->nestedCache as $nestedKey => $nvalue){
-			if($nestedKey === $k or substr($nestedKey, 0, strlen($k) + 1) === ($k . ".")){
+			if($nestedKey === $k or substr($nestedKey, 0, strlen($k) + 1) === ($k . ".") or substr($k, 0, strlen($nestedKey) + 1) === ($nestedKey . ".")){
 				unset($this->nestedCache[$nestedKey]);
 			}
 		}
@@ -515,6 +548,9 @@ class Config{
 			}elseif(is_array($v)){
 				$v = implode(";", $v);
 			}
+			//A newline in a value would inject arbitrary new keys on
+			//the next load; flatten it.
+			$v = str_replace(["\r", "\n"], " ", (string) $v);
 			$content .= $k . "=" . $v . "\r\n";
 		}
 
@@ -525,7 +561,7 @@ class Config{
 	 * @param $content
 	 */
 	private function parseProperties($content){
-		if(preg_match_all('/([a-zA-Z0-9\-_\.]*)=([^\r\n]*)/u', $content, $matches) > 0){ //false or 0 matches
+		if(preg_match_all('/^\s*([a-zA-Z0-9\-_\.]+)\s*=([^\r\n]*)/mu', $content, $matches) > 0){ //anchored: comment lines (#key=val) are not config
 			foreach($matches[1] as $i => $k){
 				$v = trim($matches[2][$i]);
 				switch(strtolower($v)){
