@@ -65,7 +65,7 @@ check("越界type被丢弃且不污染", !isset($back3[17]) && ($back3[0] ?? nul
 $packetSrc = file_get_contents($root . "/src/pocketmine/network/protocol/CraftingDataPacket.php");
 check(
 	"CraftingData shaped 行优先下发",
-	preg_match('/for\(\$y = 0; \$y < \$recipe->getHeight\(\); \+\+\$y\)\{\s*for\(\$x = 0; \$x < \$recipe->getWidth\(\); \+\+\$x\)\{\s*\$stream->putSlot\(\$recipe->getIngredient\(\$x, \$y\)\);/', $packetSrc) === 1
+	preg_match('/for\(\$y = 0; \$y < \$recipe->getHeight\(\); \+\+\$y\)\{\s*for\(\$x = 0; \$x < \$recipe->getWidth\(\); \+\+\$x\)\{\s*\$ingredient = \$recipe->getIngredient\(\$x, \$y\);/', $packetSrc) === 1
 );
 
 echo $fail === 0 ? "ALL PASSED\n" : "$fail FAILED\n";

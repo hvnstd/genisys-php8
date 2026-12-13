@@ -1418,7 +1418,9 @@ class CraftingManager{
 			[11, Item::SNOWBALL, Item::SNOWBALL], //细雪(雪球合成近似)
 		];
 		foreach($defs as $d){
-			$recipe = new ShapelessRecipe(Item::get(Item::BRICKS_BLOCK, $d[0], 1));
+			//脚手架现行载体是梯子65:6,砖块45:10 已空出,旧写法会产出无名砖块
+			$result = $d[0] === 10 ? BlockCarrier::carrierFor("scaffolding") : [Item::BRICKS_BLOCK, $d[0]];
+			$recipe = new ShapelessRecipe(Item::get($result[0], $result[1], 1));
 			$recipe->addIngredient(Item::get($d[1], 0, 1));
 			$recipe->addIngredient(Item::get($d[2], 0, 1));
 			$this->registerRecipe($recipe);
@@ -1914,14 +1916,20 @@ class CraftingManager{
 	}
 	/** 杂项回移植批配方:铜/材料/食物/功能方块载体(见 BlockCarrier 分配表) */
 	protected function registerMiscContent(){
+		//载体一律经 BlockCarrier::carrierFor(name) 取现行分配,禁止手写旧 (id,meta):
+		//旧分配已被深板岩/新木种等整族占用(如铜块旧石头7=深板岩,拆解会刷铜锭)
+		$carrier = function(string $name, int $count = 1){
+			$c = BlockCarrier::carrierFor($name);
+			return Item::get($c[0], $c[1], $count);
+		};
 		//熔炼:粗矿->锭,羊肉,海带(干海带原料用甘蔗替身无海带方块,简化为甘蔗烧干海带)
 		$this->registerFurnaceRecipe(new FurnaceRecipe(Item::get(Item::COPPER_INGOT, 0, 1), Item::get(Item::RAW_COPPER, 0, 1)));
 		$this->registerFurnaceRecipe(new FurnaceRecipe(Item::get(Item::IRON_INGOT, 0, 1), Item::get(Item::RAW_IRON, 0, 1)));
 		$this->registerFurnaceRecipe(new FurnaceRecipe(Item::get(Item::GOLD_INGOT, 0, 1), Item::get(Item::RAW_GOLD, 0, 1)));
 		$this->registerFurnaceRecipe(new FurnaceRecipe(Item::get(Item::COOKED_MUTTON, 0, 1), Item::get(Item::MUTTON, 0, 1)));
 		$this->registerFurnaceRecipe(new FurnaceRecipe(Item::get(Item::DRIED_KELP, 0, 1), Item::get(Item::SUGARCANE, 0, 1)));
-		//铜矿方块载体熔炼出铜锭(挖矿直接掉粗铜,此为整块熔炼路径)
-		$this->registerFurnaceRecipe(new FurnaceRecipe(Item::get(Item::COPPER_INGOT, 0, 1), Item::get(Item::DIRT, 10, 1)));
+		//铜矿石载体熔炼出铜锭(挖矿直接掉粗铜,此为整块熔炼路径)
+		$this->registerFurnaceRecipe(new FurnaceRecipe(Item::get(Item::COPPER_INGOT, 0, 1), $carrier("copper_ore")));
 
 		//铁粒 <-> 铁锭
 		$this->registerRecipe((new ShapedRecipe(Item::get(Item::IRON_INGOT, 0, 1),
@@ -1931,34 +1939,34 @@ class CraftingManager{
 		$unpack->addIngredient(Item::get(Item::IRON_INGOT, 0, 1));
 		$this->registerRecipe($unpack);
 
-		//铜块(石头7) 9 铜锭 <-> 拆解;切制铜(石头11) 4 铜块 -> 4
-		$this->registerRecipe((new ShapedRecipe(Item::get(Item::STONE, 7, 1),
+		//铜块 9 铜锭 <-> 拆解;切制铜 4 铜块 -> 4
+		$this->registerRecipe((new ShapedRecipe($carrier("copper_block"),
 			"III", "III", "III"
 		))->setIngredient("I", Item::get(Item::COPPER_INGOT, 0, 1)));
 		$unpack = new ShapelessRecipe(Item::get(Item::COPPER_INGOT, 0, 9));
-		$unpack->addIngredient(Item::get(Item::STONE, 7, 1));
+		$unpack->addIngredient($carrier("copper_block"));
 		$this->registerRecipe($unpack);
-		$this->registerRecipe((new ShapedRecipe(Item::get(Item::STONE, 11, 4),
+		$this->registerRecipe((new ShapedRecipe($carrier("cut_copper", 4),
 			"II", "II"
-		))->setIngredient("I", Item::get(Item::STONE, 7, 1)));
-		//粗矿块(泥土12/13/14)
-		foreach([[Item::RAW_COPPER, 12], [Item::RAW_IRON, 13], [Item::RAW_GOLD, 14]] as $pair){
-			$this->registerRecipe((new ShapedRecipe(Item::get(Item::DIRT, $pair[1], 1),
+		))->setIngredient("I", $carrier("copper_block")));
+		//粗矿块
+		foreach([[Item::RAW_COPPER, "raw_copper_block"], [Item::RAW_IRON, "raw_iron_block"], [Item::RAW_GOLD, "raw_gold_block"]] as $pair){
+			$this->registerRecipe((new ShapedRecipe($carrier($pair[1]),
 				"III", "III", "III"
 			))->setIngredient("I", Item::get($pair[0], 0, 1)));
 			$unpack = new ShapelessRecipe(Item::get($pair[0], 0, 9));
-			$unpack->addIngredient(Item::get(Item::DIRT, $pair[1], 1));
+			$unpack->addIngredient($carrier($pair[1]));
 			$this->registerRecipe($unpack);
 		}
-		//蜜脾块(砂岩8) 4 蜜脾;蜂蜜块(砂岩9) 4 蜂蜜瓶
-		$this->registerRecipe((new ShapedRecipe(Item::get(Item::SANDSTONE, 8, 1),
+		//蜜脾块 4 蜜脾;蜂蜜块 4 蜂蜜瓶
+		$this->registerRecipe((new ShapedRecipe($carrier("honeycomb_block"),
 			"II", "II"
 		))->setIngredient("I", Item::get(Item::HONEYCOMB, 0, 1)));
-		$this->registerRecipe((new ShapedRecipe(Item::get(Item::SANDSTONE, 9, 1),
+		$this->registerRecipe((new ShapedRecipe($carrier("honey_block"),
 			"II", "II"
 		))->setIngredient("I", Item::get(Item::HONEY_BOTTLE, 0, 1)));
 
-		//功能方块载体(木板6-15/砂岩3-7)
+		//功能方块载体
 		$shaped = function($result, $rows, $ingredients){
 			$recipe = new ShapedRecipe($result, ...$rows);
 			foreach($ingredients as $key => $ing){
@@ -1967,35 +1975,35 @@ class CraftingManager{
 			$this->registerRecipe($recipe);
 		};
 		//木桶:6 木板+2 木台阶(用木板替)
-		$shaped(Item::get(Item::DIRT, 15, 1), ["P P", "P P", "PPP"], ["P" => Item::get(Item::WOODEN_PLANK, null, 1)]);
+		$shaped($carrier("barrel"), ["P P", "P P", "PPP"], ["P" => Item::get(Item::WOODEN_PLANK, null, 1)]);
 		//堆肥桶:7 木台阶(木板替)
-		$shaped(Item::get(Item::WOODEN_PLANKS, 6, 1), ["P P", "P P", "PPP"], ["P" => Item::get(Item::WOODEN_PLANK, null, 1)]);
+		$shaped($carrier("composter"), ["P P", "P P", "PPP"], ["P" => Item::get(Item::WOODEN_PLANK, null, 1)]);
 		//烟熏炉:熔炉+4 原木
-		$shaped(Item::get(Item::WOODEN_PLANKS, 7, 1), [" L ", "LFL", " L "], ["L" => Item::get(Item::TRUNK, null, 1), "F" => Item::get(Item::FURNACE, 0, 1)]);
+		$shaped($carrier("smoker"), [" L ", "LFL", " L "], ["L" => Item::get(Item::TRUNK, null, 1), "F" => Item::get(Item::FURNACE, 0, 1)]);
 		//高炉:熔炉+5 铁锭+3 平滑石头(石头替)
-		$shaped(Item::get(Item::WOODEN_PLANKS, 8, 1), ["III", "IFI", "SSS"], ["I" => Item::get(Item::IRON_INGOT, 0, 1), "F" => Item::get(Item::FURNACE, 0, 1), "S" => Item::get(Item::STONE, 0, 1)]);
+		$shaped($carrier("blast_furnace"), ["III", "IFI", "SSS"], ["I" => Item::get(Item::IRON_INGOT, 0, 1), "F" => Item::get(Item::FURNACE, 0, 1), "S" => Item::get(Item::STONE, 0, 1)]);
 		//砂轮:2 木棍+石台阶+2 木板
-		$shaped(Item::get(Item::WOODEN_PLANKS, 9, 1), ["S S", " P ", "P P"], ["S" => Item::get(Item::STICK, 0, 1), "P" => Item::get(Item::WOODEN_PLANK, null, 1)]);
+		$shaped($carrier("grindstone"), ["S S", " P ", "P P"], ["S" => Item::get(Item::STICK, 0, 1), "P" => Item::get(Item::WOODEN_PLANK, null, 1)]);
 		//织布机:2 线+2 木板
-		$shaped(Item::get(Item::WOODEN_PLANKS, 10, 1), ["SS", "PP"], ["S" => Item::get(Item::STRING, 0, 1), "P" => Item::get(Item::WOODEN_PLANK, null, 1)]);
+		$shaped($carrier("loom"), ["SS", "PP"], ["S" => Item::get(Item::STRING, 0, 1), "P" => Item::get(Item::WOODEN_PLANK, null, 1)]);
 		//讲台:书+4 木台阶+书架(木板替书架简化)
-		$shaped(Item::get(Item::WOODEN_PLANKS, 11, 1), ["PPP", " B ", " P "], ["P" => Item::get(Item::WOODEN_PLANK, null, 1), "B" => Item::get(Item::BOOK, 0, 1)]);
+		$shaped($carrier("lectern"), ["PPP", " B ", " P "], ["P" => Item::get(Item::WOODEN_PLANK, null, 1), "B" => Item::get(Item::BOOK, 0, 1)]);
 		//钟:金锭+木棍+金块(铁块替金块简化为金锭x4)
-		$shaped(Item::get(Item::WOODEN_PLANKS, 12, 1), [" S ", "GGG", " G "], ["S" => Item::get(Item::STICK, 0, 1), "G" => Item::get(Item::GOLD_INGOT, 0, 1)]);
+		$shaped($carrier("bell"), [" S ", "GGG", " G "], ["S" => Item::get(Item::STICK, 0, 1), "G" => Item::get(Item::GOLD_INGOT, 0, 1)]);
 		//磁石:下界合金锭+8 錾制石砖(石砖替)
-		$shaped(Item::get(Item::WOODEN_PLANKS, 13, 1), ["SSS", "SNS", "SSS"], ["S" => Item::get(Item::STONE_BRICK, null, 1), "N" => Item::get(Item::NETHERITE_INGOT, 0, 1)]);
+		$shaped($carrier("lodestone"), ["SSS", "SNS", "SSS"], ["S" => Item::get(Item::STONE_BRICK, null, 1), "N" => Item::get(Item::NETHERITE_INGOT, 0, 1)]);
 		//重生锚:6 哭泣黑曜石(黑曜石替)+3 荧石
-		$shaped(Item::get(Item::WOODEN_PLANKS, 14, 1), ["OOO", "GGG", "OOO"], ["O" => Item::get(Item::OBSIDIAN, 0, 1), "G" => Item::get(Item::GLOWSTONE_BLOCK, 0, 1)]);
+		$shaped($carrier("respawn_anchor"), ["OOO", "GGG", "OOO"], ["O" => Item::get(Item::OBSIDIAN, 0, 1), "G" => Item::get(Item::GLOWSTONE_BLOCK, 0, 1)]);
 		//唱片机:8 木板+钻石
-		$shaped(Item::get(Item::WOODEN_PLANKS, 15, 1), ["PPP", "PDP", "PPP"], ["P" => Item::get(Item::WOODEN_PLANK, null, 1), "D" => Item::get(Item::DIAMOND, 0, 1)]);
+		$shaped($carrier("jukebox"), ["PPP", "PDP", "PPP"], ["P" => Item::get(Item::WOODEN_PLANK, null, 1), "D" => Item::get(Item::DIAMOND, 0, 1)]);
 		//制图台:2 纸+4 木板;制箭台:2 燧石+4 木板;切石机:铁锭+3 石头
-		$shaped(Item::get(Item::SANDSTONE, 3, 1), ["PP", "WW", "WW"], ["P" => Item::get(Item::PAPER, 0, 1), "W" => Item::get(Item::WOODEN_PLANK, null, 1)]);
-		$shaped(Item::get(Item::SANDSTONE, 4, 1), ["FF", "WW", "WW"], ["F" => Item::get(Item::FLINT, 0, 1), "W" => Item::get(Item::WOODEN_PLANK, null, 1)]);
-		$shaped(Item::get(Item::SANDSTONE, 5, 1), [" I ", "SSS"], ["I" => Item::get(Item::IRON_INGOT, 0, 1), "S" => Item::get(Item::STONE, 0, 1)]);
+		$shaped($carrier("cartography_table"), ["PP", "WW", "WW"], ["P" => Item::get(Item::PAPER, 0, 1), "W" => Item::get(Item::WOODEN_PLANK, null, 1)]);
+		$shaped($carrier("fletching_table"), ["FF", "WW", "WW"], ["F" => Item::get(Item::FLINT, 0, 1), "W" => Item::get(Item::WOODEN_PLANK, null, 1)]);
+		$shaped($carrier("stonecutter"), [" I ", "SSS"], ["I" => Item::get(Item::IRON_INGOT, 0, 1), "S" => Item::get(Item::STONE, 0, 1)]);
 		//蜂箱:6 木板+3 蜜脾
-		$shaped(Item::get(Item::SANDSTONE, 6, 1), ["PPP", "HHH", "PPP"], ["P" => Item::get(Item::WOODEN_PLANK, null, 1), "H" => Item::get(Item::HONEYCOMB, 0, 1)]);
+		$shaped($carrier("beehive"), ["PPP", "HHH", "PPP"], ["P" => Item::get(Item::WOODEN_PLANK, null, 1), "H" => Item::get(Item::HONEYCOMB, 0, 1)]);
 		//标靶:干草块(小麦替)+4 红石
-		$shaped(Item::get(Item::SANDSTONE, 10, 1), [" R ", "RWR", " R "], ["R" => Item::get(Item::REDSTONE, 0, 1), "W" => Item::get(Item::WHEAT, 0, 1)]);
+		$shaped($carrier("target"), [" R ", "RWR", " R "], ["R" => Item::get(Item::REDSTONE, 0, 1), "W" => Item::get(Item::WHEAT, 0, 1)]);
 
 		//望远镜:2 铜锭+紫水晶碎片;拴绳:4 线+粘液球 -> 2;光灵箭:箭+4 荧石粉 -> 2
 		$shaped(Item::get(Item::SPYGLASS, 0, 1), [" A ", " C ", " C "], ["A" => Item::get(Item::AMETHYST_SHARD, 0, 1), "C" => Item::get(Item::COPPER_INGOT, 0, 1)]);
@@ -2003,5 +2011,4 @@ class CraftingManager{
 		$shaped(Item::get(Item::SPECTRAL_ARROW, 0, 2), [" G ", "GAG", " G "], ["G" => Item::get(Item::GLOWSTONE_DUST, 0, 1), "A" => Item::get(Item::ARROW, 0, 1)]);
 		//干海带块无载体,跳过;命名牌/山羊角无合成(战利品/掉落来源待补)
 	}
-
 }

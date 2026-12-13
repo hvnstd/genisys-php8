@@ -149,6 +149,31 @@ class ShapedRecipe implements Recipe{
 	}
 
 	/**
+	 * 实际消耗清单:每个符号只算一次总量。
+	 * 旧配方 setIngredient 的 count 是该符号总量(如黏土块 X count=4 占 4 格,
+	 * 雪层单格 count=3);新配方 count=1 表示每格 1 个(如 9 铜锭合成铜块)。
+	 * 总量取 max(count, 格数),两种写法都不超扣/少扣。
+	 * @return Item[]
+	 */
+	public function getConsumptionList(){
+		$list = [];
+		foreach($this->shapeItems as $key => $entries){
+			if($key === " " or $entries === []){
+				continue;
+			}
+			$first = $entries[0];
+			$ingredient = $this->ingredients[$first->y][$first->x] ?? null;
+			if($ingredient === null or $ingredient->getId() === Item::AIR){
+				continue;
+			}
+			$item = clone $ingredient;
+			$item->setCount(max(max(1, $ingredient->getCount()), count($entries)));
+			$list[] = $item;
+		}
+		return $list;
+	}
+
+	/**
 	 * @return string[]
 	 */
 	public function getShape(){

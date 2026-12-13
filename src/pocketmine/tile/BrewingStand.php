@@ -54,7 +54,7 @@ class BrewingStand extends Spawnable implements InventoryHolder, Container, Name
 		Item::BLAZE_POWDER => 0,
 		Item::GOLDEN_CARROT => 0,
 		//Item::RAW_FISH => Fish::FISH_PUFFERFISH,
-		Item::PUFFER_FISH,
+		Item::PUFFER_FISH => 0,
 		Item::RABBIT_FOOT => 0,
 
 		Item::GUNPOWDER => 0,
@@ -73,8 +73,10 @@ class BrewingStand extends Spawnable implements InventoryHolder, Container, Name
 			$this->inventory->setItem($i, $this->getItem($i));
 		}
 
-		if(!isset($this->namedtag->CookedTime)){
-			$this->namedtag->CookedTime = new ShortTag("CookedTime", 0);
+		//字段名是 CookTime(旧代码误写 CookedTime,导致 CookTime 未初始化,
+		//onUpdate 里 null-1<=0 瞬间酿造完成)
+		if(!isset($this->namedtag->CookTime)){
+			$this->namedtag->CookTime = new ShortTag("CookTime", self::MAX_BREW_TIME);
 		}
 
 		/*if($this->namedtag["CookTime"] < self::MAX_BREW_TIME){
@@ -263,7 +265,11 @@ class BrewingStand extends Spawnable implements InventoryHolder, Container, Name
 		}
 
 		if($canBrew){
-			$this->namedtag->CookTime = new ShortTag("CookTime", $this->namedtag["CookTime"] - 1);
+			$cookTime = isset($this->namedtag->CookTime) ? (int)$this->namedtag["CookTime"] : self::MAX_BREW_TIME;
+			if($cookTime <= 0 or $cookTime > self::MAX_BREW_TIME){
+				$cookTime = self::MAX_BREW_TIME; //存档损坏/未初始化:重新计时,不瞬间完成
+			}
+			$this->namedtag->CookTime = new ShortTag("CookTime", $cookTime - 1);
 
 			foreach($this->getInventory()->getViewers() as $player){
 				$windowId = $player->getWindowId($this->getInventory());
@@ -282,12 +288,19 @@ class BrewingStand extends Spawnable implements InventoryHolder, Container, Name
 					$potion = $this->inventory->getItem($i);
 					$recipe = Server::getInstance()->getCraftingManager()->matchBrewingRecipe($ingredient, $potion);
 					if($recipe != null and $potion->getId() !== Item::AIR){
-						$this->inventory->setItem($i, $recipe->getResult());
+						//只酿 1 瓶:叠放药水余量掉在酿造台旁,不整组变 1 蒸发
+						if($potion->getCount() > 1 and $this->level !== null){
+							$rest = clone $potion;
+							$rest->setCount($potion->getCount() - 1);
+							$this->level->dropItem(new \pocketmine\math\Vector3($this->x + 0.5, $this->y + 0.5, $this->z + 0.5), $rest);
+						}
+						$this->inventory->setItem($i, clone $recipe->getResult());
 					}
 				}
 
-				$ingredient->count--;
-				if($ingredient->getCount() <= 0) $ingredient = Item::get(Item::AIR);
+				$ingredient = clone $ingredient;
+				$ingredient->setCount($ingredient->getCount() - 1);
+				if($ingredient->getCount() <= 0) $ingredient = Item::get(Item::AIR, 0, 0);
 				$this->inventory->setIngredient($ingredient);
 			}
 

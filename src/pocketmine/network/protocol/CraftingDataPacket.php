@@ -76,10 +76,26 @@ class CraftingDataPacket extends DataPacket{
 		$stream->putInt($recipe->getWidth());
 		$stream->putInt($recipe->getHeight());
 
+		//PE 客户端按 count=该原料总量理解配方(旧配方每格都写总量,如箱子木板 x8);
+		//新配方 count=1/格若原样下发,客户端会误以为总量只要 1 个。
+		//统一改写为符号总量再下发,与服务端 getConsumptionList 结算一致。
+		$totals = [];
+		foreach($recipe->getConsumptionList() as $ing){
+			$key = $ing->getId() . ":" . ($ing->getDamage() === null ? "?" : $ing->getDamage());
+			$totals[$key] = ($totals[$key] ?? 0) + $ing->getCount();
+		}
 		//行优先下发:外层行(y<height),内层列(x<width);旧写法行列界写反,非方形配方会转置且越界变空气
 		for($y = 0; $y < $recipe->getHeight(); ++$y){
 			for($x = 0; $x < $recipe->getWidth(); ++$x){
-				$stream->putSlot($recipe->getIngredient($x, $y));
+				$ingredient = $recipe->getIngredient($x, $y);
+				if($ingredient !== null and $ingredient->getId() !== 0){
+					$key = $ingredient->getId() . ":" . ($ingredient->getDamage() === null ? "?" : $ingredient->getDamage());
+					if(isset($totals[$key])){
+						$ingredient = clone $ingredient;
+						$ingredient->setCount($totals[$key]);
+					}
+				}
+				$stream->putSlot($ingredient);
 			}
 		}
 
