@@ -85,7 +85,10 @@ class EnchantInventory extends ContainerInventory{
 			$item = $this->getItem(0);
 			if($item->getId() == Item::AIR){
 				$this->entries = null;
-			}elseif($before->getId() == Item::AIR and !$item->hasEnchantments()){
+			}elseif(!$item->hasEnchantments()){
+				if($before->getId() !== $item->getId()){
+					$this->entries = null; //换物品必须重 roll,防串附魔 entries
+				}
 				//before enchant
 				if($this->entries == null){
 					$enchantAbility = Enchantment::getEnchantAbility($item);
@@ -175,6 +178,9 @@ class EnchantInventory extends ContainerInventory{
 	public function onClose(Player $who){
 		parent::onClose($who);
 
+		if(count($this->getViewers()) > 0){
+			return; //还有其他 viewer:不掉落不清槽,防 griefing
+		}
 		$level = $this->getHolder()->getLevel();
 		for($i = 0; $i < 2; ++$i){
 			if($level instanceof Level) $level->dropItem($this->getHolder()->add(0.5, 0.5, 0.5), $this->getItem($i));
@@ -211,12 +217,18 @@ class EnchantInventory extends ContainerInventory{
 	}
 
 	public function onEnchant(Player $who, Item $before, Item $after){
+		if(!$before->deepEquals($this->getItem(0))){
+			return; //只允许对 slot0 现值附魔,防覆盖销毁
+		}
 		$result = ($before->getId() == Item::BOOK) ? new EnchantedBook() : $before;
 		if(!$before->hasEnchantments() and $after->hasEnchantments() and $after->getId() == $result->getId() and
 			$this->levels != null and $this->entries != null
 		){
 			$enchantments = $after->getEnchantments();
 			for($i = 0; $i < 3; $i++){
+				if(!isset($this->entries[$i])){
+					continue;
+				}
 				if($this->checkEnts($enchantments, $this->entries[$i]->getEnchantments())){
 					$lapis = $this->getItem(1);
 					$level = $who->getExpLevel();

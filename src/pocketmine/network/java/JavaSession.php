@@ -156,6 +156,7 @@ class JavaSession implements ChunkLoader{
 	private $blockSyncLock = 0;
 	/** @var string[] 客户端注册的 custom_payload 通道 */
 	private $registeredChannels = [];
+	private $registeredChannelSet = [];
 	/** @var bool 客户端是否为 YSM/OpenYSM 客户端 */
 	private $ysmClient = false;
 	/** @var string 客户端 YSM 版本号 */
@@ -560,6 +561,7 @@ class JavaSession implements ChunkLoader{
 	/** @var array|null 箱子窗口:27 格 + PE tile 坐标 key */
 	private $chestGrid = null;
 	private $chestPos = null;
+	private $chestIsShulker = false;
 	/** @var array|null 开箱时快照(Java 槽位),关闭时逐格 diff 合并写回 */
 	private $chestSnapshot = null;
 	/** @var array|null 通用容器窗口(windowId=8:漏斗/发射器/投掷器/驴骡箱)格子 */
@@ -2240,12 +2242,19 @@ class JavaSession implements ChunkLoader{
 			$s = new JavaBinaryStream($data);
 			try{
 				$n = $s->readVarInt();
+				if($n < 0 or $n > 128){
+					throw new \RuntimeException("register channel count out of range: $n");
+				}
 				$channels = [];
 				for($i = 0; $i < $n; ++$i){
 					$channels[] = $s->readString();
 				}
 				foreach($channels as $ch){
-					if(!in_array($ch, $this->registeredChannels, true)){
+					if(strlen($ch) > 256 or count($this->registeredChannels) >= 256){
+						continue;
+					}
+					if(!isset($this->registeredChannelSet[$ch])){
+						$this->registeredChannelSet[$ch] = true;
 						$this->registeredChannels[] = $ch;
 					}
 					if(stripos($ch, "yes_steve_model") !== false){
@@ -2888,19 +2897,27 @@ class JavaSession implements ChunkLoader{
 	/**
 	 * 跳过 NBT payload(只保留物品 id/count,不解析内容)
 	 */
-	private function skipNbt(JavaBinaryStream $s, int $type){
+	private function skipNbt(JavaBinaryStream $s, int $type, int $depth = 0){
+		if($depth > 64){
+			throw new \RuntimeException("NBT nesting too deep");
+		}
 		switch($type){
 			case 1: $s->get(1); break;
 			case 2: $s->get(2); break;
 			case 3: case 5: $s->get(4); break;
 			case 4: case 6: $s->get(8); break;
-			case 7: $s->get($s->readInt()); break;
+			case 7:
+				$len = $s->readInt();
+				if($len < 0) throw new \RuntimeException("Negative NBT byte array length");
+				$s->get($len);
+				break;
 			case 8: $s->get($s->readUShort()); break;
 			case 9:
 				$elem = $s->readUByte();
 				$len = $s->readInt();
+				if($len < 0) throw new \RuntimeException("Negative NBT list length");
 				for($i = 0; $i < $len; ++$i){
-					$this->skipNbt($s, $elem);
+					$this->skipNbt($s, $elem, $depth + 1);
 				}
 				break;
 			case 10:
@@ -2910,11 +2927,19 @@ class JavaSession implements ChunkLoader{
 						break;
 					}
 					$s->get($s->readUShort()); //name
-					$this->skipNbt($s, $t);
+					$this->skipNbt($s, $t, $depth + 1);
 				}
 				break;
-			case 11: $s->get(4 * $s->readInt()); break;
-			case 12: $s->get(8 * $s->readInt()); break;
+			case 11:
+				$len = $s->readInt();
+				if($len < 0) throw new \RuntimeException("Negative NBT int array length");
+				$s->get(4 * $len);
+				break;
+			case 12:
+				$len = $s->readInt();
+				if($len < 0) throw new \RuntimeException("Negative NBT long array length");
+				$s->get(8 * $len);
+				break;
 			default: throw new \RuntimeException("Unknown NBT tag $type");
 		}
 	}
@@ -3341,13 +3366,23 @@ class JavaSession implements ChunkLoader{
 	 * 其他 Container tile(generic_9x3)。漏斗 tile 由红石包提供(基线无 Hopper 类),
 	 * 按类名/方块 id 154 识别,合并后自动接上;发射器/投掷器基线 tile 直接可用。
 	 */
+	/** PE 玩家正打开该容器时 Java 不得再开:双端快照各取一份会复制 */
+	private static function hasPeViewer($tile) : bool{
+		try{
+			$inv = method_exists($tile, "getRealInventory") ? $tile->getRealInventory() : $tile->getInventory();
+			return $inv !== null and count($inv->getViewers()) > 0;
+		}catch(\Throwable $e){
+			return false;
+		}
+	}
+
 	private function openGenericTile(int $x, int $y, int $z) : bool{
 		$level = Server::getInstance()->getDefaultLevel();
 		if($level === null or !$this->canInteractAt($x, $y, $z)){
 			return false;
 		}
 		$tile = $level->getTile(new \pocketmine\math\Vector3($x, $y, $z));
-		if(!($tile instanceof \pocketmine\tile\Container) or $tile->closed){
+		if(!($tile instanceof \pocketmine\tile\Container) or $tile->closed or self::hasPeViewer($tile)){
 			return false;
 		}
 		$pos = "$x,$y,$z";
@@ -3698,7 +3733,7 @@ class JavaSession implements ChunkLoader{
 			return false;
 		}
 		$tile = $level->getTile(new \pocketmine\math\Vector3($x, $y, $z));
-		if(!($tile instanceof \pocketmine\tile\Chest) or $tile->closed){
+		if(!($tile instanceof \pocketmine\tile\Chest) or $tile->closed or self::hasPeViewer($tile)){
 			return false;
 		}
 		$pos = "$x,$y,$z";
@@ -3716,6 +3751,10 @@ class JavaSession implements ChunkLoader{
 			try{
 				$pair = $tile->getPair();
 				if($pair instanceof \pocketmine\tile\Chest and !$pair->closed){
+					if(self::hasPeViewer($pair)){
+						$this->releaseContainerLock($pos);
+						return false;
+					}
 					$tiles[] = $pair;
 				}
 			}catch(\Throwable $e){
@@ -3732,6 +3771,7 @@ class JavaSession implements ChunkLoader{
 		$slots = count($tiles) * 27;
 		$this->chestGrid = array_fill(0, $slots, null);
 		$this->chestPos = $pos;
+		$this->chestIsShulker = $shulkerColor !== null;
 		foreach($tiles as $ti => $t){
 			try{
 				foreach($t->getRealInventory()->getContents() as $slot => $item){
@@ -4026,7 +4066,7 @@ class JavaSession implements ChunkLoader{
 			return false;
 		}
 		$tile = $level->getTile(new \pocketmine\math\Vector3($x, $y, $z));
-		if(!($tile instanceof \pocketmine\tile\BrewingStand) or $tile->closed){
+		if(!($tile instanceof \pocketmine\tile\BrewingStand) or $tile->closed or self::hasPeViewer($tile)){
 			return false;
 		}
 		$pos = "$x,$y,$z";
@@ -4981,6 +5021,59 @@ class JavaSession implements ChunkLoader{
 		}
 	}
 
+	/** 切石机/制图台取输出:按取走数量消耗输入(切石机 1 输入 -> 2 输出,制图台地图+材料各 1) */
+	private function takeFunctionalOutput(bool $toInventory){
+		$outSlot = $this->windowId === 13 ? 1 : 2;
+		$out = $this->tempSlots[$this->windowId][$outSlot] ?? null;
+		if($out === null or (int)$out[1] <= 0){
+			return;
+		}
+		$take = (int)$out[1];
+		if(!$toInventory and $this->carriedItem !== null){
+			if($this->carriedItem[0] !== $out[0] or isset($this->carriedItem[2]) or !empty($out[2])){
+				return;
+			}
+			$take = min($take, 64 - (int)$this->carriedItem[1]);
+			if($take <= 0){
+				return;
+			}
+		}
+		if($this->windowId === 13){
+			$in = $this->tempSlots[13][0] ?? null;
+			if($in === null){
+				return;
+			}
+			$consume = (int)ceil($take / 2);
+			if($consume > (int)$in[1]){
+				return;
+			}
+			$in[1] -= $consume;
+			$this->tempSlots[13][0] = $in[1] > 0 ? $in : null;
+		}else{
+			foreach([0, 1] as $s){
+				$in = $this->tempSlots[15][$s] ?? null;
+				if($in === null or (int)$in[1] <= 0){
+					return;
+				}
+			}
+			foreach([0, 1] as $s){
+				$in = $this->tempSlots[15][$s];
+				--$in[1];
+				$this->tempSlots[15][$s] = $in[1] > 0 ? $in : null;
+			}
+			$take = 1;
+		}
+		$give = !empty($out[2]) ? [(int)$out[0], $take, $out[2]] : [(int)$out[0], $take];
+		if($toInventory){
+			$this->addToInventory($give);
+		}elseif($this->carriedItem === null){
+			$this->carriedItem = $give;
+		}else{
+			$this->carriedItem[1] += $take;
+		}
+		$this->refreshFunctionalOutput();
+	}
+
 	private function openCraftingTable(){
 		$this->closeWindow(); //旧窗口写回/退回,防物品丢失
 		$this->windowId = 1;
@@ -5034,16 +5127,18 @@ class JavaSession implements ChunkLoader{
 			}
 			$this->returnTempSlots($this->windowId);
 		}
+		//合成网格/carried 无论当前窗口是背包(0,2x2 网格)还是容器窗口都要退回,
+		//否则从背包界面打开箱子/工作台时网格与手持物品被重置蒸发
+		foreach($this->craftGrid as $item){
+			if($item !== null){
+				$this->addToInventory($item);
+			}
+		}
+		if($this->carriedItem !== null){
+			$this->addToInventory($this->carriedItem);
+			$this->carriedItem = null;
+		}
 		if($this->windowId !== 0){
-			foreach($this->craftGrid as $item){
-				if($item !== null){
-					$this->addToInventory($item);
-				}
-			}
-			if($this->carriedItem !== null){
-				$this->addToInventory($this->carriedItem);
-				$this->carriedItem = null;
-			}
 			$body = new JavaBinaryStream();
 			$body->writeUByte($this->windowId);
 			$this->sendPacket(0x10, $body->getBuffer()); //close_window(clientbound)
@@ -5177,6 +5272,11 @@ class JavaSession implements ChunkLoader{
 			$this->finishWindowClick();
 			return;
 		}
+		if($mode < 0 or $mode > 1){
+			//未实现的点击模式(数字键/中键/丢弃/拖拽/双击)不按普通点击处理,防状态错位
+			$this->finishWindowClick();
+			return;
+		}
 		//越界槽位直接忽略,防 carried 被写入不存在的槽位蒸发
 		if($slot < 0 or $slot >= $this->windowSlotCount()){
 			$this->finishWindowClick();
@@ -5198,6 +5298,14 @@ class JavaSession implements ChunkLoader{
 		if($this->windowId === 6 and $slot === 2){
 			//铁砧输出:输入物品(带改名/附魔书合并)交给玩家
 			$input = $this->tempSlots[6][0] ?? null;
+			$bookPeek = $this->tempSlots[6][1] ?? null;
+			$bookIdPeek = JavaBlockMap::blockItemId("enchanted_book");
+			$needsExp = $bookPeek !== null and $bookIdPeek !== null and $bookPeek[0] === $bookIdPeek and !empty($bookPeek[2]["ench"]);
+			if($needsExp and $this->gamemode !== 1 and $this->exp < 20){
+				$this->sendSystemChat("经验不足:附魔书合并需要 1 级经验");
+				$this->finishWindowClick();
+				return;
+			}
 			if($input !== null and $this->carriedItem === null){
 				$out = $input;
 				$tag = $input[2] ?? [];
@@ -5249,6 +5357,20 @@ class JavaSession implements ChunkLoader{
 			return;
 		}
 
+		if(($this->windowId === 13 and $slot === 1) or ($this->windowId === 15 and $slot === 2)){
+			//切石机/制图台输出槽是预览:取货必须消耗输入,否则通用点击可无限复制
+			$this->takeFunctionalOutput($mode === 1);
+			$this->finishWindowClick();
+			return;
+		}
+
+		if($this->windowId === 3 and $this->chestIsShulker and $slot < count($this->chestGrid ?? []) and $this->carriedItem !== null){
+			$carriedName = JavaBlockMap::itemIdToName((int)$this->carriedItem[0]) ?? "";
+			if($carriedName === "shulker_box" or substr($carriedName, -12) === "_shulker_box"){
+				$this->finishWindowClick(); //潜影盒不得嵌套潜影盒
+				return;
+			}
+		}
 		if($this->windowId === 3 or $this->windowId === 4 or $this->windowId === 5 or $this->windowId === 6 or $this->windowId === 7 or $this->windowId === 8 or ($this->windowId >= 13 and $this->windowId <= 17)){
 			//箱子/酿造台/附魔台/铁砧/交易付款槽:通用点击
 			$current = $this->getWindowSlot($slot);
@@ -5285,7 +5407,7 @@ class JavaSession implements ChunkLoader{
 					if($this->carriedItem === null){
 						$this->carriedItem = $current;
 						$this->setWindowSlot(2, null);
-					}elseif($this->carriedItem[0] === $current[0] and $this->carriedItem[1] + $current[1] <= 64){
+					}elseif($this->carriedItem[0] === $current[0] and $this->carriedItem[1] + $current[1] <= 64 and !isset($this->carriedItem[2]) and !isset($current[2])){
 						$this->carriedItem[1] += $current[1];
 						$this->setWindowSlot(2, null);
 					}
@@ -5323,7 +5445,7 @@ class JavaSession implements ChunkLoader{
 				if($this->carriedItem === null){
 					$this->carriedItem = [$res[0], $res[1]];
 					$this->consumeCraftGrid($size);
-				}elseif($this->carriedItem[0] === $res[0] and $this->carriedItem[1] + $res[1] <= 64){
+				}elseif($this->carriedItem[0] === $res[0] and $this->carriedItem[1] + $res[1] <= 64 and !isset($this->carriedItem[2])){
 					$this->carriedItem[1] += $res[1];
 					$this->consumeCraftGrid($size);
 				}
@@ -5336,7 +5458,7 @@ class JavaSession implements ChunkLoader{
 			//右键:空槽放一个 / 有物品拆半或叠加一个
 			if($current === null){
 				if($this->carriedItem !== null){
-					$this->setWindowSlot($slot, [$this->carriedItem[0], 1]);
+					$this->setWindowSlot($slot, isset($this->carriedItem[2]) ? [$this->carriedItem[0], 1, $this->carriedItem[2]] : [$this->carriedItem[0], 1]);
 					--$this->carriedItem[1];
 					if($this->carriedItem[1] <= 0){
 						$this->carriedItem = null;
@@ -5410,7 +5532,7 @@ class JavaSession implements ChunkLoader{
 			return false;
 		}
 		$tile = $level->getTile(new \pocketmine\math\Vector3($x, $y, $z));
-		if(!($tile instanceof \pocketmine\tile\Furnace) or $tile->closed){
+		if(!($tile instanceof \pocketmine\tile\Furnace) or $tile->closed or self::hasPeViewer($tile)){
 			return false;
 		}
 		$key = "$x,$y,$z";
@@ -6556,8 +6678,11 @@ class JavaSession implements ChunkLoader{
 					$primary = $s->readVarInt();
 					$secondary = $s->readVarInt();
 					//信标效果:消耗付款槽矿物,给自己上效果(简化)
-					if($this->windowId === 17 and ($this->tempSlots[17][0] ?? null) !== null){
-						$this->tempSlots[17][0] = null;
+					$pay = $this->tempSlots[17][0] ?? null;
+					$payName = $pay !== null ? JavaBlockMap::itemIdToName((int)$pay[0]) : null;
+					if($this->windowId === 17 and $pay !== null and in_array($payName, ["iron_ingot", "gold_ingot", "diamond", "emerald", "netherite_ingot"], true)){
+						--$pay[1]; //只消耗 1 个矿物,不吞整组
+						$this->tempSlots[17][0] = $pay[1] > 0 ? $pay : null;
 						$map = [1 => 1, 3 => 3, 5 => 5, 8 => 8, 10 => 10, 11 => 11];
 						if(isset($map[$primary])){
 							$this->sendPeEffect($this->entityId, $map[$primary], 0, 200);

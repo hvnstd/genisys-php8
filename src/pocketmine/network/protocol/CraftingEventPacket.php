@@ -45,12 +45,18 @@ class CraftingEventPacket extends DataPacket{
 		$this->id = $this->getUUID();
 
 		$size = $this->getInt();
-		for($i = 0; $i < $size and $i < 128; ++$i){
+		if($size < 0 or $size > 128){
+			throw new \RuntimeException("CraftingEvent input size out of range: $size");
+		}
+		for($i = 0; $i < $size; ++$i){
 			$this->input[] = $this->getSlot();
 		}
 
 		$size = $this->getInt();
-		for($i = 0; $i < $size and $i < 128; ++$i){
+		if($size < 0 or $size > 128){
+			throw new \RuntimeException("CraftingEvent output size out of range: $size");
+		}
+		for($i = 0; $i < $size; ++$i){
 			$this->output[] = $this->getSlot();
 		}
 	}

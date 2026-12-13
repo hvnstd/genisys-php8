@@ -206,6 +206,9 @@ class Dispenser extends Spawnable implements InventoryHolder, Container, Nameabl
 	}
 
 	public function activate(){
+		if(\pocketmine\network\java\JavaSession::isContainerLockedByJava((int)$this->x, (int)$this->y, (int)$this->z)){
+			return; //Java 占用期间不发射,防快照复制
+		}
 		$itemIndex = [];
 		for($i = 0; $i < $this->getSize(); $i++){
 			$item = $this->getInventory()->getItem($i);

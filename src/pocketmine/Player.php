@@ -3831,6 +3831,9 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 					break;
 				}
 
+				if(count($packet->input) < 9 or count($packet->output) < 1){
+					break;
+				}
 				$recipe = $this->server->getCraftingManager()->getRecipe($packet->id);
 
 
@@ -4009,7 +4012,9 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 					case Item::CAKE:
 						//TODO: detect complex recipes like cake that leave remains
 						$this->awardAchievement("bakeCake");
-						$this->inventory->addItem(Item::get(Item::BUCKET, 0, 3));
+						foreach($this->inventory->addItem(Item::get(Item::BUCKET, 0, 3)) as $leftover){
+							$this->level->dropItem($this, $leftover);
+						}
 						break;
 					case Item::STONE_PICKAXE:
 					case Item::GOLD_PICKAXE:
@@ -4055,6 +4060,15 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 					if($packet->slot >= 4){
 						break;
 					}
+					if($packet->item->getId() !== Item::AIR){
+						$armorItem = $packet->item;
+						$okArmor = $armorItem instanceof \pocketmine\item\Armor
+							and $armorItem->getArmorType() - 1 === $packet->slot; //鞘翅为 Armor 胸甲型
+						if(!$okArmor){
+							$this->inventory->sendArmorContents($this);
+							break;
+						}
+					}
 
 					$transaction = new BaseTransaction($this->inventory, $packet->slot + $this->inventory->getSize(), $this->inventory->getArmorItem($packet->slot), $packet->item);
 				}elseif(isset($this->windowIndex[$packet->windowid])){
@@ -4063,9 +4077,24 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 					if($packet->slot >= $inv->getSize()){
 						break;
 					}
+					//窗口失效校验:holder 是 tile 时必须同世界且在交互距离内,防远程搬空已开容器
+					$holder = $inv->getHolder();
+					if($holder instanceof \pocketmine\tile\Tile){
+						if($holder->closed or $holder->getLevel() !== $this->level
+							or $this->distanceSquared(new \pocketmine\math\Vector3($holder->x + 0.5, $holder->y + 0.5, $holder->z + 0.5)) > 100){
+							$this->removeWindow($inv);
+							break;
+						}
+					}
+					//潜影盒不得嵌套潜影盒
+					if($holder instanceof \pocketmine\tile\Chest and \pocketmine\item\ShulkerBox::tileColor($holder) !== null
+						and $packet->item->getId() === 1034){
+						$inv->sendContents($this);
+						break;
+					}
 
 					/** @var $packet \pocketmine\network\protocol\ContainerSetSlotPacket */
-					if($inv instanceof EnchantInventory and $packet->item->hasEnchantments()){
+					if($inv instanceof EnchantInventory and $packet->slot === 0 and $packet->item->hasEnchantments()){
 						$inv->onEnchant($this, $inv->getItem($packet->slot), $packet->item);
 					}
 
@@ -4718,6 +4747,17 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 		if(!$this->spawned){
 			return;
 		}
+		//死亡关全部容器窗口+清事务,防重生后远程操作已开容器
+		$this->currentTransaction = null;
+		$toClose = [];
+		foreach($this->windows as $openInv){
+			if($openInv !== $this->inventory){
+				$toClose[] = $openInv;
+			}
+		}
+		foreach($toClose as $openInv){
+			$this->removeWindow($openInv);
+		}
 
 		$message = "death.attack.generic";
 
@@ -5256,6 +5296,23 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 	public function addWindow(Inventory $inventory, ?int $forceId = null) : int{
 		if(isset($this->windows[$inventory])){
 			return $this->windows[$inventory];
+		}
+		//同时只保留一个容器窗口:关旧窗防远程操作/ID 回绕串扰(自身背包不算)
+		$toClose = [];
+		foreach($this->windows as $openInv){
+			if($openInv !== $this->inventory and $openInv !== $inventory){
+				$toClose[] = $openInv;
+			}
+		}
+		foreach($toClose as $openInv){
+			$this->removeWindow($openInv);
+		}
+		//Java 会话占用中的容器(箱子/熔炉/酿造台/漏斗/发射器等)PE 不得同时打开,
+		//否则双端快照各拿一份造成复制。此前只有 Chest::onActivate 查锁,其余容器漏检。
+		$holder = $inventory->getHolder();
+		if($holder instanceof \pocketmine\tile\Tile
+			and \pocketmine\network\java\JavaSession::isContainerLockedByJava((int)$holder->x, (int)$holder->y, (int)$holder->z)){
+			return -1;
 		}
 
 		if($forceId === null){

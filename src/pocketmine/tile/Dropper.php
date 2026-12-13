@@ -201,6 +201,9 @@ class Dropper extends Spawnable implements InventoryHolder, Container, Nameable{
 	}
 
 	public function activate(){
+		if(\pocketmine\network\java\JavaSession::isContainerLockedByJava((int)$this->x, (int)$this->y, (int)$this->z)){
+			return;
+		}
 		$itemIndex = [];
 		for($i = 0; $i < $this->getSize(); $i++){
 			$item = $this->getInventory()->getItem($i);

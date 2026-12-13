@@ -123,6 +123,17 @@ class ListTag extends NamedTag implements \ArrayAccess, \Countable{
 		$this->value = [];
 		$this->tagType = $nbt->getByte();
 		$size = $nbt->getInt();
+		//非法元素类型/负数/超剩余字节:直接拒绝。否则 switch 无 default 时
+		//零消费空转 size 次(可达 21 亿)卡死主线程
+		if($size < 0 or $size > $nbt->remaining() + 1){
+			throw new \RuntimeException("Invalid NBT list size $size");
+		}
+		if($size > 0 and ($this->tagType < 1 or $this->tagType > 11)){
+			throw new \RuntimeException("Invalid NBT list element type {$this->tagType}");
+		}
+		$nbt->countTags($size);
+		$nbt->enterContainer();
+		try{
 		for($i = 0; $i < $size and !$nbt->feof(); ++$i){
 			switch($this->tagType){
 				case NBT::TAG_Byte:
@@ -180,7 +191,12 @@ class ListTag extends NamedTag implements \ArrayAccess, \Countable{
 					$tag->read($nbt);
 					$this->{$i} = $tag;
 					break;
+				default:
+					throw new \RuntimeException("Invalid NBT list element type {$this->tagType}");
 			}
+		}
+		}finally{
+			$nbt->exitContainer();
 		}
 	}
 
