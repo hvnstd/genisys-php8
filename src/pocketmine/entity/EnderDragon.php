@@ -92,6 +92,13 @@ class EnderDragon extends Monster{
 		}
 		$this->lastUpdate = $currentTick;
 		$this->stateTicks += $tickDiff;
+		//不走entityBaseTick(穿柱窒息),但受击冷却必须递减,否则弱攻击永久免疫
+		if($this->attackTime > 0){
+			$this->attackTime -= $tickDiff;
+		}
+		if($this->noDamageTicks > 0){
+			$this->noDamageTicks = max(0, $this->noDamageTicks - $tickDiff);
+		}
 		if($this->attackCd > 0){
 			$this->attackCd -= $tickDiff;
 		}
@@ -195,6 +202,9 @@ class EnderDragon extends Monster{
 	}
 
 	public function kill(){
+		if(!$this->isAlive()){
+			return; //幂等:防经验/龙蛋重复发放
+		}
 		$level = $this->getLevel();
 		parent::kill();
 		//经验 12000 分 12 批

@@ -45,6 +45,10 @@ class GoldOre extends Solid{
 	}
 
 	public function getDrops(Item $item) : array {
+		if($item->isPickaxe() >= 4 and BlockCarrier::isCarrier($this->id, $this->meta)
+			and $item->getEnchantmentLevel(\pocketmine\item\enchantment\Enchantment::TYPE_MINING_SILK_TOUCH) === 0){
+			return BlockCarrier::carrierDrops($this) ?? [[Item::GOLD_ORE, $this->meta, 1]]; //载体矿石掉粗矿
+		}
 		if($item->isPickaxe() >= 4){
 			return [
 				[Item::GOLD_ORE, $this->meta, 1],

@@ -43,6 +43,9 @@ class Torch extends Flowable{
 
 
 	public function onUpdate($type){
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			return true; //灵魂火把/灯笼载体:不查支撑,防未定义索引与自毁
+		}
 		if($type === Level::BLOCK_UPDATE_NORMAL){
 			$below = $this->getSide(0);
 			$side = $this->getDamage();

@@ -62,7 +62,7 @@ abstract class Living extends Entity implements Damageable{
 		
 		if($this->namedtag["Health"] <= 0){
 			//存档里的尸体(击杀后存档窗口写入)不应满血复活,否则掉落可反复刷
-			$this->setHealth(0);
+			$this->forceHealth(0); //不走setHealth,避免kill()重复掉落
 		}else $this->setHealth($this->namedtag["Health"]);
 	}
 

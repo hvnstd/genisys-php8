@@ -230,7 +230,13 @@ class Villager extends Creature implements NPC, Ageable{
 			$this->saveTradeState();
 			return false;
 		}
-		if((int)$state["lastRestock"] > 0 and $time - (int)$state["lastRestock"] < 6000){
+		if((int)$state["lastRestock"] <= 0){
+			$state["lastRestock"] = $time; //首次交易起算冷却,防立即补货多用一次
+			$this->tradeState = $state;
+			$this->saveTradeState();
+			return false;
+		}
+		if($time - (int)$state["lastRestock"] < 6000){
 			$this->saveTradeState();
 			return false;
 		}

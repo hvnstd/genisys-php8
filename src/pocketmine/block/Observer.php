@@ -49,7 +49,8 @@ class Observer extends RedstoneSource{
 	}
 
 	public function getFacing() : int{
-		return $this->meta & 0x7;
+		$f = $this->meta & 0x7;
+		return $f <= 5 ? $f : Vector3::SIDE_NORTH;
 	}
 
 	public function isPulsing() : bool{
@@ -68,6 +69,18 @@ class Observer extends RedstoneSource{
 			return true;
 		}
 		return $from->equals($this->getSide(Vector3::getOppositeSide($this->getFacing())));
+	}
+
+	public function activate(array $ignore = []){
+		if($this->canCalc() and $this->isPulsing()){
+			$this->activateBlock($this->getSide(Vector3::getOppositeSide($this->getFacing())));
+		}
+	}
+
+	public function deactivate(array $ignore = []){
+		if($this->canCalc()){
+			$this->deactivateBlock($this->getSide(Vector3::getOppositeSide($this->getFacing())));
+		}
 	}
 
 	public function place(Item $item, Block $block, Block $target, $face, $fx, $fy, $fz, ?Player $player = null){
@@ -121,6 +134,11 @@ class Observer extends RedstoneSource{
 			return Level::BLOCK_UPDATE_SCHEDULED;
 		}
 		if($type === Level::BLOCK_UPDATE_NORMAL and $this->canCalc()){
+			if($this->isPulsing() and $this->getLevel()->getBlockTempData($this) === null){
+				//脉冲中卸载/重启:关断调度丢失,补排防恒输出15卡死
+				$this->getLevel()->setBlockTempData($this, "observer_off");
+				$this->getLevel()->scheduleUpdate($this, 2);
+			}
 			$state = $this->frontState();
 			$hash = $this->hash();
 			if(!isset(self::$lastSeen[$hash])){

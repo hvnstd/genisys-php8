@@ -125,8 +125,8 @@ abstract class AbstractHorse extends Animal implements Tameable, Rideable{
 			$old = $this->getArmorId();
 			$this->namedtag->Armor = new IntTag("Armor", $itemId);
 			$this->consumeHeld($player, $item);
-			if($old !== 0){
-				$this->getLevel()->dropItem($this, ItemItem::get($old, 0, 1));
+			if($old !== 0 and $player->isSurvival()){
+				$this->getLevel()->dropItem($this, ItemItem::get($old, 0, 1)); //创造换铠不刷旧铠
 			}
 			$player->sendMessage("§a装上马铠");
 			return true;
@@ -152,7 +152,9 @@ abstract class AbstractHorse extends Animal implements Tameable, Rideable{
 	private function consumeHeld(Player $player, ItemItem $item){
 		if($player->isSurvival()){
 			$count = $item->getCount() - 1;
-			$player->getInventory()->setItemInHand($count > 0 ? ItemItem::get($item->getId(), $item->getDamage(), $count) : ItemItem::get(ItemItem::AIR, 0, 1));
+			$remain = clone $item; //保留附魔/NBT
+			$remain->setCount(max(0, $count));
+			$player->getInventory()->setItemInHand($count > 0 ? $remain : ItemItem::get(ItemItem::AIR, 0, 1));
 		}
 	}
 
@@ -163,6 +165,7 @@ abstract class AbstractHorse extends Animal implements Tameable, Rideable{
 	public function attack($damage, EntityDamageEvent $source){
 		//铁马铠减伤约 20%(原版 5 点护甲的简化)
 		if($this->getArmorId() === ItemItem::IRON_HORSE_ARMOR){
+			$source->setDamage(0.8, 99); //写回事件modifier,结算走getFinalDamage
 			$damage = $damage * 0.8;
 		}
 		return parent::attack($damage, $source);

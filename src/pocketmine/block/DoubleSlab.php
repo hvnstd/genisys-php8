@@ -55,6 +55,9 @@ class DoubleSlab extends Solid{
 	}
 
 	public function getDrops(Item $item) : array {
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			return [[$this->id, $this->meta, 1]]; //载体台阶(如红树43:10)只掉1个自身,防翻倍
+		}
 		if($item->isPickaxe() >= 1){
 			return [
 				[Item::SLAB, $this->meta & 0x07, 2],

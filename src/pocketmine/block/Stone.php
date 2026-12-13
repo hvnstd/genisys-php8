@@ -76,8 +76,9 @@ class Stone extends Solid{
 			if($item->isPickaxe() < Tool::TIER_WOODEN){
 				return [];
 			}
-			if($this->meta === 7 and $item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) === 0){
-				return [[Item::STONE, 8, 1]];
+			if($this->meta === 7){
+				return $item->getEnchantmentLevel(Enchantment::TYPE_MINING_SILK_TOUCH) > 0
+					? [[Item::STONE, 7, 1]] : [[Item::STONE, 8, 1]]; //精准掉深板岩本体
 			}
 			return BlockCarrier::carrierDrops($this) ?? [[Item::STONE, $this->meta, 1]];
 		}

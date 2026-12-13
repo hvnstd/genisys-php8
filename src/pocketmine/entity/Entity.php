@@ -753,7 +753,18 @@ abstract class Entity extends Location implements Metadatable{
 	 * @param int $amount
 	 */
 	public function setMaxHealth($amount){
+		$wasFull = $this->health >= $this->maxHealth;
 		$this->maxHealth = (int)$amount;
+		if($wasFull){
+			$this->health = $this->maxHealth; //满血实体改上限后保持满血(子类init顺序不一)
+		}elseif($this->health > $this->maxHealth){
+			$this->health = $this->maxHealth;
+		}
+	}
+
+	/** 直接置血量,不触发kill/掉落(存档尸体恢复用) */
+	protected function forceHealth($amount){
+		$this->health = (int)$amount;
 	}
 
 	public function canCollideWith(Entity $entity){

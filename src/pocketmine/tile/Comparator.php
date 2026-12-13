@@ -29,7 +29,7 @@ class Comparator extends Spawnable{
 	}
 
 	public function getOutputSignal() : int{
-		return isset($this->namedtag->OutputSignal) ? max(0, min(15, (int) $this->namedtag->OutputSignal)) : 0;
+		return isset($this->namedtag->OutputSignal) ? max(0, min(15, (int) $this->namedtag->OutputSignal->getValue())) : 0;
 	}
 
 	public function setOutputSignal(int $signal){

@@ -176,7 +176,7 @@ class RaidAI{
 			return;
 		}
 		$speed = 1.6;
-		$chunk = $zo->getLevel()->getChunk(((int) $zo->getX()) >> 4, ((int) $zo->getZ()) >> 4, true);
+		$chunk = $zo->getLevel()->getChunk(((int) floor($zo->getX())) >> 4, ((int) floor($zo->getZ())) >> 4, true);
 		if($chunk === null){
 			return;
 		}
@@ -358,7 +358,7 @@ class RaidAI{
 	// ---------- 袭击事件 ----------
 
 	private function spawnMob($level, $name, $x, $y, $z){
-		$chunk = $level->getChunk(((int) $x) >> 4, ((int) $z) >> 4, true);
+		$chunk = $level->getChunk(((int) floor($x)) >> 4, ((int) floor($z)) >> 4, true);
 		if($chunk === null){
 			return null;
 		}

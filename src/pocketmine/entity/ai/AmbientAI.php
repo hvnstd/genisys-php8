@@ -180,7 +180,7 @@ class AmbientAI{
 		}
 		$st["cd"] = 100; //约 5 秒一发
 		$level = $zo->getLevel();
-		$chunk = $level->getChunk(((int) $zo->getX()) >> 4, ((int) $zo->getZ()) >> 4, true);
+		$chunk = $level->getChunk(((int) floor($zo->getX())) >> 4, ((int) floor($zo->getZ())) >> 4, true);
 		if($chunk === null){
 			return;
 		}

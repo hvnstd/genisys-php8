@@ -198,7 +198,7 @@ class WitchAI{
 		$motionY = $dy / $horizontal * $speed + $horizontal * 0.035;
 
 		$level = $zo->getLevel();
-		$chunk = $level->getChunk(((int) $zo->getX()) >> 4, ((int) $zo->getZ()) >> 4, true);
+		$chunk = $level->getChunk(((int) floor($zo->getX())) >> 4, ((int) floor($zo->getZ())) >> 4, true);
 		if($chunk === null){
 			return;
 		}

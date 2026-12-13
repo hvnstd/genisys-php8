@@ -58,6 +58,9 @@ class DoubleWoodSlab extends Solid{
 	}
 
 	public function getDrops(Item $item) : array {
+		if(BlockCarrier::isCarrier($this->id, $this->meta)){
+			return [[$this->id, $this->meta, 1]]; //载体台阶(泥砖157:7)只掉1个自身
+		}
 		return [
 			[Item::WOOD_SLAB, $this->meta & 0x07, 2],
 		];

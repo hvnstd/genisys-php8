@@ -213,7 +213,10 @@ class AIHolder{
 	}
 
 	public function getZombie(Position $pos, $maxHealth = 20, $health = 20){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$nbt = $this->getNBT();
 		$zo = new Zombie($chunk, $nbt);
 		$zo->setPosition($pos);
@@ -229,7 +232,10 @@ class AIHolder{
 	 *                            出生一只苦力怕在某坐标
 	 */
 	public function spawnCreeper(Position $pos, $maxHealth = 20, $health = 20){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$nbt = $this->getNBT();
 		$zo = new Creeper($chunk, $nbt);
 		$zo->setPosition($pos);
@@ -246,7 +252,10 @@ class AIHolder{
 	 *                            出生一只骷髅弓箭手在某坐标
 	 */
 	public function spawnSkeleton(Position $pos, $maxHealth = 20, $health = 20){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$nbt = $this->getNBT();
 		$zo = new Skeleton($chunk, $nbt);
 		$zo->setPosition($pos);
@@ -257,7 +266,10 @@ class AIHolder{
 	}
 
 	public function spawnWitch(Position $pos, $maxHealth = 26, $health = 26){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$nbt = $this->getNBT();
 		$zo = new Witch($chunk, $nbt);
 		$zo->setPosition($pos);
@@ -267,7 +279,10 @@ class AIHolder{
 	}
 
 	public function spawnWitherSkeleton(Position $pos, $maxHealth = 20, $health = 20){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$nbt = $this->getNBT();
 		$zo = new WitherSkeleton($chunk, $nbt);
 		$zo->setPosition($pos);
@@ -277,7 +292,10 @@ class AIHolder{
 	}
 
 	public function spawnStray(Position $pos, $maxHealth = 20, $health = 20){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$nbt = $this->getNBT();
 		$zo = new Stray($chunk, $nbt);
 		$zo->setPosition($pos);
@@ -287,7 +305,10 @@ class AIHolder{
 	}
 
 	public function spawnHusk(Position $pos, $maxHealth = 20, $health = 20){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$nbt = $this->getNBT();
 		$zo = new Husk($chunk, $nbt);
 		$zo->setPosition($pos);
@@ -298,7 +319,7 @@ class AIHolder{
 
 	/** 通用生成:按类名在坐标生成实体(实体第二批共用) */
 	public function spawnEntityClass($class, Position $pos, $maxHealth = null){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
 		if($chunk === null){
 			return null;
 		}
@@ -331,35 +352,50 @@ class AIHolder{
 	}
 
 	public function spawnPiglin(Position $pos){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$zo = new Piglin($chunk, $this->getNBT());
 		$zo->setPosition($pos);
 		$zo->spawnToAll();
 	}
 
 	public function spawnPiglinBrute(Position $pos){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$zo = new PiglinBrute($chunk, $this->getNBT());
 		$zo->setPosition($pos);
 		$zo->spawnToAll();
 	}
 
 	public function spawnHoglin(Position $pos){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$zo = new Hoglin($chunk, $this->getNBT());
 		$zo->setPosition($pos);
 		$zo->spawnToAll();
 	}
 
 	public function spawnStrider(Position $pos){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$zo = new Strider($chunk, $this->getNBT());
 		$zo->setPosition($pos);
 		$zo->spawnToAll();
 	}
 
 	public function spawnWither(Position $pos){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$zo = new Wither($chunk, $this->getNBT());
 		$zo->setPosition($pos);
 		$zo->spawnToAll();
@@ -367,7 +403,7 @@ class AIHolder{
 
 	/** 通用生成(实体第三批等):按类名短名创建,血量用类内 initEntity 默认 */
 	public function spawnAmbient($className, Position $pos){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
 		if($chunk === null){
 			return;
 		}
@@ -387,7 +423,10 @@ class AIHolder{
 	 * @return Cow
 	 */
 	public function getCow(Position $pos, $maxHealth = 20, $health = 20){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$nbt = $this->getNBT();
 		$zo = new Cow($chunk, $nbt);
 		$zo->setPosition($pos);
@@ -408,7 +447,10 @@ class AIHolder{
 	 *                            出生一只豬在某坐标
 	 */
 	public function spawnPig(Position $pos, $maxHealth = 20, $health = 20){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$nbt = $this->getNBT();
 		$zo = new Pig($chunk, $nbt);
 		$zo->setPosition($pos);
@@ -425,7 +467,10 @@ class AIHolder{
 	 *                            出生一只羊在某坐标
 	 */
 	public function spawnSheep(Position $pos, $maxHealth = 20, $health = 20){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$nbt = $this->getNBT();
 		$zo = new Sheep($chunk, $nbt);
 		$zo->setPosition($pos);
@@ -442,7 +487,10 @@ class AIHolder{
 	 *                            出生一只雞在某坐标
 	 */
 	public function spawnChicken(Position $pos, $maxHealth = 20, $health = 20){
-		$chunk = $pos->level->getChunk($pos->x >> 4, $pos->z >> 4, false);
+		$chunk = $pos->level->getChunk(((int) floor($pos->x)) >> 4, ((int) floor($pos->z)) >> 4, false);
+		if($chunk === null){
+			return; //未加载区块不生成,防TypeError
+		}
 		$nbt = $this->getNBT();
 		$zo = new Chicken($chunk, $nbt);
 		$zo->setPosition($pos);

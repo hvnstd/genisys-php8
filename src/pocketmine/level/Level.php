@@ -1678,6 +1678,9 @@ class Level implements ChunkManager, Metadatable{
 	 */
 	public function useBreakOn(Vector3 $vector, ?Item &$item = null, ?Player $player = null, $createParticles = false){
 		$target = $this->getBlock($vector);
+		if($player !== null and \pocketmine\network\java\JavaSession::isContainerLockedByJava((int) $target->x, (int) $target->y, (int) $target->z)){
+			return false; //Java占用容器期间禁止PE破坏,防潜影盒/箱子复制
+		}
 
 		if($item === null){
 			$item = Item::get(Item::AIR, 0, 0);

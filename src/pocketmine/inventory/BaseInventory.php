@@ -145,6 +145,10 @@ abstract class BaseInventory implements Inventory{
 		}
 
 		$holder = $this->getHolder();
+		if($item->getId() === Item::SHULKER_BOX and $holder instanceof \pocketmine\tile\Chest
+			and \pocketmine\item\ShulkerBox::tileColor($holder) !== null){
+			return false; //潜影盒禁止嵌套(原版规则)
+		}
 		if($holder instanceof Entity){
 			Server::getInstance()->getPluginManager()->callEvent($ev = new EntityInventoryChangeEvent($holder, $this->getItem($index), $item, $index));
 			if($ev->isCancelled()){

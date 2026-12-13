@@ -1616,7 +1616,7 @@ class Player extends Human implements CommandSender, InventoryHolder, ChunkLoade
 				continue;
 			}
 
-			if($entity instanceof Arrow and $entity->hadCollision){
+			if($entity instanceof Arrow and $entity->hadCollision and ($entity->shootingEntity === null or $entity->shootingEntity instanceof Player)){ //怪物箭不可拾取防刷箭
 				$item = Item::get(Item::ARROW, 0, 1);
 				if($this->isSurvival() and !$this->inventory->canAddItem($item)){
 					continue;

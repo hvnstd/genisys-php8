@@ -201,6 +201,16 @@ class Explosion{
 		$air = Item::get(Item::AIR);
 
 		foreach($this->affectedBlocks as $block){
+			$preTile = $this->level->getTile($block);
+			$shulkerColor = $preTile instanceof \pocketmine\tile\Chest ? \pocketmine\item\ShulkerBox::tileColor($preTile) : null;
+			if($shulkerColor !== null){
+				//潜影盒爆炸整盒掉落保内容,不洒落不变普通箱子
+				$this->level->dropItem($block->add(0.5, 0.5, 0.5), \pocketmine\item\ShulkerBox::packFromTile($preTile, $shulkerColor));
+				$preTile->close();
+				$this->level->setBlockIdAt($block->x, $block->y, $block->z, 0);
+				$this->level->setBlockDataAt($block->x, $block->y, $block->z, 0);
+				continue;
+			}
 			if($block->getId() === Block::TNT){
 				$mot = (new Random())->nextSignedFloat() * M_PI * 2;
 				$tnt = Entity::createEntity("PrimedTNT", $this->level->getChunk($block->x >> 4, $block->z >> 4), new CompoundTag("", [

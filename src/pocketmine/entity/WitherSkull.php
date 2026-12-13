@@ -25,6 +25,18 @@ class WitherSkull extends Projectile{
 		return "WitherSkull";
 	}
 
+	public function onUpdate($currentTick){
+		if($this->closed){
+			return false;
+		}
+		$hasUpdate = parent::onUpdate($currentTick);
+		if($this->age > 600 or $this->hadCollision){
+			$this->kill(); //防落地头颅实体泄漏
+			$hasUpdate = true;
+		}
+		return $hasUpdate;
+	}
+
 	protected function initEntity(){
 		parent::initEntity();
 		$this->hitEffectId = Effect::WITHER;

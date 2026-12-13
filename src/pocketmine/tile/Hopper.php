@@ -47,7 +47,7 @@ class Hopper extends Spawnable implements \pocketmine\inventory\InventoryHolder,
 		for($i = 0; $i < $this->getSize(); ++$i){
 			$this->inventory->setItem($i, $this->getItem($i));
 		}
-		$this->transferCooldown = isset($this->namedtag->TransferCooldown) ? (int) $this->namedtag->TransferCooldown : 0;
+		$this->transferCooldown = isset($this->namedtag->TransferCooldown) ? (int) $this->namedtag->TransferCooldown->getValue() : 0;
 		$this->scheduleUpdate();
 	}
 
@@ -144,6 +144,17 @@ class Hopper extends Spawnable implements \pocketmine\inventory\InventoryHolder,
 
 	public function onUpdate(){
 		if($this->closed){
+			return false;
+		}
+		if(!$this->getBlock() instanceof \pocketmine\block\Hopper){
+			//孤儿tile(方块被覆盖):掉内容自关,防隐形库存继续吸物
+			for($i = 0; $i < $this->getSize(); ++$i){
+				$item = $this->inventory->getItem($i);
+				if($item->getId() !== Item::AIR and $item->getCount() > 0){
+					$this->getLevel()->dropItem(new \pocketmine\math\Vector3($this->x + 0.5, $this->y + 0.5, $this->z + 0.5), $item);
+				}
+			}
+			$this->close();
 			return false;
 		}
 		$this->timings->startTiming();

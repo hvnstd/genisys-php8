@@ -80,7 +80,7 @@ class ZombieAI{
 		//$this->getLogger()->info("僵尸数量：".count($this->plugin->zombie));
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
 			foreach ($level->getEntities() as $zo){
-				if($zo::NETWORK_ID == Zombie::NETWORK_ID or $zo::NETWORK_ID == PigZombie::NETWORK_ID){
+				if(($zo::NETWORK_ID == Zombie::NETWORK_ID or $zo::NETWORK_ID == PigZombie::NETWORK_ID) and !($zo instanceof \pocketmine\entity\Piglin or $zo instanceof \pocketmine\entity\PiglinBrute)){ //猪灵自有NetherAI
 					if ($this->AIHolder->willMove($zo)) {
 						if (!isset($this->AIHolder->zombie[$zo->getId()])){
 							$this->AIHolder->zombie[$zo->getId()] = array(
@@ -249,7 +249,7 @@ class ZombieAI{
 	public function ZombieHateWalk() {
 		foreach ($this->AIHolder->getServer()->getLevels () as $level) {
 			foreach ($level->getEntities() as $zo) {
-				if ($zo::NETWORK_ID == Zombie::NETWORK_ID or $zo::NETWORK_ID == PigZombie::NETWORK_ID) {
+				if (($zo::NETWORK_ID == Zombie::NETWORK_ID or $zo::NETWORK_ID == PigZombie::NETWORK_ID) and !($zo instanceof \pocketmine\entity\Piglin or $zo instanceof \pocketmine\entity\PiglinBrute)) {
 					if (isset($this->AIHolder->zombie[$zo->getId()])) {
 						$zom = &$this->AIHolder->zombie[$zo->getId()];
 						//$zom['yup'] = $zom['yup'] - 1;
@@ -401,7 +401,7 @@ $xxx =0;$zzz=0;
 	public function ZombieRandomWalk() {
 		foreach ($this->AIHolder->getServer()->getLevels() as $level) {
 			foreach ($level->getEntities() as $zo) {
-				if ($zo::NETWORK_ID == Zombie::NETWORK_ID or $zo::NETWORK_ID == PigZombie::NETWORK_ID) {
+				if (($zo::NETWORK_ID == Zombie::NETWORK_ID or $zo::NETWORK_ID == PigZombie::NETWORK_ID) and !($zo instanceof \pocketmine\entity\Piglin or $zo instanceof \pocketmine\entity\PiglinBrute)) {
 					if (isset($this->AIHolder->zombie[$zo->getId()])) {
 						$zom = &$this->AIHolder->zombie[$zo->getId()];
 						if ($zom['canAttack'] != 0) {

@@ -100,6 +100,9 @@ class Sapling extends Flowable{
 				return Level::BLOCK_UPDATE_NORMAL;
 			}
 		}elseif($type === Level::BLOCK_UPDATE_RANDOM){ //Growth
+			if(($this->meta & 0x07) >= 6){
+				return Level::BLOCK_UPDATE_RANDOM; //载体繁殖体/杜鹃不长成橡树
+			}
 			if(mt_rand(1, 7) === 1){
 				if(($this->meta & 0x08) === 0x08){
 					Tree::growTree($this->getLevel(), $this->x, $this->y, $this->z, new Random(mt_rand()), $this->meta & 0x07);
