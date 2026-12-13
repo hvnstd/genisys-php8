@@ -31,14 +31,14 @@ namespace pocketmine\utils{
 	class Utils{
 		public static function getOS(){ return "linux"; }
 	}
-	class MainLogger{
-		public function setConsoleCallback($callback){}
-	}
 }
 
 namespace{
 	if(in_array("--child", $argv ?? [], true)){
-		require __DIR__ . "/../src/pocketmine/compat/pthreads-shim.php";
+		require __DIR__ . "/../src/pocketmine/compat/" . (extension_loaded("pmmpthread") ? "pmmpthread-adapter.php" : "pthreads-shim.php");
+		//真实 MainLogger 是 ThreadSafe 派生;stub 必须同样 extends Threaded,
+		//否则真线程下存入 CommandReader 属性抛 NonThreadSafeValueError
+		eval('namespace pocketmine\\utils; class MainLogger extends \\Threaded{ public function setConsoleCallback($c){} }');
 		require __DIR__ . "/../src/pocketmine/Thread.php";
 		require __DIR__ . "/../src/pocketmine/command/CommandReader.php";
 

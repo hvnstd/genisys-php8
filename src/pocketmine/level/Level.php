@@ -2529,6 +2529,30 @@ class Level implements ChunkManager, Metadatable{
 		}
 	}
 
+	/**
+	 * 异步生成/填充/光照任务失败收口(state=false/crash/取消):
+	 * 清掉队列与 3x3 填充锁和快照,允许后续请求重新排队。
+	 * 旧路径失败只重注册生成器不清队列,generateChunk/populateChunk
+	 * 对已在队列的区块 no-op,该区块永久加载不出来。
+	 */
+	public function chunkAsyncFailed($x, $z){
+		$index = Level::chunkHash($x, $z);
+		if(isset($this->chunkPopulationQueue[$index])){
+			for($xx = -1; $xx <= 1; ++$xx){
+				for($zz = -1; $zz <= 1; ++$zz){
+					unset($this->chunkPopulationLock[Level::chunkHash($x + $xx, $z + $zz)]);
+					unset($this->chunkAsyncSnapshot[Level::chunkHash($x + $xx, $z + $zz)]);
+					unset($this->chunkAsyncModified[Level::chunkHash($x + $xx, $z + $zz)]);
+				}
+			}
+		}
+		unset($this->chunkPopulationQueue[$index]);
+		unset($this->chunkGenerationQueue[$index]);
+		unset($this->chunkPopulationLock[$index]);
+		unset($this->chunkAsyncSnapshot[$index]);
+		unset($this->chunkAsyncModified[$index]);
+	}
+
 	public function generateChunkCallback($x, $z, FullChunk $chunk){
 		Timings::$generationCallbackTimer->startTiming();
 		$index = Level::chunkHash($x, $z);

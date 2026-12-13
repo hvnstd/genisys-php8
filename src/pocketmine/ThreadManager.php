@@ -72,6 +72,13 @@ class ThreadManager{
 	 * @return Worker[]|Thread[]
 	 */
 	public function getAll(){
+		//自然终止的线程(RCON bind 失败/ServerKiller 跑完)不自动 remove,
+		//枚举时过滤并清掉,防死引用积累、关机对死线程重复 quit
+		foreach($this->threads as $id => $thread){
+			if($thread->isTerminated()){
+				unset($this->threads[$id]);
+			}
+		}
 		return $this->threads;
 	}
 }

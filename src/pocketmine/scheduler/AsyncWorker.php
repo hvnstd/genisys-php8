@@ -21,6 +21,9 @@
 
 namespace pocketmine\scheduler;
 
+use pocketmine\block\Block;
+use pocketmine\item\Item;
+use pocketmine\level\generator\biome\Biome;
 use pocketmine\Worker;
 
 class AsyncWorker extends Worker{
@@ -40,6 +43,19 @@ class AsyncWorker extends Worker{
 
 		global $store;
 		$store = [];
+
+		//每 worker 一次性初始化静态注册表:重生/扩容的新 worker 若只靠
+		//GeneratorRegisterTask 顺带 init,LightPopulationTask/Flat 生成器
+		//会在空表上静默算错光照/物品。init 均幂等;Item 跳过创造列表重建。
+		if(class_exists(Block::class)){
+			Block::init();
+		}
+		if(class_exists(Biome::class)){
+			Biome::init();
+		}
+		if(class_exists(Item::class)){
+			Item::init(false, true);
+		}
 	}
 
 	public function handleException(\Throwable $e){

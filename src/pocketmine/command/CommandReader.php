@@ -31,7 +31,6 @@ class CommandReader extends Thread{
 	/** @var \Threaded */
 	protected $buffer;
 	private $shutdown = false;
-	private $stdin;
 	/** @var MainLogger */
 	private $logger;
 
@@ -95,11 +94,24 @@ class CommandReader extends Thread{
 		}
 	}
 
-	private function readLine(){
+	/** 线程局部半行缓冲(run() 内使用,勿跨线程) */
+	private $threadLineBuffer = "";
+
+	private function readLine($stdin = null){
 		if(!$this->readline){
-			$line = trim(fgets(\STDIN));
-			if($line !== ""){
-				$this->buffer[] = $line;
+			//非阻塞 fread+切行:旧 fgets 在管道半行(无 \n)时阻塞等整行,
+			//shutdown 标志永不复查,quit/join 死锁且 ServerKiller 救不回来
+			$chunk = @fread($stdin, 8192);
+			if($chunk === false or $chunk === ""){
+				return;
+			}
+			$this->threadLineBuffer .= $chunk;
+			while(($pos = strpos($this->threadLineBuffer, "\n")) !== false){
+				$line = trim(substr($this->threadLineBuffer, 0, $pos));
+				$this->threadLineBuffer = substr($this->threadLineBuffer, $pos + 1);
+				if($line !== ""){
+					$this->buffer[] = $line;
+				}
 			}
 		}else{
 			readline_callback_read_char();
@@ -263,17 +275,33 @@ class CommandReader extends Thread{
 
 		//Windows 不走这里:控制台读取由 ConsoleReaderChildProcessDaemon 的子进程负责,
 		//构造时已经不再启动本线程(见 __construct)。
+		//pmmpthread 子线程里 STDIN 常量未定义(CLI SAPI 常量不随 INHERIT_CONSTANTS
+		//继承,实测 Undefined constant 直接杀死本线程、命令永不消费),
+		//必须用线程局部 php://stdin 句柄。
+		$stdin = fopen("php://stdin", "r");
+		if($stdin === false){
+			return;
+		}
+		if(!$this->readline){
+			@stream_set_blocking($stdin, false);
+		}
 		while(!$this->shutdown){
-			$r = [\STDIN];
+			$r = [$stdin];
 			$w = null;
 			$e = null;
 			if(@stream_select($r, $w, $e, 0, 200000) > 0){
-				if(feof(\STDIN)){
+				$this->readLine($stdin);
+				if(feof($stdin)){
+					$line = trim($this->threadLineBuffer);
+					$this->threadLineBuffer = "";
+					if($line !== ""){
+						$this->buffer[] = $line;
+					}
 					break;
 				}
-				$this->readLine();
 			}
 		}
+		fclose($stdin);
 
 		if($this->readline){
 			$this->logger->setConsoleCallback(null);

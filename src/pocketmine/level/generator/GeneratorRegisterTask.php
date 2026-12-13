@@ -22,6 +22,7 @@
 namespace pocketmine\level\generator;
 
 use pocketmine\block\Block;
+use pocketmine\item\Item;
 
 use pocketmine\level\generator\biome\Biome;
 use pocketmine\level\Level;
@@ -48,6 +49,7 @@ class GeneratorRegisterTask extends AsyncTask{
 
 	public function onRun(){
 		Block::init();
+		Item::init(false, true); //Flat 生成器在 worker 用 Item::fromString,表为空会 Warning+丢物品类;创造列表 worker 不需要
 		Biome::init();
 		$manager = new SimpleChunkManager($this->seed, $this->waterHeight);
 		$this->saveToThreadStore("generation.level{$this->levelId}.manager", $manager);

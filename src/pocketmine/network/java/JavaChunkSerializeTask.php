@@ -77,34 +77,16 @@ class JavaChunkSerializeTask extends AsyncTask{
 		JavaChunkCache::complete($this->cacheKey, $this->fingerprint, $this->resultBytes);
 	}
 
+	public function onFailure(Server $server){
+		//crash/取消时也要释放 waiter,否则 pending 挂到超时 sweep
+		JavaChunkCache::complete($this->cacheKey, $this->fingerprint, null);
+	}
+
 	/**
-	 * worker 里 JavaBlockMap 静态表是空的(每线程一份),init() 又依赖
-	 * Server::getInstance()->getFilePath() 定位 blocks.json/items.json;
-	 * worker 线程没有 Server 实例(getInstance 返回类型声明会直接 TypeError)。
-	 * 处理:主线程/shim 下实例存在则直接 init;worker 下反射造一个只带
-	 * filePath 的 Server 壳塞进静态 instance,再走正常 init 加载资源。
-	 * 壳只在本 worker 线程内可见,init 后 JavaBlockMap::$initialized 为真,
-	 * 后续任务零成本。长远更干净的做法是给 JavaBlockMap 加 initFromPath(),
-	 * 但该文件不在本包修改范围内,先用此法并在此注明。
+	 * worker 里 JavaBlockMap 静态表是空的(每线程一份),用主线程传入的
+	 * 根路径显式初始化,不再反射造 Server 壳污染 worker 的静态 instance。
 	 */
 	private function ensureBlockMapInitialized(){
-		try{
-			$server = Server::getInstance();
-			if($server->getFilePath() !== null and $server->getFilePath() !== ""){
-				JavaBlockMap::init();
-				return;
-			}
-		}catch(\Throwable $e){
-			//worker 线程:无 Server 实例,走下面的壳
-		}
-		$class = new \ReflectionClass(Server::class);
-		$stub = $class->newInstanceWithoutConstructor();
-		$filePath = $class->getProperty("filePath");
-		$filePath->setAccessible(true);
-		$filePath->setValue($stub, $this->resourceBasePath);
-		$instance = $class->getProperty("instance");
-		$instance->setAccessible(true);
-		$instance->setValue(null, $stub);
-		JavaBlockMap::init();
+		JavaBlockMap::initFromPath($this->resourceBasePath);
 	}
 }

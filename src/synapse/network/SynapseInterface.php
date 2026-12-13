@@ -56,7 +56,7 @@ class SynapseInterface{
 	}
 
 	public function shutdown(){
-		$this->client->shutdown();
+		$this->client->quit(); //置标志 + join 回收,不只置标志
 	}
 
 	public function putPacket(DataPacket $pk){
@@ -67,7 +67,9 @@ class SynapseInterface{
 	}
 
 	public function process(){
-		while(strlen($buffer = $this->client->readThreadToMainPacket()) > 0){
+		$handled = 0;
+		while($handled < 1000 and ($buffer = $this->client->readThreadToMainPacket()) !== null and $buffer !== ""){
+			++$handled; //每 tick 上限防洪泛饿死主线程;null 判定防 strlen(null) 弃用警告
 			$this->handlePacket($buffer);
 		}
 		if($this->client->isNeedAuth()){

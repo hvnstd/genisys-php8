@@ -22,14 +22,14 @@
  * 支持 0.14 实际用到的子集:yaml_parse / yaml_parse_file / yaml_emit / yaml_emit_file
  */
 
-define("YAML_ANY_ENCODING", 0);
+if(!defined("YAML_ANY_ENCODING")) define("YAML_ANY_ENCODING", 0);
 define("YAML_UTF8_ENCODING", 1);
 define("YAML_UTF16LE_ENCODING", 2);
 define("YAML_UTF16BE_ENCODING", 3);
-define("YAML_ANY_BREAK", 0);
-define("YAML_CR_BREAK", 1);
-define("YAML_LN_BREAK", 2);
-define("YAML_CRLN_BREAK", 3);
+if(!defined("YAML_ANY_BREAK")) define("YAML_ANY_BREAK", 0);
+if(!defined("YAML_CR_BREAK")) define("YAML_CR_BREAK", 1);
+if(!defined("YAML_LN_BREAK")) define("YAML_LN_BREAK", 2);
+if(!defined("YAML_CRLN_BREAK")) define("YAML_CRLN_BREAK", 3);
 
 require_once __DIR__ . "/Spyc.php";
 
@@ -94,6 +94,7 @@ function __shim_yaml_top_scalar($input){
 	return [true, $value];
 }
 
+if(!function_exists("yaml_parse")){
 function yaml_parse($input, $pos = 0, $ndocs = null, $callbacks = null){
 	try{
 		list($isScalar, $scalar) = __shim_yaml_top_scalar($input);
@@ -105,7 +106,10 @@ function yaml_parse($input, $pos = 0, $ndocs = null, $callbacks = null){
 		return false;
 	}
 }
+}
 
+
+if(!function_exists("yaml_parse_file")){
 function yaml_parse_file($filename, $pos = 0, $ndocs = null, $callbacks = null){
 	try{
 		$input = @file_get_contents($filename);
@@ -121,6 +125,8 @@ function yaml_parse_file($filename, $pos = 0, $ndocs = null, $callbacks = null){
 		return false;
 	}
 }
+}
+
 
 function __shim_yaml_scalar($v){
 	if($v === null) return "~";
@@ -177,10 +183,16 @@ function __shim_yaml_dump($data, $indent = 0){
 	return implode("\n", $lines);
 }
 
+if(!function_exists("yaml_emit")){
 function yaml_emit($data, $encoding = YAML_UTF8_ENCODING, $linebreak = YAML_ANY_BREAK, $callbacks = null){
 	return __shim_yaml_dump($data) . "\n";
 }
+}
 
+
+if(!function_exists("yaml_emit_file")){
 function yaml_emit_file($filename, $data, $encoding = YAML_UTF8_ENCODING, $linebreak = YAML_ANY_BREAK, $callbacks = null){
 	return file_put_contents($filename, yaml_emit($data, $encoding, $linebreak, $callbacks));
 }
+}
+

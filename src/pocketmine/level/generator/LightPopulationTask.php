@@ -22,6 +22,7 @@
 namespace pocketmine\level\generator;
 
 
+use pocketmine\block\Block;
 use pocketmine\level\format\FullChunk;
 
 use pocketmine\level\Level;
@@ -33,16 +34,21 @@ use pocketmine\Server;
 class LightPopulationTask extends AsyncTask{
 
 	public $levelId;
+	public $chunkX;
+	public $chunkZ;
 	public $chunk;
 	public $chunkClass;
 
 	public function __construct(Level $level, FullChunk $chunk){
 		$this->levelId = $level->getId();
+		$this->chunkX = $chunk->getX();
+		$this->chunkZ = $chunk->getZ();
 		$this->chunk = $chunk->toFastBinary();
 		$this->chunkClass = get_class($chunk);
 	}
 
 	public function onRun(){
+		Block::init(); //扩容/重生 worker 静态表为空,populateSkyLight 读 Block::$solid;幂等零成本
 		/** @var FullChunk $chunk */
 		$chunk = $this->chunkClass;
 		$chunk = $chunk::fromFastBinary($this->chunk);
@@ -69,6 +75,13 @@ class LightPopulationTask extends AsyncTask{
 				return;
 			}
 			$level->generateChunkCallback($chunk->getX(), $chunk->getZ(), $chunk);
+		}
+	}
+
+	public function onFailure(Server $server){
+		$level = $server->getLevel($this->levelId);
+		if($level !== null){
+			$level->chunkAsyncFailed($this->chunkX, $this->chunkZ);
 		}
 	}
 }

@@ -58,6 +58,9 @@ class ConsoleReaderChildProcessDaemon{
 	}
 
 	private function prepareSubprocess(){
+		//子进程每次从 seed 起算 token,重启后计数器必须同步重置,
+		//否则新子进程全部输入被当非法输出丢弃
+		$this->commandTokenCounter = $this->commandTokenSeed;
 		//Windows 会把传给子进程的 UTF-8 路径搞坏,先 base64 过一手(PM5 同款 hack)
 		$cmd = [
 			PHP_BINARY,

@@ -60,8 +60,9 @@ class ServerHandler{
         $buffer = chr(RakLib::PACKET_SHUTDOWN);
         $this->server->pushMainToThreadPacket($buffer);
         $this->server->shutdown();
-        $this->server->synchronized(function(){
-            $this->server->wait(20000);
+        $server = $this->server;
+        $server->synchronized(function() use ($server){
+            $server->wait(20000); //显式捕获:synchronized 闭包 $this 绑定语义勿依赖
         });
         $this->server->join();
     }

@@ -48,6 +48,9 @@ class CompressBatchedTask extends AsyncTask{
 	}
 
 	public function onCompletion(Server $server){
+		if(!is_string($this->final) or $this->final === ""){
+			return; //zlib 失败时不广播空 BatchPacket
+		}
 		$server->broadcastPacketsCallback($this->final, unserialize($this->targets));
 	}
 }

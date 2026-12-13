@@ -715,7 +715,7 @@ class Item{
 		return false;
 	}
 
-	public static function init($readFromJson = false){
+	public static function init($readFromJson = false, $skipCreative = false){
 		if(self::$list === null){
 			self::$list = new \SplFixedArray(65536);
 			self::$list[self::SUGARCANE] = Sugarcane::class;
@@ -918,7 +918,9 @@ class Item{
 			}
 		}
 
-		self::initCreativeItems($readFromJson);
+		if(!$skipCreative){
+			self::initCreativeItems($readFromJson);
+		}
 	}
 
 	private static $creative = [];

@@ -43,7 +43,7 @@ abstract class Worker extends \Worker{
 	}
 
 	public function registerClassLoader(){
-		if(!interface_exists("ClassLoader", false)){
+		if(!interface_exists("ClassLoader", false) and defined("\\pocketmine\\PATH")){
 			require(\pocketmine\PATH . "src/spl/ClassLoader.php");
 			require(\pocketmine\PATH . "src/spl/BaseClassLoader.php");
 			require(\pocketmine\PATH . "src/pocketmine/CompatibleClassLoader.php");
@@ -54,13 +54,15 @@ abstract class Worker extends \Worker{
 	}
 
 	public function start(int $options = PTHREADS_INHERIT_ALL) : bool{
-		ThreadManager::getInstance()->add($this);
-
 		if(!$this->isRunning() and !$this->isJoined() and !$this->isTerminated()){
 			if($this->getClassLoader() === null){
 				$this->setClassLoader();
 			}
-			return parent::start($options);
+			$result = parent::start($options);
+			if($result){
+				ThreadManager::getInstance()?->add($this); //启动成功才登记;子线程内单例为 null
+			}
+			return $result;
 		}
 
 		return false;
@@ -72,11 +74,18 @@ abstract class Worker extends \Worker{
 	public function quit(){
 		$this->isKilled = true;
 
-		//pmmpthread 的 Worker 没有 pthreads 3.x 的 shutdown()/unstack(),
-		//旧实现真线程关机时第一步就可能 Error: Call to undefined method。
-		//与 pm5 参考实现(CommonThreadPartsTrait::quit)对齐:notify + join,
-		//等已 stack 的任务跑完、worker 循环退出后再返回。
-		//pmmpthread 的 notify 必须在 synchronized 内调用,否则唤醒可能丢失
+		//pmmpthread 6.3 实测:Worker 自带 shutdown():bool,空闲 worker 停在
+		//pmmpthread_worker_next_task 的 cond_wait 上,notify() 唤不醒它
+		//(旧 notify+join 关机必挂死,gdb 实证主线程卡 join)。
+		//必须走原生 shutdown() 置关机标志,适配层 shutdown 内含 join。
+		if(extension_loaded("pmmpthread")){
+			$current = \pmmp\thread\Thread::getCurrentThread();
+			if($current !== $this){
+				$this->shutdown();
+				ThreadManager::getInstance()?->remove($this);
+				return;
+			}
+		}
 		$this->synchronized(function(){
 			$this->notify();
 		});
@@ -95,7 +104,7 @@ abstract class Worker extends \Worker{
 			$this->join();
 		}
 
-		ThreadManager::getInstance()->remove($this);
+		ThreadManager::getInstance()?->remove($this);
 	}
 
 	public function getThreadName(){

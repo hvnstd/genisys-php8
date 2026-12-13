@@ -52,7 +52,6 @@ class BackupTestServer{
 $ref = new ReflectionClass(WorldBackup::class);
 $backup = $ref->newInstanceWithoutConstructor();
 $prop = $ref->getProperty("server");
-$prop->setAccessible(true);
 $stub = new BackupTestServer();
 $stub->root = $root;
 $prop->setValue($backup, $stub);

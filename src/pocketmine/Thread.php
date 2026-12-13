@@ -42,7 +42,7 @@ abstract class Thread extends \Thread{
 	}
 
 	public function registerClassLoader(){
-		if(!interface_exists("ClassLoader", false)){
+		if(!interface_exists("ClassLoader", false) and defined("\\pocketmine\\PATH")){
 			require(\pocketmine\PATH . "src/spl/ClassLoader.php");
 			require(\pocketmine\PATH . "src/spl/BaseClassLoader.php");
 			require(\pocketmine\PATH . "src/pocketmine/CompatibleClassLoader.php");
@@ -53,13 +53,15 @@ abstract class Thread extends \Thread{
 	}
 
 	public function start(int $options = PTHREADS_INHERIT_ALL) : bool{
-		ThreadManager::getInstance()->add($this);
-
 		if(!$this->isRunning() and !$this->isJoined() and !$this->isTerminated()){
 			if($this->getClassLoader() === null){
 				$this->setClassLoader();
 			}
-			return parent::start($options);
+			$result = parent::start($options);
+			if($result){
+				ThreadManager::getInstance()?->add($this); //启动成功才登记;子线程内单例为 null
+			}
+			return $result;
 		}
 
 		return false;
@@ -88,7 +90,7 @@ abstract class Thread extends \Thread{
 			$this->join();
 		}
 
-		ThreadManager::getInstance()->remove($this);
+		ThreadManager::getInstance()?->remove($this);
 	}
 
 	public function getThreadName(){

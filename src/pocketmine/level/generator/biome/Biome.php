@@ -101,6 +101,9 @@ abstract class Biome{
 	}
 
 	public static function init(){
+		if(count(self::$biomes) > 0){
+			return; //幂等:重复 init 会替换静态表,丢插件 populator 且与旧 selector 脱节
+		}
 		self::register(self::OCEAN, new OceanBiome());
 		self::register(self::PLAINS, new PlainBiome());
 		self::register(self::DESERT, new DesertBiome());

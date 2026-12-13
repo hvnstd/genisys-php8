@@ -26,20 +26,38 @@ use pocketmine\Thread;
 class ServerKiller extends Thread{
 
 	public $time;
+	private $cancelled = false;
 
 	public function __construct($time = 15){
 		$this->time = $time;
 	}
 
 	public function run() : void{
-		$start = time() + 1;
-		$this->synchronized(function(){
-			$this->wait($this->time * 1000000);
-		});
-		if(time() - $start >= $this->time){
+		$deadline = microtime(true) + max(1, (int) $this->time);
+		//wait 循环到截止:单次 wait 被 spurious wakeup/外部 notify 唤醒就退出不再武装
+		while(!$this->cancelled and microtime(true) < $deadline){
+			$remaining = (int) (($deadline - microtime(true)) * 1000000);
+			if($remaining <= 0){
+				break;
+			}
+			$this->synchronized(function() use ($remaining){
+				$this->wait($remaining);
+			});
+		}
+		if(!$this->cancelled and microtime(true) >= $deadline){
 			echo "\nTook too long to stop, server was killed forcefully!\n";
 			@\pocketmine\kill(getmypid());
 		}
+	}
+
+	public function quit(){
+		//看门狗在 quit 循环开始前启动、自身也在 ThreadManager 里:
+		//quit 必须能取消它,否则 join 等满截止时间后它把正常停机强杀
+		$this->cancelled = true;
+		$this->synchronized(function(){
+			$this->notify();
+		});
+		parent::quit();
 	}
 
 	public function getThreadName(){

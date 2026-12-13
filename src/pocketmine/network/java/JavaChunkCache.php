@@ -210,7 +210,7 @@ class JavaChunkCache{
 	}
 
 	/** 超时 pending 按失败完成,触发 waiter 同步回退,防任务丢失永久挂起 */
-	private static function sweepStalePending(){
+	public static function sweepStalePending(){
 		if(count(self::$pendingSince) === 0){
 			return;
 		}

@@ -28,8 +28,8 @@ class FileWriteTask extends AsyncTask{
 	private $flags;
 
 	public function __construct($path, $contents, $flags = 0){
-		$this->path = $path;
-		$this->contents = $contents;
+		$this->path = (string) $path;
+		$this->contents = (string) $contents; //ThreadSafe 属性存数组/对象真线程直接抛
 		$this->flags = (int) $flags;
 	}
 

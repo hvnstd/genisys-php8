@@ -5,7 +5,7 @@
  * - 任务完成只交付一次 onCompletion
  * - onCompletion 抛异常被隔离:任务照常移除、不重复交付、不拖住后续任务
  * - removeTasks 取消未交付任务且不触发 onCompletion
- * 真线程路径(pmmpthread)无环境实测,见报告实测清单。
+ * 真线程路径(pmmpthread)同样可跑:collectUntil 轮询回收。
  */
 
 namespace pocketmine{
@@ -19,6 +19,7 @@ namespace pocketmine{
 		public static function getInstance(){ return self::$instance; }
 		public function getLogger(){ return $this->logger; }
 		public function getLoader(){ return null; }
+		public function getLevels(){ return []; }
 		public static function microSleep($us){ usleep($us); }
 	}
 	class ThreadManager{
@@ -45,7 +46,7 @@ namespace pocketmine\event{
 
 namespace{
 	//namespace 声明必须是文件首条语句,shim 的 require 放进全局 namespace 块
-	require __DIR__ . "/../src/pocketmine/compat/pthreads-shim.php";
+	require __DIR__ . "/../src/pocketmine/compat/" . (extension_loaded("pmmpthread") ? "pmmpthread-adapter.php" : "pthreads-shim.php");
 	require __DIR__ . "/../src/pocketmine/scheduler/AsyncTask.php";
 	require __DIR__ . "/../src/pocketmine/Worker.php";
 	require __DIR__ . "/../src/pocketmine/scheduler/AsyncWorker.php";
@@ -89,6 +90,18 @@ namespace{
 		if(!$cond){ ++$failures; }
 	}
 
+	//真线程下任务异步完成:轮询 collectTasks 直到条件满足或超时
+	function collectUntil($pool, $cond){
+		$deadline = microtime(true) + 10;
+		while(microtime(true) < $deadline){
+			$pool->collectTasks();
+			if($cond()){ return true; }
+			usleep(10000);
+		}
+		$pool->collectTasks();
+		return $cond();
+	}
+
 	$logger = new TestLogger();
 	$server = new Server($logger);
 
@@ -102,7 +115,7 @@ namespace{
 	$t1 = new CountingTask();
 	$t1->setTaskId(1);
 	$pool->submitTask($t1);
-	$pool->collectTasks();
+	collectUntil($pool, function() use ($t1){ return $t1->completions === 1; });
 	$pool->collectTasks();
 	check("task ran once", $t1->runs === 1);
 	check("onCompletion delivered once", $t1->completions === 1);
@@ -117,7 +130,7 @@ namespace{
 	$pool->submitTask($t3);
 	$threw = false;
 	try{
-		$pool->collectTasks();
+		collectUntil($pool, function() use ($t2, $t3){ return $t2->completions === 1 and $t3->completions === 1; });
 		$pool->collectTasks();
 	}catch(\Throwable $e){
 		$threw = true;
@@ -131,10 +144,38 @@ namespace{
 	$t4 = new CountingTask();
 	$t4->setTaskId(4);
 	$pool->submitTask($t4);
+	//真线程下等它真跑完再 removeTasks(未开始就 remove 会被取消走 onFailure)
+	$deadline = microtime(true) + 10;
+	while(!$t4->isFinished() and microtime(true) < $deadline){ usleep(10000); }
 	$pool->removeTasks();
 	check("removeTasks delivers finished result", $t4->completions === 1);
 	$pool->collectTasks();
 	check("no redelivery after removeTasks", $t4->completions === 1);
+
+	//crash 任务走 onFailure 收口,不交付 onCompletion
+	class CrashingTask extends AsyncTask{
+		public $completions = 0;
+		public $failures = 0;
+		public function onRun(){ throw new \RuntimeException("crash"); }
+		public function onCompletion(Server $server){ ++$this->completions; }
+		public function onFailure(Server $server){ ++$this->failures; }
+	}
+	$t5 = new CrashingTask();
+	$t5->setTaskId(5);
+	$pool->submitTask($t5);
+	collectUntil($pool, function() use ($t5){ return $t5->failures === 1; });
+	check("crashed task delivered onFailure once", $t5->failures === 1);
+	check("crashed task no onCompletion", $t5->completions === 0);
+
+	//开始前取消走 onFailure;已完成任务 cancelRun 不丢结果(见 removeTasks 用例)
+	$t6 = new CountingTask();
+	$t6->setTaskId(6);
+	$t6->cancelRun();
+	$pool->submitTask($t6);
+	collectUntil($pool, function() use ($t6){ return $t6->runs === 0 and $t6->isFinished(); });
+	$pool->collectTasks();
+	check("cancelled-before-start never ran", $t6->runs === 0);
+	check("cancelled-before-start no onCompletion", $t6->completions === 0);
 
 	echo $failures === 0 ? "ALL PASSED\n" : "$failures FAILED\n";
 	exit($failures === 0 ? 0 : 1);

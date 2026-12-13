@@ -68,9 +68,11 @@ class RakLibInterface implements ServerInstance, AdvancedSourceInterface{
 		//内网穿透(frps/frpc)下客户端上报的公网端口与服务端本地端口不同,
 		//允许通过 server.properties 的 raklib-port-checking 关闭端口校验(默认关闭)
 		$portCheck = $this->server->getProperty("raklib-port-checking", false);
-		if($portCheck === false or $portCheck === "false" or $portCheck === "off" or $portCheck === 0 or $portCheck === "0"){
-			$this->rakLib->setPortChecking(false);
-		}
+		$portCheck = !($portCheck === false or $portCheck === "false" or $portCheck === "off" or $portCheck === 0 or $portCheck === "0");
+		//无条件经队列下发:true 时旧代码什么都不做、配置不生效;
+		//setPortChecking 在真线程下 shimSessionManager 为 null 是静默 no-op
+		$this->interface->sendOption("portChecking", $portCheck);
+		$this->rakLib->setPortChecking($portCheck); //shim 路径即时生效
 	}
 
 	public function setNetwork(Network $network){
