@@ -37,6 +37,8 @@ class BackupTestServer{
 	public function getLevels(){
 		return [];
 	}
+	public function flushAllForSave($force = true){
+	}
 	public function getLogger(){
 		return new class{
 			public function info($m){

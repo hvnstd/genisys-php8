@@ -12,7 +12,7 @@ $src = function($p) use ($root){ return file_get_contents($root . "/" . $p); };
 $server = $src("src/pocketmine/Server.php");
 check("forceShutdown每步隔离", strpos($server, '$step = function') !== false);
 check("统一flushAllForSave", strpos($server, "function flushAllForSave") !== false);
-check("备份恢复失败中止启动", strpos($server, "Backup restore failed") !== false);
+check("备份恢复失败中止启动", strpos($server, "Failed to apply pending restore, aborting startup") !== false);
 check("端口预检失败中止", strpos($server, "port preflight") !== false || strpos($server, "already in use") !== false);
 check("信号异步+二次强杀", strpos($server, "pcntl_async_signals(true)") !== false);
 check("数值配置钳制", strpos($server, "experience-cache") !== false && strpos($server, "max(0, min(10000") !== false);
