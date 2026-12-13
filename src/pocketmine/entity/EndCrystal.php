@@ -54,7 +54,8 @@ class EndCrystal extends Creature{
 		if($source->isCancelled() or !$this->isAlive()){
 			return;
 		}
-		//任意伤害即爆(原版 1 血)
+		//任意伤害即爆(原版 1 血);先从战斗状态销账,防重进末地重复刷
+		EnderDragon::onCrystalDestroyed($this->level, (float)$this->x, (float)$this->z);
 		$this->kill(); //先死再爆,防相邻水晶连锁递归
 		$ex = new Explosion(new Position($this->x, $this->y, $this->z, $this->level), 3.0, $this);
 		$ex->explode();
@@ -64,7 +65,23 @@ class EndCrystal extends Creature{
 		if($this->closed or !$this->isAlive()){
 			return parent::onUpdate($currentTick);
 		}
+		$tickDiff = $currentTick - $this->lastUpdate;
 		$this->lastUpdate = $currentTick;
+		if($tickDiff > 0){
+			//效果 tick 子集:不走 entityBaseTick(无重力/碰撞),但效果要结算
+			foreach($this->getEffects() as $effect){
+				if($effect->canTick()){
+					$effect->applyEffect($this);
+				}
+				$effect->setDuration($effect->getDuration() - $tickDiff);
+				if($effect->getDuration() <= 0){
+					$this->removeEffect($effect->getId());
+				}
+			}
+			if($this->noDamageTicks > 0){
+				$this->noDamageTicks = max(0, $this->noDamageTicks - $tickDiff);
+			}
+		}
 		return true;
 	}
 

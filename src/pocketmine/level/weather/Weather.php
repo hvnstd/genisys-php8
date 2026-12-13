@@ -261,7 +261,7 @@ class Weather{
 	public function changeWeather(int $wea, int $strength1, int $strength2){
 		//Java 客户端天气同步
 		try{
-			\pocketmine\network\java\JavaInterface::broadcastWeather($wea > 0);
+			\pocketmine\network\java\JavaInterface::broadcastWeather($wea > 0, $this->level);
 		}catch(\Throwable $e){
 		}
 		$pk1 = new LevelEventPacket;

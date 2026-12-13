@@ -188,13 +188,15 @@ class JavaInterface implements SourceInterface{
 	 */
 	public function onPlayReady(JavaSession $session){
 		$session->startGame();
-		//Java 玩家互相可见:双向补发玩家列表 + 实体
+		//Java 玩家互相可见:同维度双向补发列表+实体;跨维度只补玩家列表
+		//(tab 列表全服可见,实体只在同维度渲染,防末地玩家出现在主世界)
 		foreach($this->sessions as $other){
 			if($other === $session or $other->getState() !== JavaSession::STATE_PLAY){
 				continue;
 			}
-			$other->spawnJavaPlayer($session, true);
-			$session->spawnJavaPlayer($other, true);
+			$sameLevel = $other->getLevel() === $session->getLevel();
+			$other->spawnJavaPlayer($session, true, $sameLevel);
+			$session->spawnJavaPlayer($other, true, $sameLevel);
 		}
 	}
 
@@ -248,7 +250,8 @@ class JavaInterface implements SourceInterface{
 	 */
 	public function broadcastJavaMove(JavaSession $from){
 		foreach($this->sessions as $session){
-			if($session !== $from and $session->getState() === JavaSession::STATE_PLAY){
+			if($session !== $from and $session->getState() === JavaSession::STATE_PLAY
+				and $session->getLevel() === $from->getLevel()){ //跨维度不广播移动/动画/装备/姿态
 				$session->onJavaMove($from);
 			}
 		}
@@ -259,7 +262,8 @@ class JavaInterface implements SourceInterface{
 	 */
 	public function broadcastJavaAnimation(JavaSession $from){
 		foreach($this->sessions as $session){
-			if($session !== $from and $session->getState() === JavaSession::STATE_PLAY){
+			if($session !== $from and $session->getState() === JavaSession::STATE_PLAY
+				and $session->getLevel() === $from->getLevel()){ //跨维度不广播移动/动画/装备/姿态
 				$session->sendJavaAnimation($from);
 			}
 		}
@@ -268,7 +272,8 @@ class JavaInterface implements SourceInterface{
 	/** 广播 Java 玩家装备(主手/副手/盔甲)给其他 Java 会话 */
 	public function broadcastJavaEquipment(JavaSession $from){
 		foreach($this->sessions as $session){
-			if($session !== $from and $session->getState() === JavaSession::STATE_PLAY){
+			if($session !== $from and $session->getState() === JavaSession::STATE_PLAY
+				and $session->getLevel() === $from->getLevel()){ //跨维度不广播移动/动画/装备/姿态
 				$session->sendEquipmentOf($from);
 			}
 		}
@@ -277,7 +282,8 @@ class JavaInterface implements SourceInterface{
 	/** 广播 Java 玩家举盾/拉弓等 hand-active 状态给其他 Java 会话 */
 	public function broadcastJavaHandActive(JavaSession $from){
 		foreach($this->sessions as $session){
-			if($session !== $from and $session->getState() === JavaSession::STATE_PLAY){
+			if($session !== $from and $session->getState() === JavaSession::STATE_PLAY
+				and $session->getLevel() === $from->getLevel()){ //跨维度不广播移动/动画/装备/姿态
 				$session->sendHandActiveOf($from);
 			}
 		}
@@ -326,7 +332,8 @@ class JavaInterface implements SourceInterface{
 	public function onPeJoin(\pocketmine\Player $player){
 		foreach($this->sessions as $session){
 			if($session->getState() === JavaSession::STATE_PLAY){
-				$session->sendNamedEntity($player, true);
+				//列表全服,实体只发同维度会话
+				$session->sendNamedEntity($player, true, $session->getLevel() === $player->getLevel());
 			}
 		}
 	}
@@ -406,7 +413,8 @@ class JavaInterface implements SourceInterface{
 				continue;
 			}
 			foreach($interface->sessions as $session){
-				if($session->getState() !== JavaSession::STATE_PLAY){
+				if($session->getState() !== JavaSession::STATE_PLAY
+					or $session->getLevel() !== $entity->getLevel()){ //跨维度实体效果不透传
 					continue;
 				}
 				if($removed){
@@ -421,18 +429,7 @@ class JavaInterface implements SourceInterface{
 	/**
 	 * 天气变化 → 全部 Java 会话(game_state_change)
 	 */
-	public function broadcastWeather(bool $raining){
-		foreach($this->sessions as $session){
-			if($session->getState() === JavaSession::STATE_PLAY){
-				$session->sendWeather($raining);
-			}
-		}
-	}
-
-	/**
-	 * PE 实体死亡(Entity::kill 挂钩)→ Java 端倒地动画后销毁
-	 */
-	public static function onPeDeath(int $eid){
+	public static function broadcastWeather(bool $raining, $level = null){
 		$server = Server::getInstance();
 		if($server === null){
 			return;
@@ -442,7 +439,30 @@ class JavaInterface implements SourceInterface{
 				continue;
 			}
 			foreach($interface->sessions as $session){
-				if($session->getState() === JavaSession::STATE_PLAY){
+				//天气只发同维度会话(末地/下界不下主世界的雨)
+				if($session->getState() === JavaSession::STATE_PLAY
+					and ($level === null or $session->getLevel() === $level)){
+					$session->sendWeather($raining);
+				}
+			}
+		}
+	}
+
+	/**
+	 * PE 实体死亡(Entity::kill 挂钩)→ Java 端倒地动画后销毁
+	 */
+	public static function onPeDeath(int $eid, $level = null){
+		$server = Server::getInstance();
+		if($server === null){
+			return;
+		}
+		foreach($server->getInterfaces() as $interface){
+			if(!($interface instanceof JavaInterface)){
+				continue;
+			}
+			foreach($interface->sessions as $session){
+				if($session->getState() === JavaSession::STATE_PLAY
+					and ($level === null or $session->getLevel() === $level)){
 					$session->onPeEntityDeath($eid);
 				}
 			}
@@ -452,7 +472,7 @@ class JavaInterface implements SourceInterface{
 	/**
 	 * PE 爆炸 → 全部 Java 会话(Explosion::explode 挂钩):视觉 + 按距离伤害
 	 */
-	public static function onPeExplosion(float $x, float $y, float $z, float $radius){
+	public static function onPeExplosion(float $x, float $y, float $z, float $radius, $level = null){
 		$server = Server::getInstance();
 		if($server === null){
 			return;
@@ -462,7 +482,9 @@ class JavaInterface implements SourceInterface{
 				continue;
 			}
 			foreach($interface->sessions as $session){
-				if($session->getState() === JavaSession::STATE_PLAY){
+				//爆炸只影响同维度会话:主世界 TNT 不得炸末地/下界的 Java 玩家
+				if($session->getState() === JavaSession::STATE_PLAY
+					and ($level === null or $session->getLevel() === $level)){
 					$session->onExplosion($x, $y, $z, $radius);
 				}
 			}
